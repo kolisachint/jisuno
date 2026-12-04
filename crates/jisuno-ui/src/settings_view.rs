@@ -10,6 +10,7 @@
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
+use jisuno_logic::keybindings::Platform;
 
 use crate::components::{
     badge, body, button, caption, card_row, glyph, group_label, key_cap, label, mic_orb, mono,
@@ -739,6 +740,7 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
 }
 
 fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
+    let linux = model.platform == Platform::Linux;
     let mut rows = vec![div()
         .flex()
         .items_center()
@@ -753,6 +755,17 @@ fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
     for row in &model.keybinding_rows {
         rows.push(keybinding_row_view(model, row, theme, on_intent));
     }
+    if linux {
+        return page(
+            "Keybindings",
+            "On Linux, Hyprland owns the keys. Edit keybindings.json, then write the Hyprland config.",
+            vec![
+                section("Shortcuts", rows, theme),
+                section("Hyprland", hyprland_rows(model, theme, on_intent), theme),
+            ],
+            theme,
+        );
+    }
     page(
         "Keybindings",
         "keybindings.json. Click a key, then press the new keys. Esc cancels. Save is immediate.",
@@ -761,12 +774,65 @@ fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
     )
 }
 
+/// Linux Keybindings: the config write and the source line for `hyprland.conf`.
+fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Vec<Div> {
+    let status = if model.hyprland_conf_written {
+        "Written to ~/.config/hypr/jisuno.conf"
+    } else {
+        "Not written yet"
+    };
+    let write = button(
+        "Write Hyprland config",
+        ButtonKind::Primary,
+        theme,
+        true,
+        Some(emit_tap(on_intent, SettingsIntent::WriteHyprlandConfig)),
+    );
+    let source = model.hyprland_source.clone();
+    vec![
+        card_row(
+            "Hyprland config",
+            Some(status),
+            write,
+            theme,
+        ),
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(14.0))
+            .px(px(14.0))
+            .pb(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .min_w(px(0.0))
+                    .child(mono(source.clone(), theme))
+                    .child(caption(
+                        "Add this line to hyprland.conf. Jisuno does not edit it.",
+                        theme,
+                    )),
+            )
+            .child(button(
+                "Copy",
+                ButtonKind::Secondary,
+                theme,
+                true,
+                Some(emit_tap(on_intent, SettingsIntent::CopyText(source))),
+            )),
+    ]
+}
+
 fn keybinding_row_view(
     model: &SettingsModel,
     row: &KeybindingRow,
     theme: &Theme,
     on_intent: &SettingsEmit,
 ) -> Div {
+    // Linux: the table is read-only, so no key recording and no reset.
+    let read_only = model.platform == Platform::Linux;
     let recording = model
         .recording
         .as_ref()
@@ -784,27 +850,30 @@ fn keybinding_row_view(
     let mut key_cell = key_cap(key_copy, theme)
         .min_h(px(26.0))
         .px(px(10.0))
-        .rounded(px(RADIUS_KBD))
-        .cursor_pointer()
-        .on_mouse_down(gpui::MouseButton::Left, {
+        .rounded(px(RADIUS_KBD));
+    if !read_only {
+        key_cell = key_cell.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, {
             let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
             move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
         });
+    }
     if recording {
         key_cell = key_cell
             .border_color(rgb(theme.dictate_fill))
             .text_color(rgb(theme.dictate_text));
     }
-    let reset = div()
-        .text_size(px(BODY.size))
-        .font_family(ui_font())
-        .text_color(rgb(theme.dictate_text))
-        .cursor_pointer()
-        .on_mouse_down(gpui::MouseButton::Left, {
-            let tap = emit_tap(on_intent, SettingsIntent::ResetBinding(command));
-            move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
-        })
-        .child("Set to default");
+    let reset = (!read_only).then(|| {
+        div()
+            .text_size(px(BODY.size))
+            .font_family(ui_font())
+            .text_color(rgb(theme.dictate_text))
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let tap = emit_tap(on_intent, SettingsIntent::ResetBinding(command));
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
+            })
+            .child("Set to default")
+    });
     let mut line = div()
         .flex()
         .items_center()
@@ -831,7 +900,7 @@ fn keybinding_row_view(
             },
             theme,
         )))
-        .child(div().flex_1().flex().justify_end().child(reset));
+        .child(div().flex_1().flex().justify_end().children(reset));
     let mut pane = div().flex().flex_col();
     if let Some(conflict) = &model.pending_conflict {
         if recording {

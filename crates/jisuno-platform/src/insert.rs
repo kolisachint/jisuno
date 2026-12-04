@@ -149,6 +149,19 @@ pub fn utf16_chunks(text: &str, max_units: usize) -> Vec<Vec<u16>> {
     chunks
 }
 
+/// Pause before the first typed key on Linux. `wtype` creates its virtual
+/// keyboard and sends the keymap just before the text; a compositor that has
+/// not applied the keymap yet drops the first character.
+#[cfg(any(target_os = "linux", test))]
+const WTYPE_START_DELAY_MS: u32 = 30;
+
+/// Arguments for `wtype` that type stdin after a `delay_ms` pause: `-s <ms>`
+/// sleeps in the event sequence, and `-` reads the text from stdin. Pure.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn wtype_type_args(delay_ms: u32) -> Vec<String> {
+    vec!["-s".to_string(), delay_ms.to_string(), "-".to_string()]
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::thread;
@@ -156,7 +169,10 @@ mod linux {
 
     use anyhow::{bail, Context, Result};
 
-    use super::{pid_alive, ClipboardWriteFailed, FocusLost, InsertMode};
+    use super::{
+        pid_alive, wtype_type_args, ClipboardWriteFailed, FocusLost, InsertMode,
+        WTYPE_START_DELAY_MS,
+    };
     use crate::hyprctl::{self, Output, INPUT_TIMEOUT, QUERY_TIMEOUT};
 
     /// Restore delay after Ctrl+V, as on macOS.
@@ -192,11 +208,13 @@ mod linux {
         }
     }
 
-    /// Type `text` with `wtype -` (stdin), or `ydotool type` when wtype is
+    /// Type `text` with `wtype` (stdin), or `ydotool type` when wtype is
     /// missing. Neither present is a clear error.
     fn insert_via_type(text: &str) -> Result<()> {
         if hyprctl::on_path("wtype") {
-            let output = hyprctl::run("wtype", &["-"], Some(text.as_bytes()), INPUT_TIMEOUT)?;
+            let args = wtype_type_args(WTYPE_START_DELAY_MS);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let output = hyprctl::run("wtype", &args, Some(text.as_bytes()), INPUT_TIMEOUT)?;
             return check("wtype", output);
         }
         if hyprctl::on_path("ydotool") {
@@ -467,6 +485,15 @@ mod tests {
             .collect::<Result<String, _>>()
             .expect("valid utf-16");
         assert_eq!(back, text);
+    }
+
+    #[test]
+    fn wtype_types_stdin_after_the_start_delay() {
+        assert_eq!(
+            wtype_type_args(WTYPE_START_DELAY_MS),
+            vec!["-s".to_string(), "30".to_string(), "-".to_string()]
+        );
+        assert_eq!(wtype_type_args(0)[1], "0");
     }
 
     #[test]

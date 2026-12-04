@@ -9,8 +9,11 @@
 //! [`feed_recorded_key`], and validation + conflict text come from
 //! `jisuno-logic` keybinding APIs.
 
-use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, When};
+use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, Platform, When};
 use jisuno_logic::voice_control::{CommandDef, Config, WindowDef};
+
+/// The `source` line the Linux Keybindings pane shows in samples.
+const HYPRLAND_SOURCE_SAMPLE: &str = "source = ~/.config/hypr/jisuno.conf";
 
 /// The eight Settings panes (§5), in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -832,6 +835,13 @@ pub struct SettingsModel {
     /// `jisuno-bench` is running (host-owned).
     pub bench_running: bool,
     pub files: Vec<FileRow>,
+    /// The platform the Keybindings pane is for. Linux (Hyprland) shows the
+    /// table read-only with the Hyprland config write.
+    pub platform: Platform,
+    /// Linux: `~/.config/hypr/jisuno.conf` exists.
+    pub hyprland_conf_written: bool,
+    /// Linux: the `source = …` line for `hyprland.conf`.
+    pub hyprland_source: String,
 }
 
 impl SettingsModel {
@@ -944,6 +954,19 @@ impl SettingsModel {
             perf: performance_rows(&Default::default()),
             bench_running: false,
             files: file_rows("~/.config/jisuno", &[]),
+            platform: Platform::MacOs,
+            hyprland_conf_written: false,
+            hyprland_source: HYPRLAND_SOURCE_SAMPLE.into(),
+        }
+    }
+
+    /// The Linux sample: the same fixtures on the read-only Keybindings pane
+    /// with the Hyprland config already written.
+    pub fn sample_linux() -> Self {
+        Self {
+            platform: Platform::Linux,
+            hyprland_conf_written: true,
+            ..Self::sample()
         }
     }
 
@@ -977,6 +1000,10 @@ pub enum SettingsIntent {
         key: String,
         value: serde_json::Value,
     },
+    /// Linux: write `~/.config/hypr/jisuno.conf` (the `setup hyprland` generator).
+    WriteHyprlandConfig,
+    /// Copy text to the clipboard (Linux: the `source = …` line).
+    CopyText(String),
     /// The key cell was clicked: enter recording mode for this command.
     StartRecording {
         command: Command,

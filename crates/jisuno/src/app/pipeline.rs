@@ -957,26 +957,18 @@ impl AppState {
 
     /// The session binds that should be live now, from the bindings with a
     /// `when` matching the current listening/confirm state. Duplicates (Esc
-    /// bound for both contexts) appear once.
+    /// bound for both contexts) appear once. The popover takes Esc from its
+    /// own key handler, so it needs no bind.
     fn wanted_session_binds(&self) -> Vec<SessionBind> {
         let listening = self.listening.is_some();
         let confirming = self.confirming.is_some();
-        let popover = self.popover.is_some();
-        if !listening && !confirming && !popover {
+        if !listening && !confirming {
             return Vec::new();
         }
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
         };
         let mut out: Vec<SessionBind> = Vec::new();
-        // An open popover has no key handler: Esc goes through the bind and
-        // `cancel` closes it. Skipped while a session also owns Esc.
-        if popover && !listening && !confirming {
-            out.push(SessionBind {
-                bind: jisuno_logic::hyprland::popover_escape_bind_argv(&exe),
-                unbind: jisuno_logic::hyprland::escape_unbind_argv(),
-            });
-        }
         for binding in &self.bindings.bindings {
             let active = match binding.when {
                 Some(KeyWhen::Listening) => listening,

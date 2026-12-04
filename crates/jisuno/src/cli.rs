@@ -398,6 +398,34 @@ fn run_ctl(args: CtlArgs) -> i32 {
 /// `jisuno setup hyprland`: generate `~/.config/hypr/jisuno.conf` from the
 /// user's keybindings.json (defaults when the file does not exist yet).
 fn run_setup_hyprland() -> anyhow::Result<()> {
+    use jisuno_logic::hyprland;
+
+    let path = write_hyprland_config()?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let shown = hyprland::tilde_path(&path, home.as_deref());
+    println!("wrote {}", path.display());
+    println!("add this line to hyprland.conf (it is not edited for you):");
+    println!("  {}", hyprland::source_line(&shown));
+    Ok(())
+}
+
+/// Where the Hyprland bindings file lives: `$XDG_CONFIG_HOME/hypr/jisuno.conf`,
+/// else `$HOME/.config/hypr/jisuno.conf`.
+pub(crate) fn hyprland_conf_path() -> anyhow::Result<PathBuf> {
+    use anyhow::Context;
+    use jisuno_logic::hyprland;
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    hyprland::conf_path(xdg.as_deref(), home.as_deref())
+        .context("neither HOME nor XDG_CONFIG_HOME is set")
+}
+
+/// Write the Hyprland bindings file from keybindings.json (defaults when the
+/// file does not exist yet). Shared by `setup hyprland` and the Linux app's
+/// Write Hyprland config button. Returns the path written. Never edits
+/// hyprland.conf.
+pub(crate) fn write_hyprland_config() -> anyhow::Result<PathBuf> {
     use anyhow::{anyhow, Context};
     use jisuno_logic::hyprland;
     use jisuno_logic::keybindings;
@@ -416,20 +444,12 @@ fn run_setup_hyprland() -> anyhow::Result<()> {
         Err(e) => return Err(e).context("reading keybindings.json"),
     };
 
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
-    let path = hyprland::conf_path(xdg.as_deref(), home.as_deref())
-        .context("neither HOME nor XDG_CONFIG_HOME is set")?;
+    let path = hyprland_conf_path()?;
     // The binds run this binary by absolute path (Hyprland's exec has no
     // PATH guarantee for the session), so write the path that generated them.
     let exe = std::env::current_exe().context("finding the jisuno binary")?;
     write_atomic(&path, &hyprland::generate(&bindings, &exe))?;
-
-    let shown = hyprland::tilde_path(&path, home.as_deref());
-    println!("wrote {}", path.display());
-    println!("add this line to hyprland.conf (it is not edited for you):");
-    println!("  {}", hyprland::source_line(&shown));
-    Ok(())
+    Ok(path)
 }
 
 fn run_models(args: ModelsArgs) -> anyhow::Result<()> {

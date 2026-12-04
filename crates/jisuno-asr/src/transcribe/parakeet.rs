@@ -257,6 +257,7 @@ impl ParakeetTranscriber {
 
             let token = argmax(&logits[..token_classes]);
             let duration = argmax(&logits[token_classes..]);
+            eprintln!("TRACE step frame={} label={} token={} ({:?}) blank={} dur={} tokmax={:.3} blankl={:.3}", st.frame, st.label, token, self.vocab.get(token), blank, duration, logits[token], logits[blank]);
 
             if token != blank {
                 // Confidence: softmax over the token classes only, computed
@@ -376,6 +377,7 @@ impl ParakeetTranscriber {
 
         let mut st = self.fresh_decoder_state();
         let steps = self.decode_range(&enc, &mut st)?;
+        eprintln!("TRACE seg pcm={} feats={:?} enc={:?} steps={steps} words={} cur={:?}", pcm.len(), feats.shape(), enc.shape(), st.words.len(), st.cur);
 
         let mut words = std::mem::take(&mut st.words);
         if !st.cur.is_empty() {
@@ -464,7 +466,7 @@ impl Default for StreamConfig {
             pause_secs: 0.2,
             min_speech_secs: 1.0,
             max_segment_secs: 8.0,
-            pad_secs: 0.1,
+            pad_secs: 0.5,
             speech_threshold: 0.02,
             silence_threshold: 0.01,
         }
@@ -788,6 +790,7 @@ fn stream_worker(
                     continue;
                 }
                 let seg = decode_segment(&mut t, &audio);
+                eprintln!("TRACE worker seg gen={g} len={} text={:?}", audio.len(), seg.text);
                 if done_tx.send((g, seg)).is_err() {
                     break;
                 }
@@ -803,6 +806,7 @@ fn stream_worker(
                 }
                 if !tail.is_empty() {
                     let seg = decode_segment(&mut t, &tail);
+                    eprintln!("TRACE worker finish-tail gen={g} text={:?}", seg.text);
                     // Report the tail over `done_tx` so the session's segment
                     // list stays in sync with the worker's.
                     if done_tx.send((g, seg)).is_err() {
@@ -889,6 +893,7 @@ impl ParakeetSession {
     /// generations left behind by `begin`.
     fn drain_done(&mut self) {
         while let Ok((g, seg)) = self.done_rx.try_recv() {
+            eprintln!("TRACE drain g={g} self.gen={} text={:?}", self.gen, seg.text);
             if g == self.gen {
                 self.finished.push(seg);
             }
@@ -931,6 +936,7 @@ impl AsrSession for ParakeetSession {
             let start = self.seg_start.saturating_sub(self.plan.pad_samples);
             let end = (cut + self.plan.pad_samples).min(self.audio.len());
             let segment = self.audio[start..end].to_vec();
+            eprintln!("TRACE push cut={cut} start={start} end={end} len={} gen={}", self.audio.len(), self.gen);
             self.send(StreamReq::Segment {
                 gen: self.gen,
                 audio: segment,

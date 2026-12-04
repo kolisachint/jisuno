@@ -20,10 +20,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Point, TitlebarOptions,
-    Window, WindowBounds, WindowOptions,
+    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Point,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
-use jisuno_logic::keybindings::{Command as KeyCommand, Key, Keybindings};
+use jisuno_logic::hyprland;
+use jisuno_logic::keybindings::{Command as KeyCommand, Key, Keybindings, Platform};
 use jisuno_logic::settings::{self, ConfigDir};
 use jisuno_platform::keys::KeyEvent;
 use jisuno_platform::permissions::{self, Pane as PlatformPane};
@@ -40,7 +41,7 @@ use jisuno_ui::settings_model::{
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
 use jisuno_ui::tokens::{Theme, POPOVER_W};
 use jisuno_ui::welcome_model::{
-    DownloadProgress, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
+    DownloadProgress, LinuxSteps, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
 };
 use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 
@@ -68,6 +69,10 @@ pub(crate) struct PopoverHandle {
 
 /// The GPUI view: a rendered [`PopoverModel`] plus the intent callback.
 pub(crate) struct PopoverRoot {
+    /// Linux: keyboard focus for the Esc handler (the layer surface is
+    /// on-demand keyboard). Unread on macOS.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    focus: FocusHandle,
     model: PopoverModel,
     theme: Theme,
     emit: PopoverEmit,
@@ -75,7 +80,22 @@ pub(crate) struct PopoverRoot {
 
 impl Render for PopoverRoot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        popover_view(&self.model, &self.theme, self.emit.clone())
+        let view = popover_view(&self.model, &self.theme, self.emit.clone());
+        #[cfg(target_os = "linux")]
+        let view = {
+            // Esc closes the popover: Wayland has no global key tap and
+            // the popover owns its keys while it has focus.
+            let emit = self.emit.clone();
+            gpui::div()
+                .track_focus(&self.focus)
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        emit(PopoverIntent::Dismiss, window, cx);
+                    }
+                })
+                .child(view)
+        };
+        view
     }
 }
 
@@ -269,7 +289,8 @@ impl AppState {
         match cx.open_window(
             popover_window_options(bounds, screen.usable_top),
             |_, cx| {
-                cx.new(|_| PopoverRoot {
+                cx.new(|cx| PopoverRoot {
+                    focus: cx.focus_handle(),
                     model: model_open,
                     theme: theme_open,
                     emit: emit_open,
@@ -277,6 +298,8 @@ impl AppState {
             },
         ) {
             Ok(handle) => {
+                #[cfg(target_os = "linux")]
+                let _ = handle.update(cx, |root, window, cx| window.focus(&root.focus, cx));
                 self.log(&format!("popover open ({:.0},{:.0})", x, y));
                 self.popover = Some(PopoverHandle {
                     window: handle.into(),
@@ -330,6 +353,7 @@ impl AppState {
             }
             PopoverIntent::OpenSettings => self.open_settings(cx),
             PopoverIntent::Quit => self.quit_requested = true,
+            PopoverIntent::Dismiss => self.close_popover(cx, "escape"),
         }
     }
 
@@ -377,8 +401,25 @@ impl AppState {
     }
 }
 
+/// Copy text to the Wayland clipboard via `wl-copy` (it forks to serve the
+/// selection, so it runs quiet).
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_to_clipboard(text: &str) {
+    use jisuno_platform::hyprctl;
+    let result = hyprctl::run_quiet(
+        "wl-copy",
+        &[],
+        Some(text.as_bytes()),
+        hyprctl::QUERY_TIMEOUT,
+    );
+    if let Err(e) = result {
+        eprintln!("jisuno app: wl-copy failed: {e:#}");
+    }
+}
+
 /// Copy text to the system clipboard via `pbcopy` (no lingering state). The
 /// child is reaped on a short-lived thread so it never lingers as a zombie.
+#[cfg(target_os = "macos")]
 pub(crate) fn copy_to_clipboard(text: &str) {
     let mut child = match std::process::Command::new("pbcopy")
         .stdin(Stdio::piped())
@@ -601,6 +642,12 @@ impl AppState {
             .into_iter()
             .collect();
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
+        let platform = Platform::current();
+        let (hyprland_conf_written, hyprland_source) = if platform == Platform::Linux {
+            hyprland_conf_facts()
+        } else {
+            (false, String::new())
+        };
         SettingsModel {
             pane: keep
                 .map(|model| model.pane)
@@ -681,6 +728,9 @@ impl AppState {
             perf: self.bench_perf_rows(),
             bench_running: self.bench_running,
             files: file_rows(&dir, &file_errors),
+            platform,
+            hyprland_conf_written,
+            hyprland_source,
         }
     }
 
@@ -761,6 +811,8 @@ impl AppState {
             }
             SettingsIntent::TestMic => self.log("mic level meter comes later"),
             SettingsIntent::RunBench => self.run_bench(),
+            SettingsIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
+            SettingsIntent::CopyText(text) => copy_to_clipboard(&text),
         }
     }
 
@@ -913,6 +965,16 @@ impl AppState {
                 }
             }
             Err(e) => self.log(&format!("open {name}: {e:#}")),
+        }
+    }
+
+    /// Linux: write `~/.config/hypr/jisuno.conf` with the `setup hyprland`
+    /// generator. The Welcome and Keybindings windows show the result on
+    /// their next refresh (the file exists).
+    fn write_hyprland_config_file(&self) {
+        match crate::cli::write_hyprland_config() {
+            Ok(path) => self.log(&format!("wrote {}", path.display())),
+            Err(e) => self.log(&format!("write hyprland config: {e:#}")),
         }
     }
 
@@ -1129,6 +1191,7 @@ impl AppState {
             return;
         }
         let model = self.welcome_model();
+        let win_h = model.window_height();
         let theme = self.ui_theme(cx);
         let sender = self.welcome_tx.clone();
         let emit: WelcomeEmit = std::rc::Rc::new(
@@ -1140,7 +1203,6 @@ impl AppState {
         let emit_open = emit.clone();
         let screen = Self::display_metrics(cx);
         let win_w = 540.0f32;
-        let win_h = 580.0f32;
         let win_bounds = Bounds {
             origin: Point {
                 x: px(((screen.width - f64::from(win_w)) / 2.0).max(0.0) as f32),
@@ -1186,8 +1248,15 @@ impl AppState {
 
     /// Build the [`WelcomeModel`] from live state (§6).
     pub(crate) fn welcome_model(&self) -> WelcomeModel {
+        let platform = Platform::current();
         WelcomeModel {
+            platform,
             allowed: self.perm_granted,
+            linux: if platform == Platform::Linux {
+                linux_welcome_steps(self.perm_granted)
+            } else {
+                LinuxSteps::default()
+            },
             files_written: true,
             config_path: Self::config_display(),
             model_present: self.model_present,
@@ -1245,6 +1314,8 @@ impl AppState {
                 }
             }
             WelcomeIntent::DownloadModel => self.start_download(self.model_name.clone()),
+            WelcomeIntent::CopyText(text) => copy_to_clipboard(&text),
+            WelcomeIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
             WelcomeIntent::Start => {
                 // Remove the window, not just the handle: a dropped
                 // handle leaks the live window (see close_popover).
@@ -1278,6 +1349,31 @@ impl AppState {
             }
         }
     }
+}
+
+/// Linux Welcome steps from the live checks. `allowed` is the
+/// `perm_granted` triple: microphone, text insertion, hotkeys.
+fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
+    let (conf_written, source_line) = hyprland_conf_facts();
+    LinuxSteps {
+        microphone: allowed[0],
+        text_insertion: allowed[1],
+        hotkeys: allowed[2],
+        hyprland: std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
+        conf_written,
+        source_line,
+    }
+}
+
+/// Linux: whether `~/.config/hypr/jisuno.conf` exists, and the `source = …`
+/// line for it (`~` for `$HOME`). Empty line when no path can be resolved.
+fn hyprland_conf_facts() -> (bool, String) {
+    let Ok(path) = crate::cli::hyprland_conf_path() else {
+        return (false, String::new());
+    };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let shown = hyprland::tilde_path(&path, home.as_deref());
+    (path.exists(), hyprland::source_line(&shown))
 }
 
 /// Parsed bench numbers for the Performance pane (§5.2). `None` fields

@@ -34,8 +34,7 @@ use jisuno_ui::popover_view::{popover_view, PopoverEmit};
 use jisuno_ui::settings_model::{ModelId, Pane, SettingsModel};
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
 use jisuno_ui::tokens::{
-    Theme, HUD_WINDOW_H, HUD_WINDOW_W, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W, WELCOME_H,
-    WELCOME_W,
+    Theme, HUD_WINDOW_H, HUD_WINDOW_W, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W, WELCOME_W,
 };
 use jisuno_ui::welcome_model::WelcomeModel;
 use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
@@ -45,7 +44,6 @@ use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 const HUD_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
 const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 600.0);
 const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WINDOW_W, SETTINGS_WINDOW_H);
-const WELCOME_SIZE: (f32, f32) = (WELCOME_W, WELCOME_H);
 
 /// A render root that calls a draw closure each frame.
 struct Scene(Box<dyn Fn() -> Div>);
@@ -203,6 +201,21 @@ fn main() -> Result<()> {
         }
     }
 
+    // Linux Keybindings: read-only table with the Hyprland config write.
+    for (palette, theme) in palettes() {
+        let mut model = SettingsModel::sample_linux();
+        model.pane = Pane::Keybindings;
+        let path = dir.join(format!("settings-keybindings-linux-{palette}.png"));
+        snap(&mut cx, &path, SETTINGS_SIZE, move |_, cx| {
+            cx.new(|_| {
+                Scene::new(move || {
+                    let emit: SettingsEmit = Rc::new(|_, _, _| {});
+                    ground(theme.palette.ground, settings_view(&model, &theme, emit))
+                })
+            })
+        })?;
+    }
+
     // Model pane with the streaming model selected: the latency card shows.
     for (palette, theme) in palettes() {
         let mut model = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8);
@@ -221,12 +234,15 @@ fn main() -> Result<()> {
     let welcomes = [
         ("first-run", WelcomeModel::sample()),
         ("downloading", WelcomeModel::sample_downloading()),
+        ("linux-first-run", WelcomeModel::sample_linux()),
+        ("linux-downloading", WelcomeModel::sample_linux_downloading()),
     ];
     for (name, model) in welcomes {
         for (palette, theme) in palettes() {
+            let size = (WELCOME_W, model.window_height());
             let model = model.clone();
             let path = dir.join(format!("welcome-{name}-{palette}.png"));
-            snap(&mut cx, &path, WELCOME_SIZE, move |_, cx| {
+            snap(&mut cx, &path, size, move |_, cx| {
                 cx.new(|_| {
                     Scene::new(move || {
                         let emit: WelcomeEmit = Rc::new(|_, _, _| {});

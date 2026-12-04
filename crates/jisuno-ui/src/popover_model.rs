@@ -262,6 +262,8 @@ pub enum PopoverIntent {
     OpenPermissionPane(PermissionPane),
     OpenSettings,
     Quit,
+    /// Esc in the popover (Linux key handler): close it.
+    Dismiss,
 }
 
 #[cfg(test)]

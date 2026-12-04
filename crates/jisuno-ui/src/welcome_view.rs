@@ -1,22 +1,26 @@
 //! The first-run Welcome window view (macOS and Linux): renders a [`WelcomeModel`]
-//! at 540 x 580 (`app-ui.md` §6, `spec-ui.md` B): a hero, three numbered step
-//! cards (permissions, speech model, try it) and the Start button bottom-right.
-//! System fonts (see `tokens::ui_font`).
+//! (`app-ui.md` §6, `spec-ui.md` B): a hero, numbered step cards and the Start
+//! button bottom-right. macOS has three steps (permissions, speech model, try
+//! it), 540 x 580. Linux has five (microphone, text insertion, hotkeys, speech
+//! model, try it), 540 x 640. System fonts (see `tokens::ui_font`).
 //!
 //! The view emits [`WelcomeIntent`]s through the callback; the host checks
-//! permissions live, runs the download and writes the config files.
+//! permissions live, runs the download, writes the config files and the
+//! Hyprland config, and copies text.
 
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
+use jisuno_logic::keybindings::Platform;
 
 use crate::components::{
-    badge, body, button, caption, card, key_cap, label, mic_orb, progress_bar, tinted, tone_color,
-    ButtonKind, Tap, Tone,
+    badge, body, button, caption, card, key_cap, label, mic_orb, mono, progress_bar, tinted,
+    tone_color, ButtonKind, Tap, Tone,
 };
-use crate::tokens::{ui_font, Theme, DISPLAY, RADIUS_WINDOW, SECTION_GAP, WELCOME_H, WELCOME_W};
+use crate::tokens::{ui_font, Theme, DISPLAY, RADIUS_WINDOW, SECTION_GAP, WELCOME_W};
 use crate::welcome_model::{
-    PermissionKind, WelcomeIntent, WelcomeModel, PERMISSIONS, TRY_IT_KEY, TRY_IT_LEAD, TRY_IT_TAIL,
+    try_it_key, PermissionKind, WelcomeIntent, WelcomeModel, PERMISSIONS, TEXT_TOOLS_INSTALL,
+    TRY_IT_LEAD, TRY_IT_TAIL,
 };
 
 /// Host callback: receives the intent plus the GPUI window/app so the
@@ -36,10 +40,49 @@ fn emit_tap(on_intent: &WelcomeEmit, intent: WelcomeIntent) -> Tap {
 
 /// Render the Welcome window. `on_intent` receives every interaction.
 pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit) -> Div {
+    let steps = match model.platform {
+        Platform::MacOs => macos_steps(model, theme, &on_intent),
+        Platform::Linux => linux_steps(model, theme, &on_intent),
+    };
+
+    let can_start = model.can_start();
+    let footer = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(12.0))
+        .children(model.start_hint().map(|text| caption(text, theme)))
+        .child(button(
+            "Start Jisuno",
+            ButtonKind::Primary,
+            theme,
+            can_start,
+            can_start.then(|| emit_tap(&on_intent, WelcomeIntent::Start)),
+        ));
+
+    let mut body = div()
+        .w(px(WELCOME_W))
+        .h(px(model.window_height()))
+        .bg(rgb(theme.palette.bg))
+        .rounded(px(RADIUS_WINDOW))
+        .px(px(24.0))
+        .py(px(18.0))
+        .flex()
+        .flex_col()
+        .gap(px(SECTION_GAP - 6.0))
+        .child(hero(theme, model.platform));
+    for step in steps {
+        body = body.child(step);
+    }
+    body.child(div().flex_1()).child(footer)
+}
+
+/// macOS steps: permissions, speech model, try it.
+fn macos_steps(model: &WelcomeModel, theme: &Theme, on_intent: &WelcomeEmit) -> Vec<Div> {
     let permission_rows: Vec<Div> = PERMISSIONS
         .iter()
         .enumerate()
-        .map(|(index, kind)| permission_row(*kind, model.allowed[index], theme, &on_intent))
+        .map(|(index, kind)| permission_row(*kind, model.allowed[index], theme, on_intent))
         .collect();
     let config = if model.files_written {
         format!("Config written to {}", model.config_path)
@@ -60,7 +103,7 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
         "Speech model",
         model.model_present,
         None,
-        model_rows(model, theme, &on_intent),
+        model_rows(model, theme, on_intent),
         theme,
     );
 
@@ -69,44 +112,137 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
         "Try it",
         false,
         Some("Text lands where your cursor is.".to_string()),
-        vec![try_it_row(theme)],
+        vec![try_it_row(theme, try_it_key(Platform::MacOs))],
+        theme,
+    );
+    vec![permissions, speech, try_it]
+}
+
+/// Linux steps: microphone, text insertion, hotkeys, speech model, try it.
+fn linux_steps(model: &WelcomeModel, theme: &Theme, on_intent: &WelcomeEmit) -> Vec<Div> {
+    let steps = &model.linux;
+
+    let mic_control = if steps.microphone {
+        badge("Allowed", Tone::Ok, theme)
+    } else {
+        badge("No input device", Tone::Warning, theme)
+    };
+    let microphone = step(
+        1,
+        "Microphone",
+        steps.microphone,
+        None,
+        vec![dense_row(
+            "Input device",
+            "Records only while you hold a key.",
+            mic_control,
+            theme,
+        )],
         theme,
     );
 
-    let can_start = model.can_start();
-    let footer = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(12.0))
-        .children(model.start_hint().map(|text| caption(text, theme)))
-        .child(button(
-            "Start Jisuno",
-            ButtonKind::Primary,
-            theme,
-            can_start,
-            can_start.then(|| emit_tap(&on_intent, WelcomeIntent::Start)),
-        ));
+    let text_control = if steps.text_insertion {
+        badge("Allowed", Tone::Ok, theme)
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(badge("Missing", Tone::Warning, theme))
+            .child(button(
+                "Copy",
+                ButtonKind::Secondary,
+                theme,
+                true,
+                Some(emit_tap(
+                    on_intent,
+                    WelcomeIntent::CopyText(TEXT_TOOLS_INSTALL.to_string()),
+                )),
+            ))
+    };
+    let text_detail = if steps.text_insertion {
+        "Types the dictated text where your cursor is.".to_string()
+    } else {
+        format!("Install wtype: {TEXT_TOOLS_INSTALL}")
+    };
+    let text = step(
+        2,
+        "Text insertion",
+        steps.text_insertion,
+        None,
+        vec![dense_row("wtype", &text_detail, text_control, theme)],
+        theme,
+    );
 
-    div()
-        .w(px(WELCOME_W))
-        .h(px(WELCOME_H))
-        .bg(rgb(theme.palette.bg))
-        .rounded(px(RADIUS_WINDOW))
-        .px(px(24.0))
-        .py(px(18.0))
-        .flex()
-        .flex_col()
-        .gap(px(SECTION_GAP - 6.0))
-        .child(hero(theme))
-        .child(permissions)
-        .child(speech)
-        .child(try_it)
-        .child(div().flex_1())
-        .child(footer)
+    let hotkeys_done = steps.hotkeys_done();
+    let mut hotkey_rows = Vec::new();
+    if steps.hotkeys {
+        hotkey_rows.push(dense_row(
+            "Hyprland binds",
+            "The hold keys and the toggle run jisuno ctl.",
+            badge("Allowed", Tone::Ok, theme),
+            theme,
+        ));
+    } else if !steps.hyprland {
+        hotkey_rows.push(dense_row(
+            "Keys in your compositor",
+            "Not Hyprland: bind the keys to jisuno ctl yourself.",
+            badge("Not checked", Tone::Soft, theme),
+            theme,
+        ));
+    } else {
+        let write = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(badge("Missing", Tone::Warning, theme))
+            .child(button(
+                "Write Hyprland config",
+                ButtonKind::Primary,
+                theme,
+                true,
+                Some(emit_tap(on_intent, WelcomeIntent::WriteHyprlandConfig)),
+            ));
+        hotkey_rows.push(dense_row(
+            "Hyprland binds",
+            "Lets the hold keys work in every app.",
+            write,
+            theme,
+        ));
+        let detail = if steps.conf_written {
+            "Written. Add this line to hyprland.conf, then reload Hyprland."
+        } else {
+            "Add this line to hyprland.conf after writing the config."
+        };
+        hotkey_rows.push(source_row(&steps.source_line, detail, on_intent, theme));
+    }
+    let hotkeys = step(3, "Hotkeys", hotkeys_done, None, hotkey_rows, theme);
+
+    let speech = step(
+        4,
+        "Speech model",
+        model.model_present,
+        None,
+        model_rows(model, theme, on_intent),
+        theme,
+    );
+
+    let try_it = step(
+        5,
+        "Try it",
+        false,
+        Some("Text lands where your cursor is.".to_string()),
+        vec![try_it_row(theme, try_it_key(Platform::Linux))],
+        theme,
+    );
+    vec![microphone, text, hotkeys, speech, try_it]
 }
 
-fn hero(theme: &Theme) -> Div {
+fn hero(theme: &Theme, platform: Platform) -> Div {
+    let steps = match platform {
+        Platform::MacOs => "Three steps, then you're set.",
+        Platform::Linux => "Five steps, then you're set.",
+    };
     div()
         .flex()
         .items_center()
@@ -126,7 +262,7 @@ fn hero(theme: &Theme) -> Div {
                         .child("Welcome to Jisuno"),
                 )
                 .child(caption(
-                    "Hold a key, speak, let go. Three steps, then you're set.",
+                    format!("Hold a key, speak, let go. {steps}"),
                     theme,
                 )),
         )
@@ -211,6 +347,36 @@ fn dense_row(title: &str, description: &str, control: Div, theme: &Theme) -> Div
         .child(div().flex().items_center().flex_shrink_0().child(control))
 }
 
+/// The Linux source line row: the `source = …` line (monospace) with a Copy
+/// button, and the state caption under it.
+fn source_row(line: &str, detail: &str, on_intent: &WelcomeEmit, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .px(px(14.0))
+        .pb(px(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(14.0))
+                .child(mono(line.to_string(), theme))
+                .child(button(
+                    "Copy",
+                    ButtonKind::Secondary,
+                    theme,
+                    true,
+                    Some(emit_tap(
+                        on_intent,
+                        WelcomeIntent::CopyText(line.to_string()),
+                    )),
+                )),
+        )
+        .child(caption(detail, theme))
+}
+
 fn permission_row(
     kind: PermissionKind,
     allowed: bool,
@@ -274,7 +440,7 @@ fn model_rows(model: &WelcomeModel, theme: &Theme, on_intent: &WelcomeEmit) -> V
 }
 
 /// The try-it row: the instruction with the hold key drawn as a key cap.
-fn try_it_row(theme: &Theme) -> Div {
+fn try_it_row(theme: &Theme, key: &str) -> Div {
     div()
         .flex()
         .flex_col()
@@ -291,7 +457,7 @@ fn try_it_row(theme: &Theme) -> Div {
                 .font_family(ui_font())
                 .text_color(rgb(theme.palette.text))
                 .child(TRY_IT_LEAD)
-                .child(key_cap(TRY_IT_KEY, theme))
+                .child(key_cap(key.to_string(), theme))
                 .child(TRY_IT_TAIL),
         )
 }
