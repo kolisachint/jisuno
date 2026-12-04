@@ -3,16 +3,20 @@
 ## Repo Map
 
 `jisuno` is a Cargo virtual workspace (`crates/*`): a local, offline voice-to-text
-tool for macOS. It ships a menu bar app (`app` feature) and a `jisuno` CLI. The
-app records from a hotkey, runs the model in a helper child process
-(`jisuno asr-worker`), inserts text or runs voice commands. The CLI covers
-`setup`, `models`, `transcribe`, `serve`, `control`, `model`. Target layout:
-`docs/design/jisuno.md` §2. Decisions: `docs/design/jisuno.md` §10 (later rounds win).
+tool for macOS and Linux (Hyprland on Wayland). It ships an app (`app` feature: menu
+bar on macOS, Hyprland app on Linux) and a `jisuno` CLI. The app records from a hotkey
+(on Linux, a Hyprland bind runs `jisuno ctl`), runs the model in a helper child process
+(`jisuno asr-worker`), inserts text or runs voice commands. The CLI covers `setup`
+(`setup hyprland` writes the Linux binds), `models` (`models import`), `transcribe`,
+`serve`, `control`, `model`, `ctl`. Two ASR families: Parakeet (pause-split) and
+Nemotron (cache-aware streaming). Target layout: `docs/design/jisuno.md` §2.
+Decisions: `docs/design/jisuno.md` §10 (later rounds win).
 
 Docs (keep these current when behavior changes):
 
 - `README.md` — features, install, usage, CLI, env vars, output protocol, performance, architecture
-- `ci/README.md` — CI/release workflow reference
+- `ci/README.md` — CI/release workflow reference; `ci/e2e-linux.sh` — headless sway end-to-end run (local)
+- `scripts/nemotron/` — Nemotron export (`export.py`), validation (`validate.py`), pins, expected hashes
 - `docs/user/src/` — mdBook user guide (`SUMMARY.md` lists the pages)
 - `docs/user/src/tui.md` + `docs/user/src/tui/voice-transcribe.ts` — TUI push-to-talk wiring reference
 
@@ -20,9 +24,9 @@ Code:
 
 - `crates/jisuno/` — the `jisuno` binary (CLI, and the menu bar app with feature `app`)
   - `src/main.rs` — module declarations and entry point (`cli::run()`)
-  - `src/cli.rs` — clap subcommands (`setup`, `models`, `transcribe`, `serve`,
-    `control`, `model`, hidden `asr-worker`, `app`), the mic → VAD → resample →
-    transcribe pipeline for `transcribe`
+  - `src/cli.rs` — clap subcommands (`setup` and `setup hyprland`, `models` with
+    `import`, `transcribe` with `--latency-ms`, `serve`, `control`, `model`, `ctl`,
+    hidden `asr-worker`, `app`), the mic → VAD → resample → transcribe pipeline for `transcribe`
   - `src/serve.rs` — persistent daemon: loads models once, then answers
     `START`/`CANCEL`/`SHUTDOWN` on stdin (one capture at a time). Streams live
     `PARTIAL`s by re-decoding the audio-so-far on a `--partial-ms` interval,
@@ -30,10 +34,12 @@ Code:
   - `src/control.rs` — `jisuno control`: list/add/remove/validate voice commands
     (validates, then writes atomically; exit 2 on validation error)
   - `src/ipc.rs` — one-line JSON protocol on the app's control socket, used by
-    `jisuno model status|warm|unload` (client side; server in `app/socket.rs`)
+    `jisuno model status|warm|unload` and `jisuno ctl <action>` (client side; server in
+    `app/socket.rs`). Socket: `~/Library/Application Support/jisuno/jisuno.sock` on macOS,
+    `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` on Linux
   - `src/runtime.rs` — voice-command runtime values: fixed slot lists, host inventory
   - `src/watch.rs` — config file watcher (poll mtime and size on a thread)
-  - `src/app/` — menu bar app (macOS, `app` feature)
+  - `src/app/` — app (`app` feature): menu bar on macOS, Hyprland app on Linux (`cfg` gated)
     - `mod.rs` — startup (config, permissions, event tap, socket), GPUI run loop, 20 ms tick
     - `state.rs` — `AppState` and its value types
     - `pipeline.rs` — hold → mic → transcribe → insert; tones; Bluetooth/missing-mic notes
@@ -42,12 +48,13 @@ Code:
     - `config.rs` — config reload, first-run writes, secure-input poll, tap restart
     - `command.rs` — voice-command execution (runner plans, HUD copy, Recent)
     - `hud.rs` — HUD show, hide, level refresh
-    - `status.rs` — menu bar icon state, model line, permission rows
+    - `status.rs` — menu bar icon state (macOS) or `status.json` for Waybar (Linux), model line, permission rows
     - `windows.rs` — popover, Settings and Welcome windows
-    - `socket.rs` — control socket server (`~/Library/Application Support/jisuno/jisuno.sock`)
+    - `socket.rs` — control socket server (path per platform, see `ipc.rs`)
 - `crates/jisuno-logic/` — pure, no audio/ONNX/network deps
   - `src/hold.rs` — hold-key and utterance state machine (hold-alone, first hold wins, caps)
-  - `src/keybindings.rs` — `keybindings.json`: parse, validate, display
+  - `src/keybindings.rs` — `keybindings.json`: parse, validate, display (incl. `voice.pause`)
+  - `src/hyprland.rs` — Hyprland bind generator (`jisuno setup hyprland`), `jisuno ctl` action names, session binds
   - `src/settings.rs` — `settings.json`: typed settings, parse with line diagnostics, first-run files
   - `src/matcher.rs` — voice-command phrase matcher (`{slot}` templates, fuzzy words)
   - `src/runner.rs` — command steps as data: plans, failure and HUD messages
@@ -65,23 +72,28 @@ Code:
     behind the default `mic` feature
   - `src/tones.rs` — start, stop and cancel cues (synthesized sine, played on a thread)
 - `crates/jisuno-asr/` — speech recognition, model files, helper process
-  - `src/transcribe/mod.rs` — `Transcriber` and streaming trait + model loading
+  - `src/transcribe/mod.rs` — `AsrSession` trait (both families), `Family`, `Streaming`, model loading
   - `src/transcribe/parakeet.rs` — ONNX Runtime TDT decode; pause-split streaming (`StreamConfig`)
+  - `src/transcribe/nemotron/` — cache-aware streaming: `mod.rs` (session, ONNX names as consts),
+    `mel.rs` (streaming log-mel), `chunker.rs` (chunk windows), `rnnt.rs` (greedy RNNT),
+    `config.rs` (`streaming.json`, `preprocessor.json`)
   - `src/worker/` — helper process: `client.rs` (parent: spawn, framed requests),
     `server.rs` (child: loads the model, answers requests), `frame.rs` (binary framing)
   - `src/setup.rs` — model registry (ids, pinned files, data dir, `JISUNO_MODELS_DIR`), install, remove, list
   - `src/download.rs` — resumable, hash-verified downloads
   - `src/tls.rs` — TLS trust for model downloads
   - `PERF.md` — measured latency, memory and experiments (keep numbers in README in sync)
-- `crates/jisuno-platform/` — macOS only (non-macOS builds are stubs): event tap
-  (`keys.rs`), text insertion (`insert.rs`), frontmost app, permissions, secure
-  input, menu bar status item, HUD placement, and voice-command actions in
-  `actions/` (`app`, `ax`, `window`, `workspace`, `shell`, `keys_send`, `wait`)
-- `crates/jisuno-ui/` — GPUI views and view models for the app: HUD, popover,
-  Settings, Welcome, theme tokens (`tokens.rs`); macOS only, GPUI behind the target cfg
+- `crates/jisuno-platform/` — macOS: event tap (`keys.rs`), text insertion (`insert.rs`), frontmost app,
+  permissions, secure input, menu bar status item, HUD placement, and voice-command actions in
+  `actions/` (`app`, `ax`, `window`, `workspace`, `shell`, `keys_send`, `wait`). Linux (Hyprland):
+  `hyprctl.rs` (JSON queries and binds, `run` helper with timeouts), `linux_status.rs`
+  (`status.json` and `SIGRTMIN+8` for Waybar), `wtype`/`wl-clipboard` insertion in `insert.rs`
+- `crates/jisuno-ui/` — GPUI views and view models for the app: HUD pill (`hud_*`), popover,
+  Settings (`settings_*`), Welcome, shared widgets (`components.rs`), theme tokens (`tokens.rs`).
+  `hud_layer.rs` is the Linux layer-shell HUD. macOS and Linux; GPUI behind the target cfg
 - `crates/jisuno-bench/` — ASR latency, memory and WER harness (binary `jisuno-bench`,
   `publish = false`); `jisuno bench` is not wired yet
-- `.github/workflows/` — `ci.yml`, `release.yml`, `mirror-models.yml`
+- `.github/workflows/` — `ci.yml`, `release.yml`, `mirror-models.yml`, `export-nemotron.yml` (manual)
 - `.agents/commands/` — slash-command definitions (`pr.md`)
 
 **Cargo features**:
@@ -125,6 +137,10 @@ Parakeet is unconditional. The whisper backend was dropped.
   cargo test
   ```
 - Linux needs ALSA headers for mic capture: `sudo apt-get install -y libasound2-dev`
+- Linux app (`--features app`) also needs the GPUI Linux dependencies (CI installs them):
+  `sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev
+  libxcb-xkb-dev libx11-dev libx11-xcb-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev`
 - Check Linux clippy from macOS (needs `rustup target add x86_64-unknown-linux-gnu`;
   crates that need a C toolchain or ALSA will not build locally):
   `cargo clippy --target x86_64-unknown-linux-gnu -p jisuno-platform -p jisuno-logic -p jisuno-ui --all-targets -- -D warnings`

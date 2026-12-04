@@ -117,9 +117,9 @@ fn nemotron_int8_matches_validation_json() {
     assert!(failures.is_empty(), "mismatches:\n{}", failures.join("\n"));
 }
 
-/// Pushing 100 ms pieces and then `finish` gives the same text as
-/// `transcribe`, and the partial text is non-empty before `finish` on the
-/// longer clips.
+/// Pushing 100 ms pieces (paced at real time) and then `finish` gives the same
+/// text as `transcribe`, and the partial text is non-empty before `finish` on
+/// the longer clips.
 #[test]
 #[ignore]
 fn nemotron_stream_matches_transcribe() {
@@ -133,6 +133,8 @@ fn nemotron_stream_matches_transcribe() {
         s.begin();
         let mut saw_partial = false;
         for piece in pcm.chunks(PUSH_SAMPLES) {
+            // Real-time pacing so the decode thread can emit partials.
+            std::thread::sleep(Duration::from_millis(100));
             s.push(piece).expect("push");
             saw_partial |= s.partial().is_some();
         }

@@ -54,7 +54,7 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 | `insert_type_apps` | array of bundle IDs | `[]` | Apps that always get typed text instead of paste. |
 | `restore_clipboard` | boolean | `true` | Restore the clipboard after a paste. |
 | `sounds` | boolean | `true` | Short tones on start, stop and cancel. |
-| `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. |
+| `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. On Linux the HUD is a layer-shell overlay at the top of the focused monitor (see [Linux](linux.md)). |
 | `login_item` | boolean | `false` | Launch at login. `true` registers Jisuno as a login item (macOS 13 or later), `false` removes it. Also in Settings → General as **Launch at login**. Registers only from the bundled app (`Jisuno.app`), and the app must be signed. A development run logs a note and changes nothing. |
 
 ## keybindings.json
@@ -99,7 +99,7 @@ through `jisuno control`. See [Agents](agents.md).
 ```json
 {
   "$schema": "./schemas/theme.schema.json",
-  "name": "jisuno-light",
+  "name": "jisuno-dark",
   "appearance": "system",
   "accent_dictate": "#3a85f7",
   "accent_command": "#e39b17",
@@ -110,7 +110,7 @@ through `jisuno control`. See [Agents](agents.md).
 | Key | Type | Default | Values and meaning |
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
-| `name` | enum | `jisuno-light` | `jisuno-light` or `jisuno-dark`. The palette, used when `appearance` is `fixed`. |
+| `name` | enum | `jisuno-dark` | `jisuno-dark` or `jisuno-light`. The palette, used when `appearance` is `fixed`. |
 | `appearance` | enum | `system` | `system` follows macOS light and dark. `fixed` always uses `name`. |
 | `accent_dictate` | string, `#rrggbb` | `#3a85f7` | Dictation accent, lowercase hex, for example `#3a85f7`. |
 | `accent_command` | string, `#rrggbb` | `#e39b17` | Command accent, lowercase hex, for example `#e39b17`. |
@@ -128,7 +128,7 @@ Flags override their variables. `transcribe` and `serve` also read the model and
 | Variable | Used by | Meaning |
 |---|---|---|
 | `JISUNO_CONFIG_DIR` | app, `control` | Config folder. Default `~/.config/jisuno`. |
-| `JISUNO_MODELS_DIR` | all | Model folder. Default `~/Library/Application Support/jisuno/models` on macOS. |
+| `JISUNO_MODELS_DIR` | all | Model folder. Default `~/Library/Application Support/jisuno/models` on macOS, `~/.local/share/jisuno/models` on Linux. |
 | `JISUNO_MODEL` | `transcribe`, `serve` | Model id. Default `parakeet-tdt-0.6b-v3-int8`. |
 | `JISUNO_SILENCE_MS` | `transcribe`, `serve` | Trailing silence before the capture ends, in ms. Default `600`. |
 | `JISUNO_PARTIAL_MS` | `serve` | Minimum gap between `PARTIAL` lines, in ms. Default `400`. `0` turns partials off. |

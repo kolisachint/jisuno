@@ -24,6 +24,13 @@ a key.
 Jisuno is recording. "confirming" means it works only while a command waits for your confirmation.
 Esc and Return are not taken from other apps outside those two states.
 
+## Linux
+
+On Linux the keys come from Hyprland, not from Jisuno. `jisuno setup hyprland` writes the binds from this file to
+`~/.config/hypr/jisuno.conf`. Right Alt and Right Super are the hold keys (`right_option`, `right_cmd` in the
+file). Esc and Return are bound only while a session is listening or confirming. Re-run `jisuno setup hyprland`
+after you change this file. Settings → Keybindings is read only on Linux. See [Linux](linux.md).
+
 ## Rules for hold keys
 
 - A hold key works alone. If another key is pressed during the hold, the hold is dropped and the key

@@ -10,8 +10,8 @@
 | Rust Apple targets | `bundle.sh --arch universal` (its default) | `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. `--arch arm64` needs only the first. |
 | `libasound2-dev` | mic capture on Linux | `sudo apt-get install -y libasound2-dev`. Not needed with `jisuno-audio --no-default-features`. |
 
-The Linux CI job builds the CLI and the pure crates only. Apple silicon CI runs the macOS jobs. See
-[Testing](testing.md).
+The Linux CI jobs build the workspace and the Linux app (`--features app`, x86_64 and aarch64), with the
+GPUI apt dependencies. Apple silicon CI runs the macOS jobs. See [Testing](testing.md).
 
 ## Workspace and features
 
@@ -131,11 +131,15 @@ Release signing and CI are in [Release](release.md), with the detailed reference
 
 ## Linux
 
-The core builds on Linux. This covers the pure crates, the CLI without the app, and the bench crate:
+The core and the Linux (Hyprland) app build on Linux. This covers the pure crates, the CLI, the app, and the bench
+crate. The app needs the GPUI apt dependencies (the list is in `AGENTS.md` and `ci/README.md`):
 
 ```sh
-sudo apt-get install -y libasound2-dev
+sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev libxcb-xkb-dev \
+  libx11-dev libx11-xcb-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
 cargo build --workspace
+cargo build -p jisuno --features app
 ```
 
 macOS-only code is cross-checked for Linux from a Mac. `cargo clippy` needs the target installed first

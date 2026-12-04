@@ -2,11 +2,12 @@
 
 Status: signed off 2026-11-26 (round 6), with `keybindings.md`, `voice-control.md`, `app-ui.md` and
 `prototypes/v3.html`. The UI build may start.
-Last update: 2026-11-26 (round 6). Decisions are logged in §10; they win over any older text.
+Last update: 2026-12-04 (round 7). Decisions are logged in §10; they win over any older text.
 
 ## 1. What Jisuno is
 
-**Jisuno** is a macOS menu bar app, always one key away. It is a separate product from
+**Jisuno** is a voice tool for macOS (menu bar app) and Linux (Hyprland on Wayland), always one key away. It is a
+separate product from
 `voicetools` (no shared code, config, model storage, or release assets; it started from a copy
 of that code).
 
@@ -15,13 +16,15 @@ of that code).
   "focus editor", "open note standup"); Jisuno runs its steps.
 - **Cue, not chrome**: a HUD at the notch (or cursor, or off) shows mode, level, live partial
   text, model loading, then a one-line result. Short tones on start/stop/cancel.
-- **Local and fast**: Parakeet TDT 0.6B v3 int8 (ONNX). Loads on demand, unloads when idle.
+- **Local and fast**: Parakeet TDT 0.6B v3 int8 (ONNX), or the optional cache-aware Nemotron Speech
+  Streaming 0.6B int8 (round 7). Loads on demand, unloads when idle.
   Target ≤ 150 ms key-up → text with a warm model (§6).
 - **Files are the settings**: `settings.json`, `keybindings.json`, `theme.json`,
   `voice-control-config.json`. The Settings window is a view over them.
 
-Platforms: the app is **macOS only**. Linux is not a product target; it is the CI runner for
-the platform-independent Rust core (§3).
+Platforms: the app runs on **macOS** and on **Linux with Hyprland on Wayland** (round 7, §10). Linux is not a
+generic desktop target: other compositors are out of scope. The platform-independent Rust core is also tested in
+CI on Linux (§3).
 
 ## 2. Repo layout (inkuno shape)
 
@@ -29,17 +32,18 @@ the platform-independent Rust core (§3).
 jisuno/
   Cargo.toml                  virtual workspace, members = ["crates/*"]
   crates/
-    jisuno/                   macOS app (GPUI): menu bar, HUD, settings; plus the CLI
-                              (setup, models, transcribe, serve, control, model)
+    jisuno/                   app (GPUI): menu bar on macOS, Hyprland app on Linux; plus the CLI
+                              (setup, models, transcribe, serve, control, model, ctl)
     jisuno-logic/             pure, builds anywhere: config schemas + load/validate, command
                               matcher with {slots}, step runner (actions as data), line
                               protocol, VAD state machine, latency accounting
-    jisuno-asr/               Transcriber trait, parakeet (ort), model registry + download,
-                              model lifecycle (load/unload/idle)
+    jisuno-asr/               AsrSession trait, parakeet (ort) and nemotron (cache-aware) families,
+                              model registry + download, model lifecycle (load/unload/idle)
     jisuno-audio/             resample, downmix, WAV; mic capture (cpal) behind a feature
-    jisuno-platform/          macOS only: hotkey event tap, text insert, AX actions, window
-                              placement, app launch, login item, permissions, status item
-    jisuno-ui/                theme tokens, HUD, popover, settings widgets (GPUI)
+    jisuno-platform/          macOS: hotkey event tap, text insert, AX actions, window placement,
+                              app launch, login item, permissions, status item. Linux (Hyprland):
+                              hyprctl, wtype/wl-clipboard, Waybar status file
+    jisuno-ui/                theme tokens, HUD pill, popover, settings cards and widgets (GPUI)
     jisuno-bench/             bench harness and fixtures runner (`jisuno-bench`, bundled in the app)
   docs/design/                this doc, keybindings.md, voice-control.md, app-ui.md,
                               prototypes/
@@ -319,6 +323,24 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
 3. `login_item` registers Jisuno as a login item through `SMAppService.mainApp` (macOS 13+).
 4. Settings -> Performance runs the bundled `jisuno-bench` (shipped inside `Jisuno.app` next to
    `jisuno`); there is no `jisuno bench` subcommand.
+
+**2026-12-04, round 7** (owner decisions from the Linux, HUD and Nemotron work; `app-ui.md` §13 lists them in full)
+1. Linux is a product target: Jisuno runs on Hyprland on Wayland (Omarchy), on x86_64 and aarch64. Other
+   compositors are out of scope. The core stays pure and tested on every platform. This supersedes "macOS only"
+   in round 6 and in §1 above.
+2. Linux hotkeys come from Hyprland binds that run `jisuno ctl <action>` over the app's control socket. The app
+   reads no global keys on Linux. `jisuno setup hyprland` writes the binds; the user adds the `source` line.
+3. Pause and resume: ⌃⌥P (`voice.pause`, listening context) on both platforms, in hands-free sessions. Paused audio
+   is not sent to the model and the dictation limit stops.
+4. A second ASR family: Nemotron Speech Streaming 0.6B int8, cache-aware, with 80, 160, 560 and 1120 ms chunks.
+   The default is 560 ms (provisional). Parakeet v3 stays the default model. The weights are under the NVIDIA Open
+   Model License, which requires its licence text with redistributed copies (`MODELS_NOTICE.md`).
+5. The HUD is a pill with a confidence badge gated by `hud_confidence` (default on). Palettes are `jisuno-dark`
+   (default) and `jisuno-light`, with the token values in `app-ui.md` §1.1.
+6. The pause-split default is 0.5 s. The 0.2 s value split phrases mid-word.
+7. Model export and the release: `scripts/nemotron/export.py` produces the files. A manual workflow checks the int8
+   output against `scripts/nemotron/expected-int8.sha256` before it publishes the `models-nemotron-v1` release.
+   Users can run the export and install it with `jisuno models import`.
 
 ## 11. Open questions
 

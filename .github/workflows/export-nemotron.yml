@@ -75,8 +75,18 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf "$ASSETS" && mkdir -p "$ASSETS"
+          # Asset names must match `mirror_name` in crates/jisuno-asr/src/setup.rs
+          # (NEMOTRON_FILES): int8/encoder_80ms.onnx -> nemotron-encoder-80ms.int8.onnx,
+          # int8/encoder.int8.onnx.data -> nemotron-encoder.int8.onnx.data,
+          # int8/decoder_joint.onnx -> nemotron-decoder_joint.int8.onnx, vocab.txt -> nemotron-vocab.txt.
           while read -r _hash path; do
-            cp "$OUT/$path" "$ASSETS/nemotron-en-0.6b-$(basename "$path")"
+            base="$(basename "$path")"
+            case "$base" in
+              encoder_*ms.onnx) name="nemotron-$(echo "${base%.onnx}" | tr _ -).int8.onnx" ;;
+              decoder_joint.onnx) name="nemotron-decoder_joint.int8.onnx" ;;
+              *) name="nemotron-$base" ;;
+            esac
+            cp "$OUT/$path" "$ASSETS/$name"
           done < "$GITHUB_WORKSPACE/scripts/nemotron/expected-int8.sha256"
           cp "$GITHUB_WORKSPACE/scripts/nemotron/NVIDIA-Open-Model-License.txt" \
             "$ASSETS/NVIDIA-Open-Model-License.txt"

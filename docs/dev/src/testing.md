@@ -79,7 +79,7 @@ cargo run --release -p jisuno-bench -- --json --model parakeet-v3 --fixtures-dir
 | `--gate` | off | Exit 1 when a §6 check fails. Without it the exit code is 0. |
 | `--streaming` | off | Also measure the pause-split path: push cost, `finish()` for 5 s and 15 s, streaming WER. Informational. |
 | `--stream-push-ms` | `100` | Audio per streaming push. |
-| `--stream-config` | `0.2,1.0,8.0` (crate default) | `PAUSE,MIN_SPEECH,MAX_SEG` in seconds. |
+| `--stream-config` | `0.5,1.0,8.0` (crate default) | `PAUSE,MIN_SPEECH,MAX_SEG` in seconds. |
 
 What the checks mean:
 

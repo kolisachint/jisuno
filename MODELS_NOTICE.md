@@ -30,8 +30,8 @@ repositories above, per each license's terms.
 - **Conversion**: exported to ONNX by `scripts/nemotron/export.py` (NeMo 3.0.0,
   ONNX Runtime quantisation). One encoder graph per latency (80, 160, 560, 1120 ms)
   and one decoder/joint graph. The int8 files apply dynamic QInt8 weight
-  quantisation to MatMul and Gemm ops (per-channel scales). No other change to the
-  weights.
+  quantisation to MatMul and Gemm ops (per-channel scales). Apart from the ONNX
+  conversion, that quantisation is the only change to the weights.
 - **Licence**: [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
   Required notice:
 

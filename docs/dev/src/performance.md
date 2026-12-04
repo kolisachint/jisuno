@@ -45,7 +45,7 @@ The "memory warm" number changes with the method. `PERF.md` reports RSS in the e
 | Measure | How |
 |---|---|
 | Warm decode, key-up (full clip), cold load, memory | `cargo run --release -p jisuno-bench -- --fixtures-dir <dir> --runs 5 --warmup 1` (see [Testing](testing.md#bench)) |
-| Streaming push and `finish()` | `jisuno-bench --streaming --stream-config "0.2,1.0,8.0"` |
+| Streaming push and `finish()` | `jisuno-bench --streaming --stream-config "0.5,1.0,8.0"` |
 | Key-up → text in the app | run the app with stderr to a file and read `key-up -> text: N ms (finish M ms, child X MB)` |
 | Helper memory | `footprint <helper pid>` after load and after decodes, or `ps` sampling (`PERF.md`, "Memory") |
 | Per-stage timings | `JISUNO_PROFILE=1 jisuno transcribe --wav <file>` |

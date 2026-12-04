@@ -1,7 +1,7 @@
 # CI / Release workflows
 
 The GitHub Actions workflows live in `.github/workflows/`: `ci.yml`,
-`release.yml`, and `mirror-models.yml`. There is no manual activation step.
+`release.yml`, `mirror-models.yml` and `export-nemotron.yml`. There is no manual activation step.
 Design rules for what runs where: `docs/design/jisuno.md` §3 and §6.1.
 
 Runner rule: anything that can be pure goes in `jisuno-logic` so it is tested
@@ -168,6 +168,30 @@ from HuggingFace and uploads them to this repo's `models-v1` release, as the
 fallback source for `jisuno setup`. Uses only `GITHUB_TOKEN`. Not synced with
 upstream; re-run by hand if upstream changes. `ci-templates/mirror-models.yml`
 is a copy of the same file; keep both identical.
+
+## `export-nemotron.yml`
+
+Manual (`workflow_dispatch` only; `contents: write`). Repeats the Nemotron export
+on `ubuntu-latest` and publishes the int8 files to the `models-nemotron-v1` release.
+Steps:
+
+1. Frees disk (`/usr/share/dotnet`, `/usr/local/lib/android`, `/opt/ghc`). Stops early
+   if `scripts/nemotron/NVIDIA-Open-Model-License.txt` is missing: the owner commits the
+   verbatim licence text first (see `MODELS_NOTICE.md`).
+2. Python 3.11, CPU torch 2.9.1, and `scripts/nemotron/requirements.txt` (pinned NeMo, ONNX,
+   ONNX Runtime).
+3. `python -I scripts/nemotron/export.py --out $RUNNER_TEMP/nemotron-out`. The script has no
+   int8-only mode (`--skip-int8` drops int8), so fp32 is written too, and only int8 is published.
+4. Compares the sha256 of the 9 int8 files (4 encoder graphs, the shared encoder data file,
+   the decoder/joint graph) and of `vocab.txt`, `preprocessor.json` and `streaming.json` with
+   `scripts/nemotron/expected-int8.sha256`. A mismatch prints a `diff` and stops before any upload.
+5. Copies the files to `nemotron-en-0.6b-<file>` names, plus `NVIDIA-Open-Model-License.txt`. Creates
+   the release (`--notes-file MODELS_NOTICE.md`, not marked latest) if missing, and uploads with
+   `--clobber`.
+
+Re-run after a deliberate change to the export; update `expected-int8.sha256` in the same commit.
+The export uses the CPU torch wheel and pinned packages, so a changed runner image or pin shows
+up as a hash mismatch, not as a silent new release.
 
 ## PR-based release flow
 
