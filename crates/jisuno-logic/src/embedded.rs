@@ -4,9 +4,29 @@
 //! ship with the published crate. Other crates must read them through this module, not with
 //! `include_str!` on a path outside the crate (that breaks `cargo package`).
 
+use std::sync::OnceLock;
+
 use crate::settings::EmbeddedFile;
 
-pub const SETTINGS_DEFAULTS: &str = include_str!("../defaults/settings.json");
+/// The `settings.json` written on first run. Linux defaults to typing (`wtype`)
+/// instead of paste, since a Wayland terminal does not paste on Ctrl+V; the
+/// shipped file says `paste` for macOS.
+pub fn settings_defaults() -> &'static str {
+    static LINUX: OnceLock<String> = OnceLock::new();
+    if cfg!(target_os = "linux") {
+        LINUX.get_or_init(|| linux_settings_defaults(SETTINGS_DEFAULTS_TEXT))
+    } else {
+        SETTINGS_DEFAULTS_TEXT
+    }
+}
+
+/// `text` with the insert mode switched to `type`. Pure; the shipped file has
+/// exactly one `"insert": "paste"` (see the tests).
+pub fn linux_settings_defaults(text: &str) -> String {
+    text.replacen("\"insert\": \"paste\"", "\"insert\": \"type\"", 1)
+}
+
+pub const SETTINGS_DEFAULTS_TEXT: &str = include_str!("../defaults/settings.json");
 pub const SETTINGS_SCHEMA: &str = include_str!("../schemas/settings.schema.json");
 pub const KEYBINDINGS_DEFAULTS: &str = include_str!("../defaults/keybindings.json");
 pub const KEYBINDINGS_SCHEMA: &str = include_str!("../schemas/keybindings.schema.json");
@@ -20,7 +40,7 @@ pub fn first_run_files() -> Vec<EmbeddedFile> {
     vec![
         EmbeddedFile {
             name: "settings.json",
-            contents: SETTINGS_DEFAULTS,
+            contents: settings_defaults(),
         },
         EmbeddedFile {
             name: "schemas/settings.schema.json",
@@ -68,5 +88,20 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(file.contents)
                 .unwrap_or_else(|e| panic!("{} is not JSON: {e}", file.name));
         }
+    }
+
+    #[test]
+    fn linux_defaults_type_instead_of_paste() {
+        assert_eq!(
+            SETTINGS_DEFAULTS_TEXT
+                .matches("\"insert\": \"paste\"")
+                .count(),
+            1
+        );
+        let linux = linux_settings_defaults(SETTINGS_DEFAULTS_TEXT);
+        assert!(linux.contains("\"insert\": \"type\""));
+        assert!(!linux.contains("\"insert\": \"paste\""));
+        let value: serde_json::Value = serde_json::from_str(&linux).expect("valid JSON");
+        assert_eq!(value["insert"], "type");
     }
 }

@@ -146,10 +146,10 @@ sleep "$(python3 -c 'import sys; print(max(0.0, float(sys.argv[1]) + 1.0 - 1.5))
 
 wait_for "the first insert" 40 log_has "inserted "
 sleep 0.5
+shot 02-after-insert
 wtype -k Return
 wait_for "the dictated text ('$EXPECT') in the terminal" 20 \
     sh -c "grep -q -- '$EXPECT' '$OUT'"
-shot 02-after-insert
 echo "e2e: typed text contains '$EXPECT'"
 
 # --- hands-free: toggle on, pause, screenshot paused, resume, toggle off ---

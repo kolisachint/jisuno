@@ -11,7 +11,7 @@ fn crate_dir() -> PathBuf {
 
 #[test]
 fn settings_defaults_parse_to_settings_default() {
-    let text = include_str!("../defaults/settings.json");
+    let text = jisuno_logic::embedded::settings_defaults();
     let parsed = Settings::parse(text).expect("defaults/settings.json must validate");
     assert_eq!(parsed, Settings::default());
 }

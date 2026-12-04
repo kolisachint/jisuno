@@ -274,7 +274,7 @@ def share_external_data(graphs: list, out_dir: Path, data_name: str) -> None:
             del t.external_data[:]
             for k, v in ref_e.items():
                 e = t.external_data.add()
-                e.key, e.value = k, v
+                e.key, e.value = k, (data_name if k == "location" else v)
         assert ext_names == set(ref_ext), f"{g.name}: external tensor set differs from reference"
         onnx.save_model(m, str(out_dir / g.name))
         print(f"  {g.name}: {len(ext_names)} external tensors, {n_bytes_checked / 1e6:.0f} MB byte-compared", flush=True)

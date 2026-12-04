@@ -690,11 +690,14 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn log_dir_is_under_library_logs() {
-        assert_eq!(
-            super::log_dir(std::path::Path::new("/Users/x")),
-            std::path::PathBuf::from("/Users/x/Library/Logs/Jisuno")
-        );
+    fn log_dir_is_under_platform_log_home() {
+        let home = std::path::Path::new("/home/x");
+        let expected = if cfg!(target_os = "linux") {
+            "/home/x/.local/state/jisuno"
+        } else {
+            "/home/x/Library/Logs/Jisuno"
+        };
+        assert_eq!(super::log_dir(home), std::path::PathBuf::from(expected));
     }
 
     /// The tap retry waits the full interval, then is due at and after it.

@@ -1003,17 +1003,24 @@ impl AppState {
     /// Run `hyprctl` with `argv`. Missing `hyprctl` (sway, other compositors)
     /// or a refused bind is logged once and otherwise ignored.
     fn run_hyprctl(&mut self, argv: &[String]) {
-        use jisuno_platform::hyprctl;
-        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let result = hyprctl::run_quiet("hyprctl", &args, None, Duration::from_secs(2));
-        if let Err(e) = result {
-            if !self.hyprctl_warned {
-                self.hyprctl_warned = true;
-                self.log(&format!(
-                    "hyprctl {}: {e:#} (session keys not bound)",
-                    argv.join(" ")
-                ));
+        #[cfg(target_os = "linux")]
+        {
+            use jisuno_platform::hyprctl;
+            let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+            let result = hyprctl::run_quiet("hyprctl", &args, None, Duration::from_secs(2));
+            if let Err(e) = result {
+                if !self.hyprctl_warned {
+                    self.hyprctl_warned = true;
+                    self.log(&format!(
+                        "hyprctl {}: {e:#} (session keys not bound)",
+                        argv.join(" ")
+                    ));
+                }
             }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = argv;
         }
     }
 

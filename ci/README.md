@@ -14,7 +14,8 @@ per workflow and ref; a new run cancels the older one in progress.
 
 | Job | Runner | Steps |
 |--|--|--|
-| `core` | ubuntu-latest | installs `libasound2-dev`; `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --workspace` |
+| `core` | ubuntu-latest | installs `libasound2-dev` and the GPUI Linux deps (`pkg-config`, `libxkbcommon-dev`, `libwayland-dev`, `libxcb*-dev`, `libx11-dev`, `libvulkan-dev`, `libfontconfig-dev`, `libfreetype-dev`, `libdbus-1-dev`); `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p jisuno --features app --all-targets -- -D warnings` (the Linux app: Hyprland target); `cargo test --workspace`; `cargo test -p jisuno --features app` |
+| `linux-arm64` | ubuntu-24.04-arm | the same apt deps, then clippy for the workspace and the `app` feature, and `cargo test -p jisuno --features app`. Covers the aarch64 build of the Linux app. No e2e here (see `ci/e2e-linux.sh`) |
 | `macos` | macos-latest (Apple silicon) | `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p jisuno --features app --all-targets -- -D warnings`; `cargo test --workspace`; `cargo test -p jisuno --features app,dev` (debug hooks); `cargo build --release -p jisuno --features app`; `packaging/bundle.sh --version 0.0.0 --arch arm64 --out dist`; uploads the unsigned app zip as `Jisuno-app-unsigned-arm64` (7 days) |
 | `bench` | macos-latest | only on `workflow_dispatch` and on push to `main`. Restores the model cache (`jisuno-models-<model id>-v1`, `JISUNO_MODELS_DIR=$GITHUB_WORKSPACE/models`) and downloads the pinned model on a miss. Generates two `say` fixtures (converted to 16 kHz mono WAV with `afconvert`), runs `cargo run --release -p jisuno-bench -- --json --model parakeet-tdt-0.6b-v3-int8 --fixtures-dir <fixtures>`, uploads `jisuno-bench` (JSON, 7 days). Never gated: no `--gate`. |
 
@@ -22,6 +23,24 @@ per workflow and ref; a new run cancels the older one in progress.
 `X.Y.Z`.
 
 Not yet in CI: the ASR fixture job (design §3, "ASR fixtures", ubuntu).
+
+## `e2e-linux.sh` (local, not run in CI)
+
+`ci/e2e-linux.sh` drives the Linux app on a headless sway: it starts sway with
+a `HEADLESS-1` output and a focused foot running `cat > $OUT`, then `jisuno app`
+(dev build) with a WAV fixture as the mic. It dictates, pauses and resumes a
+hands-free session through `jisuno ctl`, takes `grim` screenshots of the HUD
+and checks that the expected words reach the terminal. Needs sway, foot,
+wtype, grim, python3, a model directory (`JISUNO_MODELS_DIR`) and a fixture
+(`JISUNO_E2E_WAV`, transcript containing `JISUNO_E2E_EXPECT`, default
+`quadrangle`). Output goes to `JISUNO_E2E_OUT` (default `$TMPDIR/jisuno-e2e`).
+
+```bash
+JISUNO_MODELS_DIR=$HOME/models JISUNO_E2E_WAV=ls-5s.wav ci/e2e-linux.sh
+```
+
+Each run uses a fresh `XDG_RUNTIME_DIR` and `HOME`, so the real config and
+the control socket are untouched.
 
 ## `release.yml`
 

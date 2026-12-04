@@ -22,15 +22,51 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Install ALSA
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install ALSA and GPUI deps
+        # ALSA for mic capture; the rest is what gpui-pre's Linux backend links
+        # against (Wayland, X11, Vulkan, fonts, dbus) for the `app` feature.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libx11-dev libx11-xcb-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libdbus-1-dev
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (app feature)
+        run: cargo clippy -p jisuno --features app --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test (app feature)
+        run: cargo test -p jisuno --features app
+
+  linux-arm64:
+    name: Linux (arm64, app feature)
+    # Same Linux app build as `core` on the arm64 runner: the Hyprland target
+    # runs on aarch64 too.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install ALSA and GPUI deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libx11-dev libx11-xcb-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libdbus-1-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (app feature)
+        run: cargo clippy -p jisuno --features app --all-targets -- -D warnings
+      - name: Test (app feature)
+        run: cargo test -p jisuno --features app
 
   macos:
     name: macOS (Apple silicon)

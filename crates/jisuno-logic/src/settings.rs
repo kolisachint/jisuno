@@ -85,8 +85,9 @@ pub enum ModelLoad {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Insert {
-    #[default]
+    #[cfg_attr(not(target_os = "linux"), default)]
     Paste,
+    #[cfg_attr(target_os = "linux", default)]
     Type,
 }
 
@@ -286,7 +287,7 @@ pub fn embedded_settings_files() -> [EmbeddedFile; 2] {
     [
         EmbeddedFile {
             name: "settings.json",
-            contents: embedded::SETTINGS_DEFAULTS,
+            contents: embedded::settings_defaults(),
         },
         EmbeddedFile {
             name: "schemas/settings.schema.json",
@@ -526,13 +527,11 @@ mod tests {
 
     #[test]
     fn defaults_match_defaults_file() {
-        let file: Settings =
-            serde_json::from_str(include_str!("../defaults/settings.json")).unwrap();
+        // The embedded file is platform-specific (Linux defaults insert by typing).
+        let text = crate::embedded::settings_defaults();
+        let file: Settings = serde_json::from_str(text).unwrap();
         assert_eq!(file, Settings::default());
-        assert_eq!(
-            Settings::parse(include_str!("../defaults/settings.json")).unwrap(),
-            Settings::default()
-        );
+        assert_eq!(Settings::parse(text).unwrap(), Settings::default());
     }
 
     #[test]
@@ -735,7 +734,7 @@ mod tests {
         assert_eq!(written.len(), 2);
         assert_eq!(
             fs::read_to_string(dir.settings_path()).unwrap(),
-            include_str!("../defaults/settings.json")
+            crate::embedded::settings_defaults()
         );
         assert_eq!(
             fs::read_to_string(dir.schemas_dir().join("settings.schema.json")).unwrap(),
