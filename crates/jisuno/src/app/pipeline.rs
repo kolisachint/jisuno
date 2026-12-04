@@ -12,7 +12,8 @@ use jisuno_asr::setup::Model as AsrModel;
 use jisuno_audio::mic::{choose_input, InputChoice};
 use jisuno_audio::tones::{self, Tone};
 use jisuno_logic::hold::{CapturedKey, Effect, HoldKind, Input, Mode};
-use jisuno_logic::keybindings::{Command, Key};
+use jisuno_logic::hyprland::{session_bind_argv, session_unbind_argv};
+use jisuno_logic::keybindings::{Command, Key, When as KeyWhen};
 use jisuno_logic::settings::{self};
 use jisuno_platform::{
     frontmost::{self, AppInfo},
@@ -22,12 +23,12 @@ use jisuno_platform::{
     secure_input::{self, SecureInputHolder},
     status_item::MenuAction,
 };
-use jisuno_ui::hud_model::HudState as UiHud;
+use jisuno_ui::hud_model::{HudIntent as UiIntent, HudState as UiHud};
 
 use super::hold_kind_for;
 use super::model::ModelState;
 use super::state::{
-    text_summary, AppState, LastInsert, ListeningUi, PendingTranscribe, RecentEntry,
+    text_summary, AppState, LastInsert, ListeningUi, PendingTranscribe, RecentEntry, SessionBind,
 };
 use super::worker::{AudioSource, ToWorker};
 
@@ -96,7 +97,11 @@ pub(crate) fn cached_input_device_names() -> Vec<String> {
 }
 
 pub(crate) enum NoCxRoute {
-    CloseMic { discard: bool },
+    CloseMic {
+        discard: bool,
+    },
+    /// Pause (`true`) or resume the capture: no UI, just the audio gate.
+    SetCapturePaused(bool),
     CancelLoad,
     ReopenSuppressed,
     HideDeferred,
@@ -117,6 +122,8 @@ fn effect_kind(effect: &Effect) -> &'static str {
         Effect::ShowConfirm { .. } => "ShowConfirm",
         Effect::PassThrough => "PassThrough",
         Effect::Countdown { .. } => "Countdown",
+        Effect::PauseCapture => "PauseCapture",
+        Effect::ResumeCapture => "ResumeCapture",
     }
 }
 
@@ -125,6 +132,8 @@ pub(crate) fn no_cx_route(effect: &Effect) -> NoCxRoute {
     match effect {
         Effect::CloseMic { discard } => NoCxRoute::CloseMic { discard: *discard },
         Effect::CancelModelLoad => NoCxRoute::CancelLoad,
+        Effect::PauseCapture => NoCxRoute::SetCapturePaused(true),
+        Effect::ResumeCapture => NoCxRoute::SetCapturePaused(false),
         Effect::OpenMic => NoCxRoute::ReopenSuppressed,
         Effect::HideHud => NoCxRoute::HideDeferred,
         Effect::StartModelLoad
@@ -161,6 +170,7 @@ impl AppState {
         self.poll_tap_retry(cx);
         self.drain_worker(cx);
         self.drain_hook_requests(cx);
+        self.drain_hud_intents(cx);
         self.drain_cmd_done(cx);
         let effects = self
             .machine
@@ -171,6 +181,7 @@ impl AppState {
             self.log(&format!("hold tick -> {} effect(s)", effects.len()));
         }
         self.exec_effects(cx, effects);
+        self.sync_session_binds();
         self.drain_mic(cx);
         self.poll_partials();
         self.drain_watch(cx);
@@ -236,7 +247,7 @@ impl AppState {
     // --- Event tap ---
 
     pub(crate) fn drain_tap(&mut self, cx: &mut App) {
-        let mut events = Vec::new();
+        let mut events: Vec<KeyEvent> = self.injected_keys.drain(..).collect();
         if let Some(rx) = &self.tap_rx {
             while let Ok(ev) = rx.try_recv() {
                 events.push(ev);
@@ -304,18 +315,22 @@ impl AppState {
 
     pub(crate) fn on_chord(&mut self, cx: &mut App, key: &Key) {
         match self.bindings.lookup(key, None) {
-            Some(Command::HandsFreeToggle) => {
-                if self.check_hold_ready(cx) {
-                    self.handsfree_armed = true;
-                    self.input(cx, Input::HandsFreeToggle, "hands-free toggle");
-                }
-            }
+            Some(Command::HandsFreeToggle) => self.hands_free_toggle(cx),
             Some(Command::Warm) => self.start_load(cx, "warm key"),
             Some(Command::Unload) => self.unload_model("unload key"),
             Some(Command::Settings) => self.open_settings(cx),
             Some(Command::Menu) => self.toggle_popover(cx),
             Some(command) => self.log(&format!("chord for {command:?} — no app action yet")),
             None => {}
+        }
+    }
+
+    /// Hands-free toggle (⌃⌥Space, the HUD stop button, `ctl toggle`): starts
+    /// a session, or ends one, after the model/mic pre-checks.
+    pub(crate) fn hands_free_toggle(&mut self, cx: &mut App) {
+        if self.check_hold_ready(cx) {
+            self.handsfree_armed = true;
+            self.input(cx, Input::HandsFreeToggle, "hands-free toggle");
         }
     }
 
@@ -514,6 +529,7 @@ impl AppState {
         }
         self.mic_open = false;
         self.handsfree_vad = None;
+        self.capture_paused = false;
         if discard {
             self.buffer.clear();
             self.heard_speech = false;
@@ -605,6 +621,11 @@ impl AppState {
         }
         let mut silence = false;
         for chunk in &chunks {
+            // Paused hands-free: the audio is dropped here, so it never reaches
+            // the level meter, the VAD (no silence stop while paused) or the ASR.
+            if self.capture_paused {
+                continue;
+            }
             let rms = jisuno_logic::vad::rms(chunk);
             if rms > self.level {
                 self.level = rms;
@@ -760,6 +781,8 @@ impl AppState {
                 Effect::RunCommand => self.run_command(cx),
                 Effect::ShowConfirm { label } => self.show_confirm(cx, label),
                 Effect::PassThrough => {}
+                Effect::PauseCapture => self.set_capture_paused(true),
+                Effect::ResumeCapture => self.set_capture_paused(false),
                 Effect::Countdown { secs_left } => {
                     if let Some(listening) = &mut self.listening {
                         listening.countdown_ms = Some(secs_left * 1000);
@@ -786,6 +809,7 @@ impl AppState {
         for effect in effects {
             match no_cx_route(&effect) {
                 NoCxRoute::CloseMic { discard } => self.close_mic(discard),
+                NoCxRoute::SetCapturePaused(paused) => self.set_capture_paused(paused),
                 NoCxRoute::CancelLoad => self.cancel_load(),
                 NoCxRoute::ReopenSuppressed => self.open_mic_no_cx(),
                 NoCxRoute::HideDeferred => {
@@ -825,15 +849,8 @@ impl AppState {
                     Tone::StartCommand
                 });
                 let bluetooth_note = dictate && self.take_bluetooth_note();
-                self.listening = Some(ListeningUi {
-                    dictate,
-                    hands_free: false,
-                    level: 0.5,
-                    loading_since: (self.model_state != ModelState::Warm).then(Instant::now),
-                    countdown_ms: None,
-                    partial: None,
-                    bluetooth_note,
-                });
+                self.level_history.clear();
+                self.listening = Some(self.new_listening_ui(dictate, false, bluetooth_note));
                 if dictate {
                     self.log("hud: listening dictate");
                 } else {
@@ -842,19 +859,160 @@ impl AppState {
                 self.open_listening_hud(cx);
             }
             LogicHud::HandsFree => {
+                // A resume comes back as HandsFree too: keep the session, end
+                // the pause and its clock.
+                if let Some(listening) = self.listening.as_mut().filter(|l| l.hands_free) {
+                    if let Some(since) = listening.paused_since.take() {
+                        listening.paused_ms += since.elapsed().as_millis() as u64;
+                    }
+                    self.log("hud: hands-free resumed");
+                    self.refresh_hud_now(cx);
+                    return;
+                }
                 self.play_tone(Tone::StartDictate);
                 let bluetooth_note = self.take_bluetooth_note();
-                self.listening = Some(ListeningUi {
-                    dictate: true,
-                    hands_free: true,
-                    level: 0.5,
-                    loading_since: (self.model_state != ModelState::Warm).then(Instant::now),
-                    countdown_ms: None,
-                    partial: None,
-                    bluetooth_note,
-                });
+                self.level_history.clear();
+                self.listening = Some(self.new_listening_ui(true, true, bluetooth_note));
                 self.log("hud: hands-free");
                 self.open_listening_hud(cx);
+            }
+            LogicHud::Paused => {
+                if let Some(listening) = self.listening.as_mut() {
+                    listening.paused_since.get_or_insert_with(Instant::now);
+                }
+                self.log("hud: hands-free paused");
+                if self.hud.is_some() {
+                    self.refresh_hud_now(cx);
+                } else {
+                    self.open_listening_hud(cx);
+                }
+            }
+        }
+    }
+
+    /// A fresh listening UI for a hold or hands-free session.
+    fn new_listening_ui(
+        &self,
+        dictate: bool,
+        hands_free: bool,
+        bluetooth_note: bool,
+    ) -> ListeningUi {
+        ListeningUi {
+            dictate,
+            hands_free,
+            level: 0.5,
+            loading_since: (self.model_state != ModelState::Warm).then(Instant::now),
+            countdown_ms: None,
+            partial: None,
+            bluetooth_note,
+            started: Instant::now(),
+            paused_since: None,
+            paused_ms: 0,
+            confidence: None,
+            word_confidence: Vec::new(),
+        }
+    }
+
+    /// Pause or resume the audio gate. The mic stays open; the drain drops
+    /// the chunks (see `drain_mic_raw`).
+    pub(crate) fn set_capture_paused(&mut self, paused: bool) {
+        self.capture_paused = paused;
+        self.log(if paused {
+            "capture paused"
+        } else {
+            "capture resumed"
+        });
+    }
+
+    /// HUD button presses: pause/resume feed the machine's pause toggle, stop
+    /// ends the hands-free session like the toggle key.
+    pub(crate) fn drain_hud_intents(&mut self, cx: &mut App) {
+        while let Ok(intent) = self.hud_intent_rx.try_recv() {
+            match intent {
+                UiIntent::Pause | UiIntent::Resume => self.input(cx, Input::Pause, "hud pause"),
+                UiIntent::Stop => self.input(cx, Input::HandsFreeToggle, "hud stop"),
+            }
+        }
+    }
+
+    /// Linux: while a listening or confirm session is up, bind its `when`
+    /// keys (Esc, Return, pause) in Hyprland; unbind them when it ends. Only
+    /// the changes shell out. No-op on macOS, where the event tap sees them.
+    pub(crate) fn sync_session_binds(&mut self) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let want = self.wanted_session_binds();
+        if want == self.session_binds {
+            return;
+        }
+        for old in std::mem::take(&mut self.session_binds) {
+            self.run_hyprctl(&old.unbind);
+        }
+        for new in &want {
+            self.run_hyprctl(&new.bind);
+        }
+        self.session_binds = want;
+    }
+
+    /// The session binds that should be live now, from the bindings with a
+    /// `when` matching the current listening/confirm state. Duplicates (Esc
+    /// bound for both contexts) appear once.
+    fn wanted_session_binds(&self) -> Vec<SessionBind> {
+        let listening = self.listening.is_some();
+        let confirming = self.confirming.is_some();
+        let popover = self.popover.is_some();
+        if !listening && !confirming && !popover {
+            return Vec::new();
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return Vec::new();
+        };
+        let mut out: Vec<SessionBind> = Vec::new();
+        // An open popover has no key handler: Esc goes through the bind and
+        // `cancel` closes it. Skipped while a session also owns Esc.
+        if popover && !listening && !confirming {
+            out.push(SessionBind {
+                bind: jisuno_logic::hyprland::popover_escape_bind_argv(&exe),
+                unbind: jisuno_logic::hyprland::escape_unbind_argv(),
+            });
+        }
+        for binding in &self.bindings.bindings {
+            let active = match binding.when {
+                Some(KeyWhen::Listening) => listening,
+                Some(KeyWhen::Confirming) => confirming,
+                None => false,
+            };
+            if !active {
+                continue;
+            }
+            let Some(bind) = session_bind_argv(binding, &exe) else {
+                continue;
+            };
+            let entry = SessionBind {
+                bind,
+                unbind: session_unbind_argv(binding),
+            };
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
+        }
+        out
+    }
+
+    /// Run `hyprctl` with `argv`. Missing `hyprctl` (sway, other compositors)
+    /// or a refused bind is logged once and otherwise ignored.
+    fn run_hyprctl(&mut self, argv: &[String]) {
+        use jisuno_platform::hyprctl;
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let result = hyprctl::run_quiet("hyprctl", &args, None, Duration::from_secs(2));
+        if let Err(e) = result {
+            if !self.hyprctl_warned {
+                self.hyprctl_warned = true;
+                self.log(&format!(
+                    "hyprctl {}: {e:#} (session keys not bound)",
+                    argv.join(" ")
+                ));
             }
         }
     }
@@ -959,6 +1117,7 @@ impl AppState {
         cx: &mut App,
         id: u64,
         text: String,
+        confidence: Option<f32>,
         decode_ms: u64,
         child_rss_mb: u64,
     ) {
@@ -1015,12 +1174,14 @@ impl AppState {
                         let words = text.split_whitespace().count();
                         self.push_recent(text.clone(), None);
                         let latency = self.show_latency.then_some(key_up_ms as u64);
+                        let confidence =
+                            self.settings.hud_confidence.then_some(confidence).flatten();
                         self.show_ephemeral(
                             cx,
                             UiHud::Inserted {
                                 words: words as u32,
                                 latency_ms: latency,
-                                confidence: None,
+                                confidence,
                             },
                             &format!("inserted {words} words"),
                         );

@@ -12,9 +12,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, App,
-    BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba, Stateful, StyledText,
-    TextRun, UnderlineStyle, Window,
+    div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    AnyWindowHandle, App, BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba,
+    Stateful, StyledText, TextRun, UnderlineStyle, Window, WindowHandle,
 };
 
 /// Load the macOS system faces at runtime: SF Pro (`SFNS.ttf`) and SF Mono
@@ -67,6 +67,31 @@ use crate::tokens::{BODY, GRID};
 
 /// Called when a HUD control is pressed. The app performs the intent.
 pub type IntentCallback = Rc<dyn Fn(HudIntent, &mut Window, &mut App)>;
+
+/// Update the showing HUD window's state, if it is still open. Shared by the
+/// macOS panel and the Linux layer-shell surface (both host a [`HudView`]).
+pub fn update_hud_window(
+    handle: AnyWindowHandle,
+    state: HudState,
+    cx: &mut App,
+) -> anyhow::Result<()> {
+    let handle: WindowHandle<HudView> = handle
+        .downcast()
+        .ok_or_else(|| anyhow::anyhow!("HUD window changed type"))?;
+    handle.update(cx, |view, _, cx| {
+        view.set_state(state, cx);
+    })?;
+    Ok(())
+}
+
+/// Close the HUD window, if it is still open.
+pub fn close_hud_window(handle: AnyWindowHandle, cx: &mut App) {
+    if let Some(typed) = handle.downcast::<HudView>() {
+        let _ = typed.update(cx, |_, window, _| {
+            window.remove_window();
+        });
+    }
+}
 
 /// A HUD pill showing one state. The app replaces the state (and the view)
 /// on every HUD change; one state at a time (§3.2).

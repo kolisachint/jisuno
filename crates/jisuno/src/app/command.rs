@@ -13,7 +13,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gpui::App;
-use jisuno_logic::hold::Input;
+use jisuno_logic::hold::{HoldKind, Input};
+use jisuno_logic::keybindings::{Command as KeyCommand, Key};
+use jisuno_platform::keys::{KeyEvent, RightKey};
+
+use crate::ipc::Window as OpenWindow;
 use jisuno_logic::runner::{self, Commands, Outcome, Plan, Resolution};
 use jisuno_logic::settings::ConfigDir;
 use jisuno_logic::voice_control::{self, Config, WindowDef};
@@ -34,6 +38,20 @@ pub(crate) enum HookRequest {
     WarmModel,
     UnloadModel,
     OpenMenu,
+    /// Hold key edge from the control socket (Linux hotkeys, `ctl dictate-start`).
+    HoldKey {
+        kind: HoldKind,
+        down: bool,
+    },
+    /// Hands-free toggle (`ctl toggle`).
+    Toggle,
+    /// Pause/resume a hands-free session (`ctl pause`).
+    Pause,
+    /// Esc (`ctl cancel`) and Return (`ctl confirm`).
+    Cancel,
+    Confirm,
+    /// Open Settings or the popover (`ctl open`).
+    Open(OpenWindow),
 }
 
 /// A finished command run, back on the tick thread for HUD + Recent.
@@ -278,15 +296,47 @@ impl AppState {
         self.replace_hud(cx, state, origin, true);
     }
 
-    /// Main-thread hook requests from command worker threads.
+    /// Main-thread hook requests from command worker threads and the control
+    /// socket. Key requests become [`KeyEvent`]s for the next tap drain, so the
+    /// hold and capture rules apply exactly as for a real key.
     pub(crate) fn drain_hook_requests(&mut self, cx: &mut App) {
         while let Ok(req) = self.hook_rx.try_recv() {
             match req {
                 HookRequest::WarmModel => self.start_load(cx, "command"),
                 HookRequest::UnloadModel => self.unload_model("command"),
-                HookRequest::OpenMenu => self.status.pop_menu(),
+                HookRequest::OpenMenu => {
+                    if cfg!(target_os = "linux") {
+                        self.toggle_popover(cx);
+                    } else {
+                        self.status.pop_menu();
+                    }
+                }
+                HookRequest::HoldKey { kind, down } => match self.hold_key_for(kind) {
+                    Some(key) if down => self.injected_keys.push_back(KeyEvent::HoldDown(key)),
+                    Some(key) => self.injected_keys.push_back(KeyEvent::HoldUp(key)),
+                    None => self.log("ctl: no hold binding for that command"),
+                },
+                HookRequest::Toggle => self.hands_free_toggle(cx),
+                HookRequest::Pause => self.input(cx, Input::Pause, "pause (ctl)"),
+                HookRequest::Cancel => self.injected_keys.push_back(KeyEvent::Escape),
+                HookRequest::Confirm => self.injected_keys.push_back(KeyEvent::Return),
+                HookRequest::Open(OpenWindow::Settings) => self.open_settings(cx),
+                HookRequest::Open(OpenWindow::Menu) => self.toggle_popover(cx),
             }
         }
+    }
+
+    /// The physical hold key bound to `kind` (Right Option for dictate by
+    /// default), for a key the control socket injects.
+    fn hold_key_for(&self, kind: HoldKind) -> Option<RightKey> {
+        let command = match kind {
+            HoldKind::Dictate => KeyCommand::Dictate,
+            HoldKind::Command => KeyCommand::VoiceCommand,
+        };
+        self.bindings.bindings.iter().find_map(|b| match b.key {
+            Key::Hold(side) if b.hold && b.command == command => Some(RightKey::from(side)),
+            _ => None,
+        })
     }
 
     /// Finished command runs: H8 on success, H12 plus a `failed` Recent row

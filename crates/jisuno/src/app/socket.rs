@@ -1,5 +1,6 @@
 //! Control socket server: one-line JSON over
-//! `~/Library/Application Support/jisuno/jisuno.sock`.
+//! `~/Library/Application Support/jisuno/jisuno.sock` (macOS) or
+//! `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` (Linux).
 //!
 //! The listener runs on its own thread with a [`SocketSnapshot`] refreshed by
 //! the tick; `warm`/`unload` travel back as [`HookRequest`] so the tick owns
@@ -15,7 +16,8 @@ use std::time::Duration;
 
 use crate::app::command::HookRequest;
 use crate::app::model::ModelState;
-use crate::ipc::{self, ClientError, Request, Response};
+use crate::ipc::{self, ClientError, HoldKey, Request, Response, Window};
+use jisuno_logic::hold::HoldKind;
 
 /// Read and write timeout per connection: a client that stalls cannot pin a
 /// thread for longer than this.
@@ -82,6 +84,24 @@ fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<Hoo
         }
         Request::Unload if snapshot.busy => (Response::err("busy"), None),
         Request::Unload => (Response::ok(), Some(HookRequest::UnloadModel)),
+        Request::Key { key, down } => {
+            let kind = match key {
+                HoldKey::Dictate => HoldKind::Dictate,
+                HoldKey::Command => HoldKind::Command,
+            };
+            (
+                Response::ok(),
+                Some(HookRequest::HoldKey { kind, down: *down }),
+            )
+        }
+        Request::Toggle => (Response::ok(), Some(HookRequest::Toggle)),
+        Request::Pause => (Response::ok(), Some(HookRequest::Pause)),
+        Request::Cancel => (Response::ok(), Some(HookRequest::Cancel)),
+        Request::Confirm => (Response::ok(), Some(HookRequest::Confirm)),
+        Request::Open { window } => {
+            let window: Window = *window;
+            (Response::ok(), Some(HookRequest::Open(window)))
+        }
     }
 }
 

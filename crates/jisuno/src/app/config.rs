@@ -148,11 +148,15 @@ static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// `~/Library/Logs/Jisuno` under `home`. Pure: unit-tested below.
 fn log_dir(home: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(target_os = "linux") {
+        return home.join(".local").join("state").join("jisuno");
+    }
     home.join("Library").join("Logs").join("Jisuno")
 }
 
 /// Launched without a terminal (Finder, `open`, login item): send stderr to
-/// `~/Library/Logs/Jisuno/jisuno.log`, appending. A log over 5 MB moves to
+/// `~/Library/Logs/Jisuno/jisuno.log` (`~/.local/state/jisuno/jisuno.log` on
+/// Linux), appending. A log over 5 MB moves to
 /// `jisuno.log.1` first. A terminal keeps stderr as it is. Best effort: a
 /// failure here leaves stderr where it was.
 pub(crate) fn redirect_stderr_to_log() {
@@ -569,6 +573,11 @@ impl AppState {
     /// Start the event tap with the current bindings and capture mode, then
     /// replace the old one. The old tap stays up when the new one fails.
     pub(crate) fn start_tap(&mut self) -> Result<()> {
+        if cfg!(target_os = "linux") {
+            // Wayland has no global tap: hotkeys are Hyprland binds that reach
+            // the socket, so there is never a tap to (re)start or retry.
+            return Ok(());
+        }
         let machine_w = Arc::clone(&self.machine);
         let tap_capture_w = Arc::clone(&self.tap_capture);
         let should_capture: ShouldCapture = Arc::new(move |captured: Captured| {

@@ -59,7 +59,7 @@ enum Command {
     #[command(name = "asr-worker", hide = true)]
     AsrWorker,
     /// Start the menu bar app (macOS, `app` feature).
-    #[cfg(all(feature = "app", target_os = "macos"))]
+    #[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
     App(AppArgs),
 }
 
@@ -163,7 +163,7 @@ enum ModelsCommand {
 }
 
 #[derive(Args, Clone, Debug)]
-#[cfg(all(feature = "app", target_os = "macos"))]
+#[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
 struct AppArgs {
     /// Substitute this WAV file for the microphone (hidden debug flag, `dev`
     /// builds only).
@@ -221,7 +221,10 @@ impl TranscribeArgs {
     /// Defaults used when `transcribe` runs as the implicit command, honoring
     /// the same env vars clap would. Unused with the `app` feature on macOS,
     /// where bare `jisuno` starts the menu bar app instead.
-    #[cfg_attr(all(feature = "app", target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        all(feature = "app", any(target_os = "macos", target_os = "linux")),
+        allow(dead_code)
+    )]
     fn from_env() -> Self {
         let model =
             std::env::var("JISUNO_MODEL").unwrap_or_else(|_| "parakeet-tdt-0.6b-v3-int8".into());
@@ -261,7 +264,7 @@ enum ModelCommand {
 /// `error: Jisuno is not running` when the app is down.
 /// Launch options for `jisuno app`. The hidden `--debug-*` flags exist only
 /// in `dev` builds; their env twins are read by `AppOptions::from_env`.
-#[cfg(all(feature = "app", target_os = "macos"))]
+#[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
 fn app_options(args: AppArgs) -> crate::app::AppOptions {
     #[cfg(feature = "dev")]
     {
@@ -417,7 +420,10 @@ fn run_setup_hyprland() -> anyhow::Result<()> {
     let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let path = hyprland::conf_path(xdg.as_deref(), home.as_deref())
         .context("neither HOME nor XDG_CONFIG_HOME is set")?;
-    write_atomic(&path, &hyprland::generate(&bindings))?;
+    // The binds run this binary by absolute path (Hyprland's exec has no
+    // PATH guarantee for the session), so write the path that generated them.
+    let exe = std::env::current_exe().context("finding the jisuno binary")?;
+    write_atomic(&path, &hyprland::generate(&bindings, &exe))?;
 
     let shown = hyprland::tilde_path(&path, home.as_deref());
     println!("wrote {}", path.display());
@@ -488,7 +494,7 @@ pub fn run() {
             }
             Ok(())
         }
-        #[cfg(all(feature = "app", target_os = "macos"))]
+        #[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
         Some(Command::App(args)) => {
             crate::app::run(app_options(args));
             Ok(())
@@ -496,12 +502,12 @@ pub fn run() {
         None => {
             // With the `app` feature on macOS, bare `jisuno` starts the menu
             // bar app; everywhere else it transcribes from the mic.
-            #[cfg(all(feature = "app", target_os = "macos"))]
+            #[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
             {
                 crate::app::run(crate::app::AppOptions::from_env());
                 Ok(())
             }
-            #[cfg(not(all(feature = "app", target_os = "macos")))]
+            #[cfg(not(all(feature = "app", any(target_os = "macos", target_os = "linux"))))]
             {
                 run_transcribe(TranscribeArgs::from_env())
             }

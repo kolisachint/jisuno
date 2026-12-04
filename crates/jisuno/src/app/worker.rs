@@ -83,9 +83,6 @@ pub(crate) enum FromWorker {
         gen: u64,
         err: String,
     },
-    // The confidence fields are plumbed for the HUD (a later step); no
-    // reader yet.
-    #[allow(dead_code)]
     Partial {
         stream: u64,
         text: String,
@@ -95,13 +92,10 @@ pub(crate) enum FromWorker {
     PartialFailed {
         stream: u64,
     },
-    // Confidence fields: see `Partial`.
-    #[allow(dead_code)]
     Transcript {
         id: u64,
         text: String,
         confidence: Option<f32>,
-        word_confidence: Vec<f32>,
         decode_ms: u64,
         child_rss_mb: u64,
     },
@@ -311,7 +305,6 @@ fn do_finish(
                 id: reply,
                 text: hyp.text,
                 confidence: hyp.confidence,
-                word_confidence: hyp.word_confidence,
                 decode_ms: started.elapsed().as_millis() as u64,
                 child_rss_mb: child_rss(worker),
             }),
@@ -350,7 +343,6 @@ fn do_finish(
             id: reply,
             text: hyp.text,
             confidence: hyp.confidence,
-            word_confidence: hyp.word_confidence,
             decode_ms: started.elapsed().as_millis() as u64,
             child_rss_mb: child_rss(worker),
         }),

@@ -267,14 +267,7 @@ impl AppState {
         let emit_open = emit.clone();
         let fingerprint = self.popover_fingerprint(cx);
         match cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: None,
-                focus: true,
-                show: true,
-                window_background: gpui::WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            },
+            popover_window_options(bounds, screen.usable_top),
             |_, cx| {
                 cx.new(|_| PopoverRoot {
                     model: model_open,
@@ -407,6 +400,33 @@ pub(crate) fn copy_to_clipboard(text: &str) {
 
 /// Window height for the model: base chrome plus one row per Recent entry
 /// (or the one `Nothing yet.` row), measured against `popover_view`.
+/// Window options for the popover at `bounds` (macOS: a transparent panel
+/// under the status item).
+#[cfg(target_os = "macos")]
+fn popover_window_options(bounds: Bounds<gpui::Pixels>, _screen_top: f64) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        window_background: gpui::WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+/// Window options for the popover on Linux: a layer-shell surface anchored
+/// top-right under the bar, keyboard on demand. Esc closes it through the
+/// Hyprland bind (see `wanted_session_binds`).
+#[cfg(target_os = "linux")]
+fn popover_window_options(bounds: Bounds<gpui::Pixels>, screen_top: f64) -> WindowOptions {
+    use jisuno_ui::hud_layer::{layer_window_options, popover_layer_options};
+    let layer = popover_layer_options(screen_top as f32 + 4.0, 8.0);
+    let height = bounds.size.height.to_f64() as f32;
+    let mut options = layer_window_options(layer, POPOVER_W, height);
+    options.focus = true;
+    options
+}
+
 fn popover_height(model: &PopoverModel) -> f32 {
     let mut height = 469.0;
     height += 33.0 * model.recent_rows().len().max(1) as f32;
@@ -504,6 +524,7 @@ impl AppState {
                 }),
                 focus: true,
                 show: true,
+                app_id: Some("jisuno".into()),
                 ..Default::default()
             },
             |_, cx| {
@@ -1138,6 +1159,7 @@ impl AppState {
                 }),
                 focus: true,
                 show: true,
+                app_id: Some("jisuno".into()),
                 ..Default::default()
             },
             |_, cx| {

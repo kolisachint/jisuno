@@ -36,6 +36,7 @@ import numpy as np
 import onnx
 import onnxruntime
 import torch
+from onnx import TensorProto
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from omegaconf import OmegaConf
 
@@ -224,15 +225,96 @@ def quantize(src: Path, dst: Path, per_channel: bool) -> None:
     print(f"  quantized {src.name} -> int8 in {time.time() - t0:.0f}s", flush=True)
 
 
-def artifact_entry(path: Path) -> dict:
-    files = [path] + ([path.with_name(path.name + ".data")] if path.with_name(path.name + ".data").exists() else [])
-    total = sum(f.stat().st_size for f in files)
+def external_entries(t) -> dict:
+    return {e.key: e.value for e in t.external_data}
+
+
+def read_external(graph_dir: Path, entries: dict) -> bytes:
+    with (graph_dir / entries["location"]).open("rb") as f:
+        f.seek(int(entries.get("offset", 0)))
+        return f.read(int(entries["length"]))
+
+
+def share_external_data(graphs: list, out_dir: Path, data_name: str) -> None:
+    """Re-point several encoder graphs at ONE shared external-data file.
+
+    graphs[0] defines the layout. Every other graph must have the same external
+    initializers (names, dtype, shape) with byte-identical contents. Its entries are then
+    rewritten to graphs[0]'s offsets and location, and the graph is saved into out_dir.
+    Inline initializers (small constants, graph-specific) are kept as they are.
+    """
+    ref_dir = graphs[0].parent
+    ref = onnx.load(str(graphs[0]), load_external_data=False)
+    ref_ext = {t.name: t for t in ref.graph.initializer if t.data_location == TensorProto.EXTERNAL}
+    locations = {external_entries(t)["location"] for t in ref_ext.values()}
+    assert len(locations) == 1, f"reference graph uses several data files: {locations}"
+    ref_file = locations.pop()
+    shutil.copyfile(ref_dir / ref_file, out_dir / data_name)
+    ref_entries = {n: external_entries(t) for n, t in ref_ext.items()}
+    print(f"  shared data {data_name}: {len(ref_ext)} tensors", flush=True)
+
+    for g in graphs:
+        m = onnx.load(str(g), load_external_data=False)
+        ext_names = set()
+        n_bytes_checked = 0
+        for t in m.graph.initializer:
+            if t.data_location != TensorProto.EXTERNAL:
+                continue
+            ext_names.add(t.name)
+            ref_t = ref_ext.get(t.name)
+            assert ref_t is not None, f"{g.name}: external tensor {t.name} not in reference graph"
+            assert t.data_type == ref_t.data_type and list(t.dims) == list(ref_t.dims), (g.name, t.name)
+            own = external_entries(t)
+            ref_e = ref_entries[t.name]
+            assert int(own["length"]) == int(ref_e["length"]), (g.name, t.name)
+            if g is not graphs[0]:
+                same = read_external(g.parent, own) == read_external(ref_dir, ref_e)
+                assert same, f"weights differ between {g.name} and {graphs[0].name}: {t.name}"
+                n_bytes_checked += int(own["length"])
+            del t.external_data[:]
+            for k, v in ref_e.items():
+                e = t.external_data.add()
+                e.key, e.value = k, v
+        assert ext_names == set(ref_ext), f"{g.name}: external tensor set differs from reference"
+        onnx.save_model(m, str(out_dir / g.name))
+        print(f"  {g.name}: {len(ext_names)} external tensors, {n_bytes_checked / 1e6:.0f} MB byte-compared", flush=True)
+
+
+def verify_shared(stage_graphs: list, final_graphs: list, geos: list) -> None:
+    """onnxruntime on the shared-file graphs must give bit-identical outputs to the staged ones."""
+    rng = np.random.default_rng(0)
+    for stage, final, geo in zip(stage_graphs, final_graphs, geos):
+        window = geo["window_frames"]
+        feed = {
+            "audio_signal": rng.standard_normal((1, 128, window)).astype(np.float32),
+            "length": np.array([window], np.int64),
+            "cache_last_channel": rng.standard_normal((1, 24, 70, 1024)).astype(np.float32) * 0.1,
+            "cache_last_time": rng.standard_normal((1, 24, 1024, 8)).astype(np.float32) * 0.1,
+            "cache_last_channel_len": np.array([50], np.int64),
+        }
+        outs = []
+        for path in (stage, final):
+            sess = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+            outs.append(sess.run(None, feed))
+            del sess
+        for i, (a, b) in enumerate(zip(outs[0], outs[1])):
+            assert np.array_equal(a, b), f"{final.name}: output {i} differs from staged graph"
+        print(f"  verified {final.name}: {len(outs[0])} outputs identical to staged graph", flush=True)
+
+
+def artifact_entry(path: Path, data_dir: Path) -> dict:
+    """Describe an ONNX graph and the data files it references (shared files are listed once per dir)."""
+    m = onnx.load(str(path), load_external_data=False)
+    locations = sorted({external_entries(t)["location"] for t in m.graph.initializer
+                        if t.data_location == TensorProto.EXTERNAL})
+    files = [data_dir / loc for loc in locations]
     return {
         "file": path.name,
-        "bytes_total": total,
-        "sha256": sha256_file(path) if not any(f.name.endswith(".data") for f in files) else None,
-        "external_data": [f.name for f in files[1:]],
-        "external_data_sha256": {f.name: sha256_file(f) for f in files[1:]},
+        "bytes_graph": path.stat().st_size,
+        "external_data": locations,
+        "external_data_bytes": {f.name: f.stat().st_size for f in files},
+        "sha256": sha256_file(path) if not files else None,
+        "external_data_sha256": {f.name: sha256_file(f) for f in files},
         "io": onnx_io_specs(path),
     }
 
@@ -272,30 +354,54 @@ def main() -> None:
     write_preprocessor(model, out)
     blank_id = write_vocab(model, out)
 
+    # Encoders are first written one graph + one private .data file each, under a staging
+    # directory. They are then re-pointed at one shared .data file per precision, which
+    # is byte-verified against the staged files and then checked with onnxruntime.
+    stage = out / ".stage"
+    stage_fp32 = stage / "fp32"
+    stage_int8 = stage / "int8"
+    stage_fp32.mkdir(parents=True, exist_ok=True)
+    stage_int8.mkdir(parents=True, exist_ok=True)
+
     geometry = {}
     for r in args.settings:
         ms = (r + 1) * 80
-        path = fp32_dir / f"encoder_{ms}ms.onnx"
-        geometry[r] = export_encoder(model, r, path)
+        geometry[r] = export_encoder(model, r, stage_fp32 / f"encoder_{ms}ms.onnx")
         geometry[r]["encoder_file"] = f"encoder_{ms}ms.onnx"
 
     decoder_path = fp32_dir / "decoder_joint.onnx"
     export_decoder(model, decoder_path)
 
+    enc_fp32_stage = [stage_fp32 / g["encoder_file"] for g in geometry.values()]
+    print("sharing fp32 encoder weights", flush=True)
+    share_external_data(enc_fp32_stage, fp32_dir, "encoder.onnx.data")
+    enc_fp32_final = [fp32_dir / g["encoder_file"] for g in geometry.values()]
+    verify_shared(enc_fp32_stage, enc_fp32_final, list(geometry.values()))
+
     artifacts = {"fp32": {}, "int8": {}}
-    fp32_files = [fp32_dir / g["encoder_file"] for g in geometry.values()] + [decoder_path]
     if not args.skip_int8:
-        for src in fp32_files:
-            dst = int8_dir / src.name
+        enc_int8_stage = []
+        for src in enc_fp32_stage:
+            dst = stage_int8 / src.name
             quantize(src, dst, per_channel=not args.per_tensor)
-    for src in fp32_files:
-        artifacts["fp32"][src.name] = artifact_entry(src)
-        print(f"  sha256 fp32/{src.name} {artifacts['fp32'][src.name]['sha256']}", flush=True)
+            enc_int8_stage.append(dst)
+        print("sharing int8 encoder weights", flush=True)
+        share_external_data(enc_int8_stage, int8_dir, "encoder.int8.onnx.data")
+        enc_int8_final = [int8_dir / g["encoder_file"] for g in geometry.values()]
+        verify_shared(enc_int8_stage, enc_int8_final, list(geometry.values()))
+        quantize(decoder_path, int8_dir / decoder_path.name, per_channel=not args.per_tensor)
+    shutil.rmtree(stage)
+
+    for g in geometry.values():
+        artifacts["fp32"][g["encoder_file"]] = artifact_entry(fp32_dir / g["encoder_file"], fp32_dir)
+        if not args.skip_int8:
+            artifacts["int8"][g["encoder_file"]] = artifact_entry(int8_dir / g["encoder_file"], int8_dir)
+    artifacts["fp32"][decoder_path.name] = artifact_entry(decoder_path, fp32_dir)
     if not args.skip_int8:
-        for src in fp32_files:
-            dst = int8_dir / src.name
-            artifacts["int8"][dst.name] = artifact_entry(dst)
-            print(f"  sha256 int8/{dst.name} {artifacts['int8'][dst.name]['sha256']}", flush=True)
+        artifacts["int8"][decoder_path.name] = artifact_entry(int8_dir / decoder_path.name, int8_dir)
+    for kind in artifacts:
+        for name, entry in artifacts[kind].items():
+            print(f"  sha256 {kind}/{name} {entry['sha256'] or entry['external_data_sha256']}", flush=True)
 
     streaming = {
         "model": MODEL_ID,

@@ -78,7 +78,17 @@ mod linux {
     use crate::hyprctl;
 
     pub(super) fn frontmost_app() -> Option<AppInfo> {
-        // No Hyprland, or no focused window: `None`, as on macOS without a
+        // Without `hyprctl` (sway, other compositors) the focused app cannot be
+        // named. Insertion still goes to the focused window, so report an
+        // anonymous target rather than "focus lost".
+        if !hyprctl::on_path("hyprctl") {
+            return Some(AppInfo {
+                bundle_id: None,
+                name: "focused window".to_string(),
+                pid: 0,
+            });
+        }
+        // Hyprland with no focused window: `None`, as on macOS without a
         // frontmost app.
         let client = hyprctl::active_window().ok()??;
         Some(AppInfo {

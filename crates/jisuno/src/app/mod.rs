@@ -41,7 +41,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use gpui::{ActivationPolicy, App, AsyncApp};
+use gpui::{ActivationPolicy, App, AsyncApp, QuitMode};
 use jisuno_asr::setup::Model as AsrModel;
 use jisuno_logic::embedded;
 use jisuno_logic::hold::{CapturedKey, HoldKind, HoldMachine, Timing};
@@ -56,7 +56,7 @@ use jisuno_ui::hud_model::HudState as UiHud;
 
 use crate::app::config::{mark_tap_down, read_file, stamp};
 use crate::app::model::{model_id, ModelState};
-use crate::app::state::{AppState, Holder, TICK_MS};
+use crate::app::state::{AppState, Holder, LEVEL_HISTORY, TICK_MS};
 use crate::app::worker::worker_main;
 
 /// Launch options for the menu bar app.
@@ -289,7 +289,7 @@ pub fn run(opts: AppOptions) {
                     Pane::InputMonitoring,
                     UiHud::ConfigError {
                         location: "permissions".to_string(),
-                        message: "Input Monitoring is off · open System Settings".to_string(),
+                        message: hotkeys_missing_message().to_string(),
                     },
                 ));
             }
@@ -337,6 +337,10 @@ pub fn run(opts: AppOptions) {
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.set_activation_policy(ActivationPolicy::Accessory);
+        // The app lives on its status item and tick, not on windows: quitting
+        // when the last window closes (GPUI's Linux default) would end it
+        // after the first HUD. macOS already defaults to explicit quit.
+        cx.set_quit_mode(QuitMode::Explicit);
         if let Err(e) = jisuno_ui::hud_view::load_system_fonts(cx) {
             stamp(start, &format!("system fonts: {e:#}"));
         }
@@ -378,8 +382,19 @@ pub fn run(opts: AppOptions) {
                 Captured::Chord(_) => true,
             }
         });
-        let (tap, tap_rx) = match KeyTap::start(tap_config, should_capture) {
+        let tap_started = if cfg!(target_os = "linux") {
+            // Wayland has no global key tap: Hyprland binds run `jisuno ctl`,
+            // which reaches the app over the control socket.
+            Err(anyhow::anyhow!("hotkeys come from Hyprland binds on Linux"))
+        } else {
+            KeyTap::start(tap_config, should_capture)
+        };
+        let (tap, tap_rx) = match tap_started {
             Ok((tap, rx)) => (Some(tap), Some(rx)),
+            Err(e) if cfg!(target_os = "linux") => {
+                stamp(start, &format!("no event tap: {e:#}"));
+                (None, None)
+            }
             Err(e) => {
                 stamp(start, &format!("event tap failed: {e:#}"));
                 if opts.debug_wav.is_none() && opts.debug_hold_ms.is_none() {
@@ -394,6 +409,7 @@ pub fn run(opts: AppOptions) {
 
         let settings = settings_holder.current.clone();
         let (popover_tx, popover_rx) = mpsc::channel();
+        let (hud_intent_tx, hud_intent_rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
         let (settings_tx, settings_rx) = mpsc::channel();
         let (welcome_tx, welcome_rx) = mpsc::channel();
@@ -444,6 +460,14 @@ pub fn run(opts: AppOptions) {
             from_worker,
             tap_rx,
             tap,
+            injected_keys: VecDeque::new(),
+            capture_paused: false,
+            level_history: VecDeque::with_capacity(LEVEL_HISTORY),
+            level_history_at: Instant::now(),
+            hud_intent_tx,
+            hud_intent_rx,
+            session_binds: Vec::new(),
+            hyprctl_warned: false,
             menu_rx,
             debug_open: opts.debug_open.or(first_run.then_some(DebugOpen::Welcome)),
             welcome_win: None,
@@ -528,6 +552,16 @@ pub fn run(opts: AppOptions) {
     });
     if let Some(path) = socket_path {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The startup HUD line when hotkeys are not wired: macOS needs Input
+/// Monitoring, Linux needs the Hyprland binds written.
+fn hotkeys_missing_message() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "Hotkeys are not set up · run jisuno setup hyprland"
+    } else {
+        "Input Monitoring is off · open System Settings"
     }
 }
 

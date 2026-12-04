@@ -449,7 +449,12 @@ impl AppState {
                     .handle(Input::LoadFailed, self.now_ms());
                 self.log(&format!("model load failed: {err}"));
             }
-            FromWorker::Partial { stream, text, .. } => {
+            FromWorker::Partial {
+                stream,
+                text,
+                confidence,
+                word_confidence,
+            } => {
                 self.partial_in_flight = false;
                 if self.settings.partials && self.stream == Some(stream) && self.mic_open {
                     let tail = tail_text(text.trim(), PARTIAL_TAIL_CHARS).to_string();
@@ -457,6 +462,8 @@ impl AppState {
                         self.partial_text = Some(tail.clone());
                         if let Some(listening) = &mut self.listening {
                             listening.partial = Some(tail.clone());
+                            listening.confidence = confidence;
+                            listening.word_confidence = word_confidence;
                         }
                         self.log(&format!("partial: {}", text_summary(&tail)));
                         self.refresh_hud_now(cx);
@@ -471,11 +478,12 @@ impl AppState {
             FromWorker::Transcript {
                 id,
                 text,
+                confidence,
                 decode_ms,
                 child_rss_mb,
                 ..
             } => {
-                self.on_transcript(cx, id, text, decode_ms, child_rss_mb);
+                self.on_transcript(cx, id, text, confidence, decode_ms, child_rss_mb);
                 self.set_socket_rss(self.child_rss_mb);
             }
             FromWorker::NotReady { id } => {
