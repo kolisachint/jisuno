@@ -13,8 +13,6 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::Write as _;
-use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -421,6 +419,9 @@ pub(crate) fn copy_to_clipboard(text: &str) {
 /// child is reaped on a short-lived thread so it never lingers as a zombie.
 #[cfg(target_os = "macos")]
 pub(crate) fn copy_to_clipboard(text: &str) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
     let mut child = match std::process::Command::new("pbcopy")
         .stdin(Stdio::piped())
         .spawn()

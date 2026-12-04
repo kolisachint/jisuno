@@ -235,7 +235,10 @@ fn main() -> Result<()> {
         ("first-run", WelcomeModel::sample()),
         ("downloading", WelcomeModel::sample_downloading()),
         ("linux-first-run", WelcomeModel::sample_linux()),
-        ("linux-downloading", WelcomeModel::sample_linux_downloading()),
+        (
+            "linux-downloading",
+            WelcomeModel::sample_linux_downloading(),
+        ),
     ];
     for (name, model) in welcomes {
         for (palette, theme) in palettes() {

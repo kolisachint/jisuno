@@ -790,12 +790,7 @@ fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit)
     );
     let source = model.hyprland_source.clone();
     vec![
-        card_row(
-            "Hyprland config",
-            Some(status),
-            write,
-            theme,
-        ),
+        card_row("Hyprland config", Some(status), write, theme),
         div()
             .flex()
             .items_center()
@@ -852,10 +847,12 @@ fn keybinding_row_view(
         .px(px(10.0))
         .rounded(px(RADIUS_KBD));
     if !read_only {
-        key_cell = key_cell.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, {
-            let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
-            move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
-        });
+        key_cell = key_cell
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
+            });
     }
     if recording {
         key_cell = key_cell

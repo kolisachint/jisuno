@@ -285,13 +285,20 @@ pub fn run(opts: AppOptions) {
             let _ = permissions::request_input_monitoring();
             if permissions::input_monitoring() != PermissionState::Granted {
                 stamp(start, "input monitoring: not granted");
-                missing.push((
-                    Pane::InputMonitoring,
-                    UiHud::ConfigError {
-                        location: "permissions".to_string(),
-                        message: hotkeys_missing_message().to_string(),
-                    },
-                ));
+                if hotkeys_notice_applies() {
+                    missing.push((
+                        Pane::InputMonitoring,
+                        UiHud::ConfigError {
+                            location: "permissions".to_string(),
+                            message: hotkeys_missing_message().to_string(),
+                        },
+                    ));
+                } else {
+                    stamp(
+                        start,
+                        "hotkeys: not Hyprland, binds not checked (no startup notice)",
+                    );
+                }
             }
         }
         PermissionState::Granted => {}
@@ -553,6 +560,13 @@ pub fn run(opts: AppOptions) {
     if let Some(path) = socket_path {
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Whether missing hotkeys get the startup notice. Linux can only check the
+/// Hyprland binds, so without Hyprland (`HYPRLAND_INSTANCE_SIGNATURE` unset)
+/// the check says nothing useful and the startup logs once instead.
+fn hotkeys_notice_applies() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
 }
 
 /// The startup HUD line when hotkeys are not wired: macOS needs Input
