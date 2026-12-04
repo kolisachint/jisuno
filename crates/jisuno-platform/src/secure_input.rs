@@ -6,6 +6,7 @@
 //! badge and the HUD names the holding app.
 
 /// True while any process holds Secure Event Input. False on non-macOS.
+/// Linux (Wayland) has no equivalent: always false.
 pub fn is_secure_input_enabled() -> bool {
     #[cfg(target_os = "macos")]
     {

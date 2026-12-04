@@ -16,7 +16,8 @@ mod gallery {
         div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, MouseButton, TitlebarOptions,
         Window, WindowBounds, WindowOptions,
     };
-    use jisuno_ui::hud_model::{all_samples, render_model};
+    use jisuno_logic::keybindings::{self, Platform};
+    use jisuno_ui::hud_model::{all_samples, render_model, KeyLabels};
     use jisuno_ui::hud_view::HudView;
     use jisuno_ui::tokens::{QUIET_DARK, QUIET_LIGHT};
 
@@ -56,7 +57,8 @@ mod gallery {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let samples = all_samples();
             let (label, state) = &samples[self.index];
-            let dismiss = render_model(state)
+            let keys = KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
+            let dismiss = render_model(state, &keys)
                 .dismiss_after_ms
                 .map(|ms| format!("{ms} ms"))
                 .unwrap_or_else(|| "sticky".into());

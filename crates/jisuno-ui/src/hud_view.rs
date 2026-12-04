@@ -9,10 +9,12 @@
 //! faces from `/System/Library/Fonts` at startup, since no font files ship
 //! with the app; on Linux it loads nothing.
 
+use std::rc::Rc;
+
 use gpui::{
     div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, App,
-    BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba, StyledText, TextRun,
-    UnderlineStyle,
+    BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba, Stateful, StyledText,
+    TextRun, UnderlineStyle, Window,
 };
 
 /// Load the macOS system faces at runtime: SF Pro (`SFNS.ttf`) and SF Mono
@@ -50,10 +52,10 @@ pub fn load_system_fonts(cx: &mut App) -> anyhow::Result<()> {
 }
 
 use crate::hud_model::{
-    badge_text, confidence, confidence_band, detail_lines, format_elapsed, is_row, orb,
-    partial_text, render_model, shows_controls, wave_alpha, wave_height, wave_level, word_spans,
-    Band, HudAccent, HudModel, HudOrb, HudState, SpanStyle, WordSpan, LIVE_TAIL_CHARS, WAVE_BARS,
-    WAVE_MIN_H,
+    badge_text, confidence, confidence_band, detail_lines, format_elapsed, history_bar_heights,
+    is_row, orb, partial_text, render_model, shows_controls, toggle_intent, wave_alpha,
+    wave_height, wave_history, wave_level, word_spans, Band, HudAccent, HudIntent, HudModel,
+    HudOrb, HudState, KeyLabels, SpanStyle, WordSpan, LIVE_TAIL_CHARS, WAVE_BARS, WAVE_MIN_H,
 };
 use crate::tokens::{
     mono_font, ui_font, CAPTION, HUD_BADGE_H, HUD_BAR_H, HUD_CHIP_H, HUD_CHIP_ORB, HUD_CONTROL,
@@ -63,15 +65,27 @@ use crate::tokens::{
 };
 use crate::tokens::{BODY, GRID};
 
+/// Called when a HUD control is pressed. The app performs the intent.
+pub type IntentCallback = Rc<dyn Fn(HudIntent, &mut Window, &mut App)>;
+
 /// A HUD pill showing one state. The app replaces the state (and the view)
 /// on every HUD change; one state at a time (§3.2).
 pub struct HudView {
     state: HudState,
+    keys: KeyLabels,
+    on_intent: Option<IntentCallback>,
 }
 
 impl HudView {
-    pub fn new(state: HudState) -> Self {
-        Self { state }
+    /// `keys` are the labels the copy names; `on_intent` receives the
+    /// pause/resume and stop presses (none hides nothing, the buttons just do
+    /// nothing).
+    pub fn new(state: HudState, keys: KeyLabels, on_intent: Option<IntentCallback>) -> Self {
+        Self {
+            state,
+            keys,
+            on_intent,
+        }
     }
 
     /// Replace the shown state (the app calls this, or rebuilds the view).
@@ -79,10 +93,16 @@ impl HudView {
         self.state = state;
         cx.notify();
     }
+
+    /// Replace the key labels (after the user rebinds a key).
+    pub fn set_keys(&mut self, keys: KeyLabels, cx: &mut Context<Self>) {
+        self.keys = keys;
+        cx.notify();
+    }
 }
 
 impl Render for HudView {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         // Transparent margins around the pill: the window is the fixed
         // HUD_WINDOW size, the pill sizes to its content and the rest shows
         // the desktop through (the window background is transparent).
@@ -91,7 +111,7 @@ impl Render for HudView {
             .flex()
             .flex_col()
             .items_center()
-            .child(hud_island(&self.state).flex_none())
+            .child(hud_island(&self.state, &self.keys, self.on_intent.as_ref()).flex_none())
     }
 }
 
@@ -200,6 +220,9 @@ fn pause_bars(colour: u32) -> Div {
     div().flex().gap(px(3.0)).child(bar()).child(bar())
 }
 
+/// Border width of the ring orbs (`ring` and the arc share it).
+const RING_BORDER: f32 = 2.0;
+
 /// The state orb (36 pt in a row, 28 pt in a chip). Gradient fills for the
 /// listening orbs; rings with one brighter 90 degree arc for processing and
 /// download; filled circles for the result; rings with a glyph for errors.
@@ -223,12 +246,14 @@ fn orb_view(kind: HudOrb, size: f32) -> Div {
             .border_2()
             .border_color(tint(colour, 0.45))
     };
-    // The brighter arc: the top and right borders of a box the orb's size.
+    // The brighter arc: the top and right borders of the ring's own box, so
+    // its border lands on the ring's border line. Absolute children are placed
+    // inside the parent's border, so the offset is minus one border width.
     let arc = |colour: u32| {
         div()
             .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
+            .top(px(-RING_BORDER))
+            .left(px(-RING_BORDER))
             .size(px(size))
             .rounded_full()
             .border_2()
@@ -263,16 +288,12 @@ fn orb_view(kind: HudOrb, size: f32) -> Div {
     }
 }
 
-/// The waveform: 13 bars, 3 pt wide, heights from the level (spec A). With no
-/// level (decoding, paused) the bars sit at the minimum height at 0.4 alpha,
-/// the flat dotted line.
-fn wave(level: Option<f32>, colour: u32) -> Div {
-    let bars: Vec<Div> = (0..WAVE_BARS)
-        .map(|index| {
-            let (height, alpha) = match level {
-                Some(level) => (wave_height(level, index), wave_alpha(index)),
-                None => (WAVE_MIN_H, 0.4),
-            };
+/// The waveform: 13 bars, 3 pt wide (spec A). `bars` is the (height pt,
+/// alpha) of each bar, left to right.
+fn wave(bars: Vec<(f32, f32)>, colour: u32) -> Div {
+    let bars: Vec<Div> = bars
+        .into_iter()
+        .map(|(height, alpha)| {
             div()
                 .w(px(HUD_WAVE_BAR_W))
                 .h(px(height))
@@ -337,9 +358,16 @@ fn badge(confidence: f32) -> Div {
         )
 }
 
-/// A 28 pt chip-fill circle for the hands-free controls.
-fn control(glyph_el: Div) -> Div {
-    div()
+/// A 28 pt chip-fill circle for a hands-free control. A press calls
+/// `on_intent` with `intent`, when there is a callback.
+fn control(
+    id: &'static str,
+    glyph_el: Div,
+    intent: HudIntent,
+    on_intent: Option<&IntentCallback>,
+) -> Stateful<Div> {
+    let el = div()
+        .id(id)
         .size(px(HUD_CONTROL))
         .rounded_full()
         .flex()
@@ -347,11 +375,19 @@ fn control(glyph_el: Div) -> Div {
         .justify_center()
         .flex_none()
         .bg(rgb(HUD_TOKENS.chip))
-        .child(glyph_el)
+        .child(glyph_el);
+    match on_intent {
+        Some(callback) => {
+            let callback = Rc::clone(callback);
+            el.on_click(move |_, window, cx| callback(intent, window, cx))
+        }
+        None => el,
+    }
 }
 
 /// Pause (or play, when paused) and stop: the hands-free buttons (spec A).
-fn controls(paused: bool) -> Div {
+fn controls(state: &HudState, on_intent: Option<&IntentCallback>) -> Div {
+    let paused = matches!(state, HudState::Paused { .. });
     let toggle = if paused {
         glyph("▶", 10.0, HUD_TOKENS.text)
     } else {
@@ -366,8 +402,37 @@ fn controls(paused: bool) -> Div {
         .items_center()
         .gap(px(6.0))
         .flex_none()
-        .child(control(toggle))
-        .child(control(stop))
+        .child(control(
+            "hud-toggle",
+            toggle,
+            toggle_intent(state),
+            on_intent,
+        ))
+        .child(control("hud-stop", stop, HudIntent::Stop, on_intent))
+}
+
+/// The waveform bars for a listening or paused/decoding row: the level
+/// history when the state has one, else the current level with the fixed
+/// shape, else the flat dotted line.
+fn wave_bars(state: &HudState) -> Vec<(f32, f32)> {
+    if let Some(history) = wave_history(state) {
+        return history_bar_heights(history)
+            .into_iter()
+            .enumerate()
+            .map(|(index, height)| (height, wave_alpha(index)))
+            .collect();
+    }
+    match wave_level(state) {
+        Some(level) => (0..WAVE_BARS)
+            .map(|index| (wave_height(level, index), wave_alpha(index)))
+            .collect(),
+        None => flat_wave_bars(),
+    }
+}
+
+/// The flat dotted line: every bar at the minimum height, 0.4 alpha.
+fn flat_wave_bars() -> Vec<(f32, f32)> {
+    (0..WAVE_BARS).map(|_| (WAVE_MIN_H, 0.4)).collect()
 }
 
 /// Live text (H4): confirmed words in hud.text, the provisional tail italic in
@@ -454,9 +519,14 @@ fn elapsed(ms: u64) -> Div {
 
 /// Render one state as the HUD pill. Layout (spec A): orb, waveform (listening
 /// and decoding), label, meta, confidence badge, hands-free controls; a live
-/// text area under the row for partials, notes and the confirm body.
-pub fn hud_island(state: &HudState) -> Div {
-    let model: HudModel = render_model(state);
+/// text area under the row for partials, notes and the confirm body. `keys`
+/// feeds the key hints; `on_intent` receives the control presses.
+pub fn hud_island(
+    state: &HudState,
+    keys: &KeyLabels,
+    on_intent: Option<&IntentCallback>,
+) -> Div {
+    let model: HudModel = render_model(state, keys);
     let row_form = is_row(state);
     let row_h = if row_form { HUD_ROW_H } else { HUD_CHIP_H };
     let orb_size = if row_form { HUD_ORB } else { HUD_CHIP_ORB };
@@ -494,10 +564,10 @@ pub fn hud_island(state: &HudState) -> Div {
         .child(orb_view(kind, orb_size));
     match state {
         HudState::ListeningDictate { .. } | HudState::ListeningCommand { .. } => {
-            row = row.child(wave(wave_level(state), accent));
+            row = row.child(wave(wave_bars(state), accent));
         }
         HudState::Decoding { .. } | HudState::Paused { .. } => {
-            row = row.child(wave(None, accent));
+            row = row.child(wave(flat_wave_bars(), accent));
         }
         _ => {}
     }
@@ -519,8 +589,7 @@ pub fn hud_island(state: &HudState) -> Div {
         row = row.child(badge(c));
     }
     if row_form && shows_controls(state) {
-        let paused = matches!(state, HudState::Paused { .. });
-        row = row.child(controls(paused));
+        row = row.child(controls(state, on_intent));
     }
     pill_el = pill_el.child(row);
 

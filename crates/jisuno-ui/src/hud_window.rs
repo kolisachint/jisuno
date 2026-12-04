@@ -19,9 +19,9 @@ use gpui::{
 use objc2_app_kit::NSView;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::hud_view::HudView;
+use crate::hud_view::{HudView, IntentCallback};
 use crate::{
-    hud_model::HudState,
+    hud_model::{HudState, KeyLabels},
     tokens::{HUD_WINDOW_H, HUD_WINDOW_W},
 };
 
@@ -31,11 +31,14 @@ use crate::{
 pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
 
 /// Open the HUD window at `origin` (GPUI global points, e.g. from
-/// `jisuno_platform::hud_placement::hud_origin`) showing `state`.
+/// `jisuno_platform::hud_placement::hud_origin`) showing `state`. `keys`
+/// feeds the key hints; `on_intent` receives the pause/resume and stop presses.
 pub fn open_hud_window(
     cx: &mut App,
     state: HudState,
     origin: (f64, f64),
+    keys: KeyLabels,
+    on_intent: Option<IntentCallback>,
 ) -> anyhow::Result<WindowHandle<HudView>> {
     let (w, h) = HUD_WINDOW_SIZE;
     let bounds = Bounds {
@@ -62,7 +65,7 @@ pub fn open_hud_window(
         },
         |window, cx| {
             set_click_through(window);
-            cx.new(|_| HudView::new(state))
+            cx.new(|_| HudView::new(state, keys, on_intent))
         },
     )
 }

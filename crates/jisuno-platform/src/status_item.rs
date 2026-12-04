@@ -14,6 +14,11 @@
 //! are template images; the listening and badged images are drawn in colour
 //! (`app-ui.md` §12). The pure mapping (symbol, tint, badges, label, colours)
 //! is unit-tested on every platform.
+//!
+//! Linux has no tray: [`StatusItem`] publishes the same state through
+//! [`crate::linux_status::Reporter`] (`status.json` plus a waybar signal).
+//! Menu actions never arrive there; the Hyprland binds and `jisuno ctl` cover
+//! them.
 
 use std::sync::mpsc;
 
@@ -152,11 +157,22 @@ pub fn accessibility_label(state: IconState, warning: bool, secure: bool) -> Str
 pub struct StatusItem {
     #[cfg(target_os = "macos")]
     inner: macos_impl::Inner,
+    #[cfg(target_os = "linux")]
+    inner: LinuxInner,
+}
+
+/// Linux state: the status.json reporter. The sender is kept alive so the
+/// app's receiver does not see a disconnect.
+#[cfg(target_os = "linux")]
+struct LinuxInner {
+    reporter: crate::linux_status::Reporter,
+    _sender: mpsc::Sender<MenuAction>,
 }
 
 impl StatusItem {
     /// Create the item, install the menu, and wire `sender` to the menu
-    /// actions. Must run on the main thread.
+    /// actions. Must run on the main thread. On Linux this starts the
+    /// status.json reporter instead (no tray).
     pub fn new(sender: mpsc::Sender<MenuAction>) -> anyhow::Result<Self> {
         #[cfg(target_os = "macos")]
         {
@@ -164,7 +180,16 @@ impl StatusItem {
                 inner: macos_impl::create(sender)?,
             })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            Ok(Self {
+                inner: LinuxInner {
+                    reporter: crate::linux_status::Reporter::new(),
+                    _sender: sender,
+                },
+            })
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = sender;
             Err(anyhow::anyhow!("jisuno-platform: macOS only"))
@@ -178,7 +203,11 @@ impl StatusItem {
         {
             self.inner.set_icon(state, warning, secure);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            self.inner.reporter.set_icon(state, warning, secure);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (state, warning, secure);
         }
@@ -218,7 +247,11 @@ impl StatusItem {
         {
             self.inner.set_item_title(macos_impl::ITEM_MODEL, text);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            self.inner.reporter.set_model_line(text);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = text;
         }
@@ -241,7 +274,16 @@ impl StatusItem {
             let state = if granted { "Allowed" } else { "Not allowed" };
             self.inner.set_item_title(tag, &format!("{name} — {state}"));
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let name = match pane {
+                Pane::Microphone => "Microphone",
+                Pane::Accessibility => "Text insertion",
+                Pane::InputMonitoring => "Hotkeys",
+            };
+            self.inner.reporter.set_permission(name, granted);
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (pane, granted);
         }

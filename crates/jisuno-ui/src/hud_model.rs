@@ -5,6 +5,8 @@
 //! The GPUI view (`hud_view`, macOS and Linux) renders [`HudModel`] and the
 //! pill helpers below (orb, waveform, confidence badge, live-text spans).
 
+use jisuno_logic::keybindings::{Command, Keybindings, Platform};
+
 use crate::tokens::{format_countdown, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM};
 
 /// Dictate or command mode: always also a word, never colour alone (§1.1, §8).
@@ -40,6 +42,10 @@ pub enum HudState {
         word_confidence: Vec<f32>,
         /// Characters of `partial` that are confirmed (the rest may still change).
         stable_len: Option<usize>,
+        /// Recent levels, oldest first, at most [`WAVE_BARS`] (newer past that
+        /// are the ones kept). Empty means no history: the waveform falls back
+        /// to `level`.
+        level_history: Vec<f32>,
     },
     /// H2: hold Right ⌘ past 150 ms.
     ListeningCommand {
@@ -49,6 +55,8 @@ pub enum HudState {
         confidence: Option<f32>,
         word_confidence: Vec<f32>,
         stable_len: Option<usize>,
+        /// As on [`HudState::ListeningDictate`].
+        level_history: Vec<f32>,
     },
     /// Hands-free session paused (copy: `Paused`). `elapsed_ms` is the time
     /// recorded so far; the pill shows it next to the label.
@@ -142,8 +150,52 @@ pub struct HudModel {
     pub dismiss_after_ms: Option<u64>,
 }
 
+/// A control the HUD emits and the app performs. The view never acts itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HudIntent {
+    /// Pause a hands-free session.
+    Pause,
+    /// Resume a paused session.
+    Resume,
+    /// End the session and transcribe what was captured.
+    Stop,
+}
+
+/// The intent of the HUD's pause/play button: pause while running, resume
+/// while paused.
+pub fn toggle_intent(state: &HudState) -> HudIntent {
+    match state {
+        HudState::Paused { .. } => HudIntent::Resume,
+        _ => HudIntent::Pause,
+    }
+}
+
+/// Key labels the HUD copy names, rendered for the running platform. The app
+/// builds them from the user's keybindings, so a rebound key shows its new
+/// label and a key with no binding drops its hint. Nothing here hard-codes a
+/// chord.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyLabels {
+    /// The `voice.pause` key, e.g. `⌃⌥P` on macOS or `Ctrl+Alt+P` on Linux.
+    pub pause: Option<String>,
+}
+
+impl KeyLabels {
+    /// Labels for `bindings` on `platform`. The first binding of
+    /// `voice.pause` wins; none means no pause label.
+    pub fn from_bindings(bindings: &Keybindings, platform: Platform) -> Self {
+        let pause = bindings
+            .bindings
+            .iter()
+            .find(|b| b.command == Command::Pause)
+            .map(|b| b.key.display_on(platform));
+        Self { pause }
+    }
+}
+
 /// Map a state to its model: the exact copy strings from `app-ui.md` §3.3/§7.
-pub fn render_model(state: &HudState) -> HudModel {
+/// `keys` supplies the key labels the copy names.
+pub fn render_model(state: &HudState, keys: &KeyLabels) -> HudModel {
     match state {
         HudState::ListeningDictate {
             level,
@@ -178,7 +230,10 @@ pub fn render_model(state: &HudState) -> HudModel {
             accent: HudAccent::Paused,
             icon: HudIcon::None,
             primary_text: "Paused".into(),
-            secondary_text: Some("⌃⌥P to resume · esc to cancel".into()),
+            secondary_text: Some(match &keys.pause {
+                Some(pause) => format!("{pause} to resume · esc to cancel"),
+                None => "esc to cancel".into(),
+            }),
             progress: None,
             dismiss_after_ms: None,
         },
@@ -497,8 +552,10 @@ pub struct WordSpan {
 /// the number of leading characters that are confirmed: a word that ends past
 /// it is provisional. Without `stable_len` only the last word is provisional
 /// (the model gave no split). Low-confidence words win over provisional.
-/// Whitespace between words takes the style of the word after it, so the
-/// runs read as one line; trailing whitespace is dropped.
+/// Whitespace between words takes the base (confirmed or provisional) style
+/// of the word after it, so the runs read as one line and a low-confidence
+/// underline never covers the space before the word. Trailing whitespace is
+/// dropped.
 pub fn word_spans(
     text: &str,
     word_confidence: &[f32],
@@ -525,18 +582,23 @@ pub fn word_spans(
             Some(stable) => end > stable,
             None => Some(i) == last,
         };
+        let base = if provisional {
+            SpanStyle::Provisional
+        } else {
+            SpanStyle::Confirmed
+        };
+        // The gap before a word keeps the word's base style: the underline
+        // covers the word only, never the leading space.
         let style = if word_confidence
             .get(i)
             .is_some_and(|&c| c < CONFIDENCE_MEDIUM)
         {
             SpanStyle::LowConfidence
-        } else if provisional {
-            SpanStyle::Provisional
         } else {
-            SpanStyle::Confirmed
+            base
         };
         let start = start.max(offset);
-        push_span(&mut out, &text[cursor..start], style);
+        push_span(&mut out, &text[cursor..start], base);
         push_span(&mut out, &text[start..end], style);
         cursor = end;
     }
@@ -601,6 +663,38 @@ pub fn wave_alpha(index: usize) -> f32 {
     let centre = (WAVE_BARS - 1) as f32 / 2.0;
     let distance = (index as f32 - centre).abs() / centre;
     0.45 + 0.55 * (1.0 - distance.min(1.0))
+}
+
+/// Bar height in pt for a level (clamped to 0..=1), without the fixed shape.
+/// Used for real level history, where each bar is one measured level.
+pub fn level_height(level: f32) -> f32 {
+    WAVE_MIN_H + (WAVE_MAX_H - WAVE_MIN_H) * level.clamp(0.0, 1.0)
+}
+
+/// The level history a listening state carries, when it has any.
+pub fn wave_history(state: &HudState) -> Option<&[f32]> {
+    match state {
+        HudState::ListeningDictate { level_history, .. }
+        | HudState::ListeningCommand { level_history, .. }
+            if !level_history.is_empty() =>
+        {
+            Some(level_history.as_slice())
+        }
+        _ => None,
+    }
+}
+
+/// Heights in pt of the 13 bars for a level history, left to right with the
+/// newest level on the right. Missing older bars sit at the minimum height.
+/// Only the newest [`WAVE_BARS`] levels are used.
+pub fn history_bar_heights(history: &[f32]) -> [f32; WAVE_BARS] {
+    let mut heights = [WAVE_MIN_H; WAVE_BARS];
+    let kept = &history[history.len().saturating_sub(WAVE_BARS)..];
+    let offset = WAVE_BARS - kept.len();
+    for (slot, &level) in heights[offset..].iter_mut().zip(kept) {
+        *slot = level_height(level);
+    }
+    heights
 }
 
 /// The level the waveform draws: listening states only. Decoding and paused
@@ -708,6 +802,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -723,6 +818,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -738,6 +834,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.98),
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -753,6 +850,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.8),
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -768,6 +866,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.55),
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -775,6 +874,22 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
             HudState::Paused {
                 mode: Mode::Dictate,
                 elapsed_ms: 42_000,
+            },
+        ),
+        (
+            "H1 listening level history",
+            HudState::ListeningDictate {
+                level: 0.6,
+                hands_free: false,
+                loading: None,
+                partial: None,
+                countdown_ms: None,
+                bluetooth: false,
+                missing_device: None,
+                confidence: None,
+                word_confidence: Vec::new(),
+                stable_len: None,
+                level_history: vec![0.1, 0.3, 0.2, 0.5, 0.8, 0.6, 0.9, 0.7, 0.4, 0.6, 0.3, 0.5, 0.6],
             },
         ),
         (
@@ -786,6 +901,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -801,6 +917,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -816,6 +933,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.97),
                 word_confidence: Vec::new(),
                 stable_len: Some(20),
+                level_history: Vec::new(),
             },
         ),
         (
@@ -831,6 +949,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.86),
                 word_confidence: vec![0.97, 0.95, 0.52, 0.96, 0.94, 0.93, 0.97, 0.9, 0.95],
                 stable_len: Some(20),
+                level_history: Vec::new(),
             },
         ),
         (
@@ -850,6 +969,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: Some(0.93),
                 word_confidence: Vec::new(),
                 stable_len: Some(120),
+                level_history: Vec::new(),
             },
         ),
         (
@@ -865,6 +985,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -970,6 +1091,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         (
@@ -985,6 +1107,7 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
+                level_history: Vec::new(),
             },
         ),
         ("H18 model ready", HudState::ModelReady),
@@ -1004,7 +1127,11 @@ mod tests {
     use super::*;
 
     fn model(state: &HudState) -> HudModel {
-        render_model(state)
+        render_model(state, &KeyLabels::default())
+    }
+
+    fn model_with(state: &HudState, keys: &KeyLabels) -> HudModel {
+        render_model(state, keys)
     }
 
     fn dictate(partial: Option<&str>) -> HudState {
@@ -1019,6 +1146,7 @@ mod tests {
             confidence: None,
             word_confidence: Vec::new(),
             stable_len: None,
+            level_history: Vec::new(),
         }
     }
 
@@ -1046,6 +1174,7 @@ mod tests {
             confidence: None,
             word_confidence: Vec::new(),
             stable_len: None,
+            level_history: Vec::new(),
         };
         assert_eq!(
             model(&hf).secondary_text.as_deref(),
@@ -1062,6 +1191,7 @@ mod tests {
             confidence: None,
             word_confidence: Vec::new(),
             stable_len: None,
+            level_history: Vec::new(),
         };
         let m = model(&cd);
         assert_eq!(m.secondary_text.as_deref(), Some("0:15 left"));
@@ -1077,6 +1207,7 @@ mod tests {
             confidence: None,
             word_confidence: Vec::new(),
             stable_len: None,
+            level_history: Vec::new(),
         });
         assert_eq!(m.accent, HudAccent::Command);
         assert_eq!(m.icon, HudIcon::Level(1.0));
@@ -1094,8 +1225,11 @@ mod tests {
         assert_eq!(m.accent, HudAccent::Paused);
         assert_eq!(m.icon, HudIcon::None);
         assert_eq!(m.primary_text, "Paused");
+        let keys = KeyLabels {
+            pause: Some("⌃⌥P".into()),
+        };
         assert_eq!(
-            m.secondary_text.as_deref(),
+            model_with(&state, &keys).secondary_text.as_deref(),
             Some("⌃⌥P to resume · esc to cancel")
         );
         assert_eq!((m.progress, m.dismiss_after_ms), (None, None));
@@ -1126,6 +1260,7 @@ mod tests {
             confidence: None,
             word_confidence: Vec::new(),
             stable_len: None,
+            level_history: Vec::new(),
         };
         assert_eq!(
             detail_lines(&state),
@@ -1386,11 +1521,93 @@ mod tests {
         assert_eq!(
             styles,
             vec![
-                ("hello", SpanStyle::Confirmed),
-                (" big", SpanStyle::LowConfidence),
+                ("hello ", SpanStyle::Confirmed),
+                ("big", SpanStyle::LowConfidence),
                 (" world", SpanStyle::Provisional),
             ]
         );
+    }
+
+    #[test]
+    fn low_confidence_underline_skips_the_leading_space() {
+        let spans = word_spans("alpha beta", &[0.2, 0.2], Some(5), 90);
+        let low: Vec<&str> = spans
+            .iter()
+            .filter(|s| s.style == SpanStyle::LowConfidence)
+            .map(|s| s.text.as_str())
+            .collect();
+        assert_eq!(low, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn paused_hint_uses_the_passed_label() {
+        let state = HudState::Paused {
+            mode: Mode::Dictate,
+            elapsed_ms: 0,
+        };
+        let linux = KeyLabels::from_bindings(&jisuno_logic::keybindings::defaults(), Platform::Linux);
+        assert_eq!(
+            model_with(&state, &linux).secondary_text.as_deref(),
+            Some("Ctrl+Alt+P to resume · esc to cancel")
+        );
+        // An unbound pause drops the key from the copy.
+        assert_eq!(
+            model_with(&state, &KeyLabels::default()).secondary_text.as_deref(),
+            Some("esc to cancel")
+        );
+    }
+
+    #[test]
+    fn key_labels_follow_the_user_binding() {
+        let text = r#"{"bindings": [{"key": "ctrl+option+shift+p", "command": "voice.pause"}]}"#;
+        let bindings = jisuno_logic::keybindings::parse(text).expect("valid");
+        assert_eq!(
+            KeyLabels::from_bindings(&bindings, Platform::MacOs).pause.as_deref(),
+            Some("⌃⌥⇧P")
+        );
+        assert_eq!(
+            KeyLabels::from_bindings(&bindings, Platform::Linux).pause.as_deref(),
+            Some("Ctrl+Alt+Shift+P")
+        );
+        let none = jisuno_logic::keybindings::parse(r#"{"bindings": []}"#).expect("valid");
+        assert_eq!(KeyLabels::from_bindings(&none, Platform::Linux), KeyLabels::default());
+    }
+
+    #[test]
+    fn toggle_intent_pauses_or_resumes() {
+        let running = dictate(None);
+        assert_eq!(toggle_intent(&running), HudIntent::Pause);
+        let paused = HudState::Paused {
+            mode: Mode::Dictate,
+            elapsed_ms: 1_000,
+        };
+        assert_eq!(toggle_intent(&paused), HudIntent::Resume);
+    }
+
+    #[test]
+    fn level_history_drives_bars_newest_right() {
+        assert_eq!(history_bar_heights(&[]), [WAVE_MIN_H; WAVE_BARS]);
+        let heights = history_bar_heights(&[0.5, 1.0]);
+        assert_eq!(heights[WAVE_BARS - 1], level_height(1.0));
+        assert_eq!(heights[WAVE_BARS - 2], level_height(0.5));
+        assert_eq!(heights[0], WAVE_MIN_H);
+        // More than 13 levels: only the newest 13 are drawn.
+        let long: Vec<f32> = (0..20).map(|i| i as f32 / 19.0).collect();
+        let heights = history_bar_heights(&long);
+        assert_eq!(heights[0], level_height(7.0 / 19.0));
+        assert_eq!(heights[WAVE_BARS - 1], level_height(1.0));
+        assert_eq!(WAVE_MAX_H, level_height(1.0));
+    }
+
+    #[test]
+    fn wave_history_only_on_listening_with_samples() {
+        let mut state = dictate(None);
+        assert_eq!(wave_history(&state), None);
+        if let HudState::ListeningDictate { level_history, .. } = &mut state {
+            *level_history = vec![0.2, 0.4];
+        }
+        assert_eq!(wave_history(&state), Some(&[0.2, 0.4][..]));
+        assert_eq!(wave_history(&HudState::Cancelled), None);
     }
 
     #[test]
@@ -1497,7 +1714,7 @@ mod tests {
         let samples = all_samples();
         assert!(samples.len() >= 27, "one sample per HUD state");
         for (label, state) in &samples {
-            let m = render_model(state);
+            let m = render_model(state, &KeyLabels::default());
             assert!(!m.primary_text.is_empty(), "{label}");
             let _ = orb(state);
             let _ = word_spans(

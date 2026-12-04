@@ -8,6 +8,9 @@
 //!     commands over stdin (see `serve.rs`)
 //!   * `control`    — list/add/remove/validate voice-control commands for agents
 //!     (see `control.rs`)
+//!   * `ctl`        — send one command to the running app over its control
+//!     socket (Hyprland binds call this on Linux; see `ipc.rs`)
+//!   * `setup hyprland` — write `~/.config/hypr/jisuno.conf` from keybindings.json
 //!
 //! With no subcommand, `transcribe` runs. All output the consumer cares about
 //! goes to **stdout** as the line protocol in [`protocol`]; logs go to stderr.
@@ -33,19 +36,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// First-run setup: download a model.
-    Setup {
-        #[arg(long, default_value = "parakeet-tdt-0.6b-v3-int8")]
-        model: String,
-        /// Extra CA certificate (PEM) to trust, in addition to the OS store.
-        /// Repeatable.
-        #[arg(long = "ca-cert")]
-        ca_cert: Vec<PathBuf>,
-        /// Disable TLS certificate verification for downloads. Dangerous —
-        /// only use on a trusted network as a last resort.
-        #[arg(long)]
-        insecure: bool,
-    },
+    /// First-run setup: download a model. `setup hyprland` writes the
+    /// Hyprland bindings instead.
+    Setup(SetupArgs),
     /// List, download, verify, or remove models.
     Models(ModelsArgs),
     /// Transcribe from the microphone (default) or a WAV file.
@@ -60,12 +53,81 @@ enum Command {
     },
     /// Talk to the running menu bar app over its control socket.
     Model(ModelArgs),
+    /// Send one command to the running app (Hyprland binds call this).
+    Ctl(CtlArgs),
     /// Run the ASR helper child (spawned by the app/worker; hidden).
     #[command(name = "asr-worker", hide = true)]
     AsrWorker,
     /// Start the menu bar app (macOS, `app` feature).
     #[cfg(all(feature = "app", target_os = "macos"))]
     App(AppArgs),
+}
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+struct SetupArgs {
+    #[arg(long, default_value = "parakeet-tdt-0.6b-v3-int8")]
+    model: String,
+    /// Extra CA certificate (PEM) to trust, in addition to the OS store.
+    /// Repeatable.
+    #[arg(long = "ca-cert")]
+    ca_cert: Vec<PathBuf>,
+    /// Disable TLS certificate verification for downloads. Dangerous —
+    /// only use on a trusted network as a last resort.
+    #[arg(long)]
+    insecure: bool,
+    #[command(subcommand)]
+    command: Option<SetupCommand>,
+}
+
+#[derive(Subcommand, Debug)]
+enum SetupCommand {
+    /// Write ~/.config/hypr/jisuno.conf from keybindings.json and print the
+    /// `source` line to add to hyprland.conf. Does not edit hyprland.conf.
+    Hyprland,
+}
+
+#[derive(Args, Debug)]
+struct CtlArgs {
+    #[command(subcommand)]
+    command: CtlCommand,
+}
+
+/// Each action is one line to the app's socket. Press/release pairs are
+/// `dictate-start`/`dictate-stop` (Right ⌥ hold) and `command-start`/`command-stop`
+/// (Right ⌘ hold).
+#[derive(Subcommand, Debug, Clone, Copy, PartialEq, Eq)]
+enum CtlCommand {
+    /// Right ⌥ down: start dictation.
+    DictateStart,
+    /// Right ⌥ up: stop and transcribe.
+    DictateStop,
+    /// Right ⌘ down: start a command phrase.
+    CommandStart,
+    /// Right ⌘ up: stop and run the phrase.
+    CommandStop,
+    /// Hands-free toggle (⌃⌥Space).
+    Toggle,
+    /// Pause or resume a hands-free session.
+    Pause,
+    /// Cancel the current utterance or pending confirm (Esc).
+    Cancel,
+    /// Run the pending confirmed command (Return).
+    Confirm,
+    /// Open Settings.
+    Settings,
+    /// Open the menu bar popover.
+    Menu,
+    /// Load the model ahead of time.
+    Warm,
+    /// Unload the model.
+    Unload,
+    /// Print the model state. `--waybar` prints one line of Waybar JSON and
+    /// exits 0 even when the app is not running.
+    Status {
+        #[arg(long)]
+        waybar: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -259,6 +321,111 @@ fn run_model(args: ModelArgs) -> i32 {
     0
 }
 
+/// The socket request for one `ctl` action.
+fn ctl_request(command: CtlCommand) -> crate::ipc::Request {
+    use crate::ipc::{HoldKey, Request, Window};
+    match command {
+        CtlCommand::DictateStart => Request::Key {
+            key: HoldKey::Dictate,
+            down: true,
+        },
+        CtlCommand::DictateStop => Request::Key {
+            key: HoldKey::Dictate,
+            down: false,
+        },
+        CtlCommand::CommandStart => Request::Key {
+            key: HoldKey::Command,
+            down: true,
+        },
+        CtlCommand::CommandStop => Request::Key {
+            key: HoldKey::Command,
+            down: false,
+        },
+        CtlCommand::Toggle => Request::Toggle,
+        CtlCommand::Pause => Request::Pause,
+        CtlCommand::Cancel => Request::Cancel,
+        CtlCommand::Confirm => Request::Confirm,
+        CtlCommand::Settings => Request::Open {
+            window: Window::Settings,
+        },
+        CtlCommand::Menu => Request::Open {
+            window: Window::Menu,
+        },
+        CtlCommand::Warm => Request::Warm,
+        CtlCommand::Unload => Request::Unload,
+        CtlCommand::Status { .. } => Request::Status,
+    }
+}
+
+/// `jisuno ctl ...`: one socket round-trip. Actions print nothing on success;
+/// `status` prints the state. Exit 1 with `error: Jisuno is not running` when
+/// the app is down, except `status --waybar`, which always prints JSON.
+fn run_ctl(args: CtlArgs) -> i32 {
+    use crate::ipc::{self, ClientError};
+
+    let result = ipc::send(&ctl_request(args.command));
+    if let CtlCommand::Status { waybar: true } = args.command {
+        println!("{}", ipc::waybar_json(&result));
+        return 0;
+    }
+    let response = match result {
+        Err(ClientError::NotRunning) => {
+            eprintln!("error: Jisuno is not running");
+            return 1;
+        }
+        Err(ClientError::Failed(message)) => {
+            eprintln!("error: {message}");
+            return 1;
+        }
+        Ok(response) => response,
+    };
+    if !response.ok {
+        eprintln!(
+            "error: {}",
+            response.error.as_deref().unwrap_or("request failed")
+        );
+        return 1;
+    }
+    if let CtlCommand::Status { .. } = args.command {
+        println!("{}", response.state.as_deref().unwrap_or("unloaded"));
+    }
+    0
+}
+
+/// `jisuno setup hyprland`: generate `~/.config/hypr/jisuno.conf` from the
+/// user's keybindings.json (defaults when the file does not exist yet).
+fn run_setup_hyprland() -> anyhow::Result<()> {
+    use anyhow::{anyhow, Context};
+    use jisuno_logic::hyprland;
+    use jisuno_logic::keybindings;
+    use jisuno_logic::settings::{write_atomic, ConfigDir};
+
+    let dir = ConfigDir::resolve()?;
+    let bindings = match std::fs::read_to_string(dir.keybindings_path()) {
+        Ok(text) => keybindings::parse(&text).map_err(|errors| {
+            let lines: Vec<String> = errors
+                .iter()
+                .map(|d| format!("line {}: {}", d.line, d.message))
+                .collect();
+            anyhow!("keybindings.json is invalid: {}", lines.join("; "))
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => keybindings::defaults(),
+        Err(e) => return Err(e).context("reading keybindings.json"),
+    };
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let path = hyprland::conf_path(xdg.as_deref(), home.as_deref())
+        .context("neither HOME nor XDG_CONFIG_HOME is set")?;
+    write_atomic(&path, &hyprland::generate(&bindings))?;
+
+    let shown = hyprland::tilde_path(&path, home.as_deref());
+    println!("wrote {}", path.display());
+    println!("add this line to hyprland.conf (it is not edited for you):");
+    println!("  {}", hyprland::source_line(&shown));
+    Ok(())
+}
+
 fn run_models(args: ModelsArgs) -> anyhow::Result<()> {
     match args.command {
         None => setup::list(),
@@ -294,17 +461,16 @@ fn run_models(args: ModelsArgs) -> anyhow::Result<()> {
 pub fn run() {
     let cli = Cli::parse();
     let result = match cli.command {
-        Some(Command::Setup {
-            model,
-            ca_cert,
-            insecure,
-        }) => setup::run(
-            &model,
-            &tls::TlsOptions {
-                extra_ca_certs: ca_cert,
-                insecure,
-            },
-        ),
+        Some(Command::Setup(args)) => match args.command {
+            Some(SetupCommand::Hyprland) => run_setup_hyprland(),
+            None => setup::run(
+                &args.model,
+                &tls::TlsOptions {
+                    extra_ca_certs: args.ca_cert,
+                    insecure: args.insecure,
+                },
+            ),
+        },
         Some(Command::Models(args)) => run_models(args),
         Some(Command::Transcribe(args)) => run_transcribe(args),
         Some(Command::Serve(args)) => {
@@ -312,6 +478,7 @@ pub fn run() {
         }
         Some(Command::Control { command }) => std::process::exit(control::run(command)),
         Some(Command::Model(args)) => std::process::exit(run_model(args)),
+        Some(Command::Ctl(args)) => std::process::exit(run_ctl(args)),
         // Always available and hidden: the app spawns this as its ASR
         // helper child, and `serve` could use it too.
         Some(Command::AsrWorker) => {
@@ -400,4 +567,64 @@ fn run_transcribe(args: TranscribeArgs) -> anyhow::Result<()> {
     transcriber.transcribe(&pcm, &mut emit)?;
     protocol::done();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::{HoldKey, Request, Window};
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("jisuno").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn ctl_subcommands_parse_to_requests() {
+        let cases: [(&[&str], Request); 6] = [
+            (&["ctl", "dictate-start"], Request::Key { key: HoldKey::Dictate, down: true }),
+            (&["ctl", "command-stop"], Request::Key { key: HoldKey::Command, down: false }),
+            (&["ctl", "toggle"], Request::Toggle),
+            (&["ctl", "pause"], Request::Pause),
+            (&["ctl", "cancel"], Request::Cancel),
+            (&["ctl", "menu"], Request::Open { window: Window::Menu }),
+        ];
+        for (args, expected) in cases {
+            let cli = parse(args).expect("parses");
+            match cli.command {
+                Some(Command::Ctl(ctl)) => assert_eq!(ctl_request(ctl.command), expected, "{args:?}"),
+                _ => panic!("not a ctl command: {args:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn ctl_status_waybar_flag() {
+        let cli = parse(&["ctl", "status", "--waybar"]).expect("parses");
+        match cli.command {
+            Some(Command::Ctl(ctl)) => {
+                assert_eq!(ctl.command, CtlCommand::Status { waybar: true });
+                assert_eq!(ctl_request(ctl.command), Request::Status);
+            }
+            _ => panic!("not a ctl command"),
+        }
+        assert!(parse(&["ctl", "dictate-start", "--waybar"]).is_err());
+    }
+
+    #[test]
+    fn setup_keeps_model_flags_and_adds_hyprland() {
+        match parse(&["setup"]).expect("parses").command {
+            Some(Command::Setup(args)) => {
+                assert_eq!(args.model, "parakeet-tdt-0.6b-v3-int8");
+                assert!(args.command.is_none());
+            }
+            _ => panic!("not setup"),
+        }
+        match parse(&["setup", "hyprland"]).expect("parses").command {
+            Some(Command::Setup(args)) => {
+                assert!(matches!(args.command, Some(SetupCommand::Hyprland)));
+            }
+            _ => panic!("not setup"),
+        }
+        assert!(parse(&["setup", "--model", "x", "hyprland"]).is_err());
+    }
 }

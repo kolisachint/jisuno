@@ -11,6 +11,7 @@ format and key spelling are in [Config files](config-files.md).
 | `voice.command` | Right ⌘ | `right_cmd` | yes | global | Hold, say a phrase, release. Jisuno runs its steps. |
 | `model.warm` | ⌃⌥W | `ctrl+option+w` | no | global | Loads the model ahead of time. |
 | `voice.hands_free_toggle` | ⌃⌥Space | `ctrl+option+space` | no | global | Starts or stops hands-free dictation. |
+| `voice.pause` | ⌃⌥P | `ctrl+option+p` | no | `listening` | Pauses or resumes a hands-free session. |
 | `voice.cancel` | Esc | `escape` | no | listening | Cancels the current utterance. Nothing is inserted. |
 | `voice.cancel` | Esc | `escape` | no | confirming | Cancels the pending command. |
 | `voice.confirm` | Return | `return` | no | confirming | Runs the pending command. |
@@ -75,6 +76,7 @@ Warning: "cmd+s" is a common app shortcut (Save) · apps will stop getting it
 | `voice.cancel` | Cancels the current utterance or the pending confirmation. |
 | `voice.confirm` | Runs the pending confirmed command. |
 | `voice.hands_free_toggle` | Starts or stops hands-free dictation. |
+| `voice.pause` | Pauses or resumes hands-free dictation. The dictation time limit stops while paused. |
 | `model.warm` | Loads the model ahead of time. |
 | `model.unload` | Unloads the model now. No default key. |
 | `jisuno.settings` | Opens Settings. |

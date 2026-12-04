@@ -43,6 +43,10 @@ pub enum HudState {
     Listening(Mode),
     /// Hands-free session recording.
     HandsFree,
+    /// Hands-free session paused: audio is not captured and the dictation
+    /// clock is stopped. The session ends on toggle, Esc or cap; silence does
+    /// not end it.
+    Paused,
 }
 
 /// Input event fed by the event tap / host.
@@ -61,6 +65,11 @@ pub enum Input {
     OtherKeyDown,
     /// Hands-free toggle chord (⌃⌥Space).
     HandsFreeToggle,
+    /// Pause/resume toggle (`voice.pause`, default ⌃⌥P in `listening`).
+    /// Hands-free only: a pause toggles between [`HudState::HandsFree`] and
+    /// [`HudState::Paused`]. Ignored during a hold, in confirm, and while
+    /// idle or transcribing.
+    Pause,
     /// Esc in a listening/confirming context.
     Cancel,
     /// Return in a confirming context.
@@ -105,6 +114,12 @@ pub enum Effect {
     CloseMic {
         discard: bool,
     },
+    /// A hands-free pause began: the host stops pushing audio to the ASR
+    /// session. The mic may stay open. Sessions end with the pause flag
+    /// cleared; the host resets its own gate on the next `OpenMic`.
+    PauseCapture,
+    /// A hands-free pause ended: the host resumes pushing audio.
+    ResumeCapture,
     StartModelLoad,
     CancelModelLoad,
     ShowHud(HudState),
@@ -176,9 +191,13 @@ enum State {
         kind: HoldKind,
         since: u64,
     },
-    /// Hands-free session. HUD visible from the start.
+    /// Hands-free session. HUD visible from the start. The dictation clock
+    /// excludes paused time: `paused_ms` is the total of finished pauses and
+    /// `paused_since` is the start of the pause in progress, if any.
     HandsFree {
         since: u64,
+        paused_since: Option<u64>,
+        paused_ms: u64,
     },
     /// Audio handed to the host for transcription, awaiting its reply.
     /// `since` is when the handoff happened; `clip_ms` is the captured audio
@@ -252,6 +271,17 @@ impl HoldMachine {
         self.load == LoadState::Warm
     }
 
+    /// Whether a hands-free session is paused right now.
+    pub fn is_paused(&self) -> bool {
+        matches!(
+            self.state,
+            State::HandsFree {
+                paused_since: Some(_),
+                ..
+            }
+        )
+    }
+
     /// Whether a hold, hands-free session, utterance or confirm is in
     /// progress (any state but idle). The host logs other keys only then.
     pub fn in_session(&self) -> bool {
@@ -277,6 +307,7 @@ impl HoldMachine {
             Input::HoldUp(kind) => self.on_hold_up(kind, now_ms),
             Input::OtherKeyDown => self.on_other_key_down(),
             Input::HandsFreeToggle => self.on_hands_free_toggle(now_ms),
+            Input::Pause => self.on_pause(now_ms),
             Input::Cancel => self.on_cancel(),
             Input::Confirm => self.on_confirm(),
             Input::SilenceDetected => self.on_silence(now_ms),
@@ -314,14 +345,28 @@ impl HoldMachine {
                 if elapsed(now_ms, since) >= self.timing.min_hold_ms {
                     self.state = State::Listening { kind, since };
                     let mut fx = vec![Effect::ShowHud(HudState::Listening(kind.into()))];
-                    fx.extend(self.check_cap(now_ms, kind.into(), since));
+                    fx.extend(self.check_cap(now_ms, kind.into(), elapsed(now_ms, since)));
                     fx
                 } else {
                     Vec::new()
                 }
             }
-            State::Listening { kind, since } => self.check_cap(now_ms, kind.into(), since),
-            State::HandsFree { since } => self.check_cap(now_ms, Mode::Dictate, since),
+            State::Listening { kind, since } => {
+                self.check_cap(now_ms, kind.into(), elapsed(now_ms, since))
+            }
+            State::HandsFree {
+                since,
+                paused_since,
+                paused_ms,
+            } => {
+                // A paused session holds its clock: nothing advances.
+                if paused_since.is_some() {
+                    Vec::new()
+                } else {
+                    let active = hands_free_active_ms(now_ms, since, paused_since, paused_ms);
+                    self.check_cap(now_ms, Mode::Dictate, active)
+                }
+            }
             State::Confirming { since } => {
                 if elapsed(now_ms, since) >= self.timing.confirm_timeout_ms {
                     self.state = State::Idle;
@@ -474,14 +519,23 @@ impl HoldMachine {
     fn on_hands_free_toggle(&mut self, now_ms: u64) -> Vec<Effect> {
         match self.state {
             State::Idle => {
-                self.state = State::HandsFree { since: now_ms };
+                self.state = State::HandsFree {
+                    since: now_ms,
+                    paused_since: None,
+                    paused_ms: 0,
+                };
                 let mut fx = self.begin_session();
                 fx.push(Effect::ShowHud(HudState::HandsFree));
                 fx
             }
-            State::HandsFree { since } => {
-                // Toggle again ends the session: stop and transcribe.
-                let clip_ms = elapsed(now_ms, since);
+            State::HandsFree {
+                since,
+                paused_since,
+                paused_ms,
+            } => {
+                // Toggle again ends the session, paused or not: stop and
+                // transcribe the audio captured before the pause.
+                let clip_ms = hands_free_active_ms(now_ms, since, paused_since, paused_ms);
                 let id = self.enter_transcribing(Mode::Dictate, now_ms, clip_ms);
                 vec![
                     Effect::CloseMic { discard: false },
@@ -492,6 +546,41 @@ impl HoldMachine {
                 ]
             }
             // A hold utterance owns the mic; toggles elsewhere are ignored.
+            _ => Vec::new(),
+        }
+    }
+
+    /// Pause/resume the hands-free session. Pause during a hold, confirm,
+    /// transcription or idle is ignored; a second pause resumes.
+    fn on_pause(&mut self, now_ms: u64) -> Vec<Effect> {
+        match self.state {
+            State::HandsFree {
+                since,
+                paused_since: None,
+                paused_ms,
+            } => {
+                self.state = State::HandsFree {
+                    since,
+                    paused_since: Some(now_ms),
+                    paused_ms,
+                };
+                vec![Effect::PauseCapture, Effect::ShowHud(HudState::Paused)]
+            }
+            State::HandsFree {
+                since,
+                paused_since: Some(started),
+                paused_ms,
+            } => {
+                self.state = State::HandsFree {
+                    since,
+                    paused_since: None,
+                    paused_ms: paused_ms.saturating_add(elapsed(now_ms, started)),
+                };
+                vec![
+                    Effect::ResumeCapture,
+                    Effect::ShowHud(HudState::HandsFree),
+                ]
+            }
             _ => Vec::new(),
         }
     }
@@ -529,8 +618,17 @@ impl HoldMachine {
 
     fn on_silence(&mut self, now_ms: u64) -> Vec<Effect> {
         match self.state {
-            State::HandsFree { since } => {
-                let clip_ms = elapsed(now_ms, since);
+            // Silence does not end a paused session: the user paused on purpose.
+            State::HandsFree {
+                paused_since: Some(_),
+                ..
+            } => Vec::new(),
+            State::HandsFree {
+                since,
+                paused_since: None,
+                paused_ms,
+            } => {
+                let clip_ms = hands_free_active_ms(now_ms, since, None, paused_ms);
                 let id = self.enter_transcribing(Mode::Dictate, now_ms, clip_ms);
                 vec![
                     Effect::CloseMic { discard: false },
@@ -616,8 +714,9 @@ impl HoldMachine {
         }
     }
 
-    /// Countdown seconds then cap stop for a live session started at `since`.
-    fn check_cap(&mut self, now_ms: u64, mode: Mode, since: u64) -> Vec<Effect> {
+    /// Countdown seconds then cap stop for a live session whose dictation
+    /// clock reads `active_ms` (time captured so far, paused time excluded).
+    fn check_cap(&mut self, now_ms: u64, mode: Mode, active_ms: u64) -> Vec<Effect> {
         let limit_ms = self.timing.dictation_limit_s.saturating_mul(1000);
         // With a short cap the countdown window shrinks with the limit, so no
         // value above the true remaining seconds is ever emitted.
@@ -626,9 +725,9 @@ impl HoldMachine {
             .countdown_lead_s
             .min(self.timing.dictation_limit_s);
         let window_ms = window.saturating_mul(1000);
-        let remaining = limit_ms.saturating_sub(elapsed(now_ms, since));
+        let remaining = limit_ms.saturating_sub(active_ms);
         if remaining == 0 {
-            let clip_ms = elapsed(now_ms, since);
+            let clip_ms = active_ms;
             let id = self.enter_transcribing(mode, now_ms, clip_ms);
             return vec![
                 Effect::CloseMic { discard: false },
@@ -665,6 +764,20 @@ impl Default for HoldMachine {
 
 fn elapsed(now_ms: u64, since: u64) -> u64 {
     now_ms.saturating_sub(since)
+}
+
+/// Dictation clock of a hands-free session: wall time since it started, minus
+/// finished pauses and the pause in progress (if any).
+fn hands_free_active_ms(
+    now_ms: u64,
+    since: u64,
+    paused_since: Option<u64>,
+    paused_ms: u64,
+) -> u64 {
+    let in_progress = paused_since.map_or(0, |started| elapsed(now_ms, started));
+    elapsed(now_ms, since)
+        .saturating_sub(paused_ms)
+        .saturating_sub(in_progress)
 }
 
 #[cfg(test)]
@@ -1611,5 +1724,114 @@ mod tests {
             m.handle(Input::Finished { hud: None, id: 0 }, 700),
             vec![Effect::HideHud]
         );
+    }
+
+    #[test]
+    fn pause_is_ignored_outside_hands_free() {
+        // Idle, during a hold, and while transcribing: no effects, no state change.
+        let mut m = warm();
+        assert!(m.handle(Input::Pause, 0).is_empty());
+        m.handle(Input::HoldDown(HoldKind::Dictate), 0);
+        assert!(m.handle(Input::Pause, 200).is_empty());
+        assert!(!m.is_paused());
+        m.handle(Input::HoldUp(HoldKind::Dictate), 300);
+        assert!(m.handle(Input::Pause, 310).is_empty());
+        assert!(!m.is_paused());
+    }
+
+    #[test]
+    fn pause_twice_resumes() {
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        assert_eq!(
+            m.handle(Input::Pause, 1_000),
+            vec![Effect::PauseCapture, Effect::ShowHud(HudState::Paused)]
+        );
+        assert!(m.is_paused());
+        assert_eq!(
+            m.handle(Input::Pause, 2_000),
+            vec![Effect::ResumeCapture, Effect::ShowHud(HudState::HandsFree)]
+        );
+        assert!(!m.is_paused());
+        // Resumed session still ends on toggle.
+        assert_eq!(
+            m.handle(Input::HandsFreeToggle, 3_000),
+            vec![
+                Effect::CloseMic { discard: false },
+                transcribe(Mode::Dictate, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn pause_stops_the_dictation_clock() {
+        // 120 s cap counts captured time only: 10 s before the pause plus the
+        // time after resume. Paused wall time never counts.
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        m.handle(Input::Pause, 10_000);
+        // Ten minutes paused: no cap, no countdown, no transcribe.
+        assert!(m.tick(610_000).is_empty());
+        m.handle(Input::Pause, 610_000);
+        // 110 s more of capture reaches 120 s active at 720 000.
+        let fx = m.tick(709_000);
+        assert!(fx.iter().all(|e| matches!(e, Effect::Countdown { .. })));
+        assert!(fx.contains(&Effect::Countdown { secs_left: 11 }));
+        assert_eq!(
+            m.tick(720_000),
+            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+        );
+    }
+
+    #[test]
+    fn pause_does_not_count_as_clip_length() {
+        // The handed-off clip is the active time (10 s), not wall time (200 s),
+        // so the transcribe budget is 10 s + clip 10 s.
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        m.handle(Input::Pause, 10_000);
+        assert_eq!(
+            m.handle(Input::HandsFreeToggle, 200_000),
+            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+        );
+        assert!(m.tick(219_999).is_empty());
+        assert_eq!(m.tick(220_000), vec![Effect::HideHud]);
+    }
+
+    #[test]
+    fn silence_does_not_end_a_paused_session() {
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        m.handle(Input::Pause, 1_000);
+        assert!(m.handle(Input::SilenceDetected, 5_000).is_empty());
+        assert!(m.is_paused());
+        // Silence ends an unpaused session as before.
+        m.handle(Input::Pause, 6_000);
+        assert_eq!(
+            m.handle(Input::SilenceDetected, 7_000),
+            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+        );
+    }
+
+    #[test]
+    fn esc_cancels_a_paused_session() {
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        m.handle(Input::Pause, 1_000);
+        assert_eq!(
+            m.handle(Input::Cancel, 2_000),
+            vec![Effect::CloseMic { discard: true }, Effect::HideHud]
+        );
+        assert!(!m.in_session());
+        assert!(!m.is_paused());
+    }
+
+    #[test]
+    fn captures_escape_while_paused() {
+        let mut m = warm();
+        m.handle(Input::HandsFreeToggle, 0);
+        m.handle(Input::Pause, 1_000);
+        assert!(m.captures(CapturedKey::Escape));
+        assert!(!m.captures(CapturedKey::Return));
     }
 }

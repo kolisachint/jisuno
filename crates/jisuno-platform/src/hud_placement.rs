@@ -8,7 +8,11 @@
 //! same space as `PlatformDisplay::bounds()`, so the app can pass the result
 //! straight into `WindowBounds::Windowed`.
 //!
-//! Pure: unit-tested on all OSes. The mouse query is macOS-only.
+//! Linux (Hyprland): the focused monitor's logical size and reserved edges
+//! come from `hyprctl monitors -j`, and the pointer from `hyprctl cursorpos`.
+//! Positions for the HUD are relative to that monitor's top-left corner.
+//!
+//! Pure: unit-tested on all OSes. The mouse query is macOS and Linux only.
 
 /// A display's size in points, from `PlatformDisplay::bounds().size`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +48,11 @@ pub const CURSOR_GAP: f64 = 24.0;
 /// the full screen while the menu bar auto-hides, which would put the HUD over
 /// the menu bar when it slides in.
 pub fn menu_bar_height() -> f64 {
+    #[cfg(target_os = "linux")]
+    {
+        // The top reserved edge is the bar (waybar) on the focused monitor.
+        focused_screen().map_or(0.0, |screen| screen.menu_bar_h)
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::{NSScreen, NSStatusBar};
@@ -55,9 +64,31 @@ pub fn menu_bar_height() -> f64 {
             .map_or(0.0, |screen| screen.safeAreaInsets().top);
         menu_bar_height_for(safe_top, NSStatusBar::systemStatusBar().thickness())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         0.0
+    }
+}
+
+/// The focused monitor as a [`Screen`] in logical pixels. The top reserved
+/// edge (a bar) is both `usable_top` and `menu_bar_h`. `None` off Linux or
+/// when Hyprland cannot be queried.
+pub fn focused_screen() -> Option<Screen> {
+    #[cfg(target_os = "linux")]
+    {
+        let monitors = crate::hyprctl::monitors().ok()?;
+        let monitor = crate::hyprctl::focused_monitor(&monitors)?;
+        let top = monitor.reserved[1].max(0.0);
+        Some(Screen {
+            width: monitor.width,
+            height: monitor.height,
+            usable_top: top,
+            menu_bar_h: top,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -102,6 +133,16 @@ pub fn hud_origin(
 /// Converts the AppKit bottom-left global position into the top-left space
 /// using the primary display height. Call from the main thread.
 pub fn mouse_position_gpui(primary_height: f64) -> Option<(f64, f64)> {
+    #[cfg(target_os = "linux")]
+    {
+        // Hyprland's cursor is global; the HUD space starts at the focused
+        // monitor's top-left corner.
+        let _ = primary_height;
+        let (cx, cy) = crate::hyprctl::cursor_position().ok()?;
+        let monitors = crate::hyprctl::monitors().ok()?;
+        let monitor = crate::hyprctl::focused_monitor(&monitors)?;
+        Some((cx - monitor.x, cy - monitor.y))
+    }
     #[cfg(target_os = "macos")]
     {
         let point = objc2_app_kit::NSEvent::mouseLocation();
@@ -110,7 +151,7 @@ pub fn mouse_position_gpui(primary_height: f64) -> Option<(f64, f64)> {
         }
         None
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = primary_height;
         None

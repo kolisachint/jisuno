@@ -59,10 +59,14 @@ pub fn insert_text(
     mode: InsertMode,
     restore_clipboard: bool,
 ) -> anyhow::Result<()> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (text, target_pid, mode, restore_clipboard);
         Err(anyhow::anyhow!("jisuno-platform: macOS only"))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::insert(text, target_pid, mode, restore_clipboard)
     }
     #[cfg(target_os = "macos")]
     {
@@ -74,17 +78,14 @@ pub fn insert_text(
         let Some(pid) = target_pid else {
             return Err(FocusLost { pid: None }.into());
         };
-        if !macos::pid_alive(pid) {
+        if !pid_alive(pid) {
             return Err(FocusLost { pid: Some(pid) }.into());
         }
         match mode {
             InsertMode::Paste => match macos::insert_via_paste(text, pid, restore_clipboard) {
                 Ok(()) => Ok(()),
                 Err(paste_err) => {
-                    if paste_err
-                        .downcast_ref::<macos::ClipboardWriteFailed>()
-                        .is_none()
-                    {
+                    if paste_err.downcast_ref::<ClipboardWriteFailed>().is_none() {
                         return Err(paste_err);
                     }
                     // Nothing was posted: fall back to typing.
@@ -94,6 +95,30 @@ pub fn insert_text(
             InsertMode::Type => macos::insert_via_type(text, pid),
         }
     }
+}
+
+/// The pasteboard (or `wl-copy`) refused our text. Nothing was posted, so
+/// the caller may fall back to typing.
+#[derive(Debug)]
+pub(crate) struct ClipboardWriteFailed;
+
+impl std::fmt::Display for ClipboardWriteFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("writing the text to the pasteboard failed")
+    }
+}
+
+impl std::error::Error for ClipboardWriteFailed {}
+
+/// True while `pid` exists (EPERM counts: it exists but is not ours).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn pid_alive(pid: i32) -> bool {
+    // SAFETY: kill(pid, 0) performs no action; ESRCH means the pid is gone.
+    let result = unsafe { libc::kill(pid, 0) };
+    if result == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 /// Max UTF-16 code units per synthetic key event.
@@ -124,6 +149,127 @@ pub fn utf16_chunks(text: &str, max_units: usize) -> Vec<Vec<u16>> {
     chunks
 }
 
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::thread;
+    use std::time::Duration;
+
+    use anyhow::{bail, Context, Result};
+
+    use super::{pid_alive, ClipboardWriteFailed, FocusLost, InsertMode};
+    use crate::hyprctl::{self, Output, INPUT_TIMEOUT, QUERY_TIMEOUT};
+
+    /// Restore delay after Ctrl+V, as on macOS.
+    const RESTORE_DELAY: Duration = Duration::from_millis(500);
+
+    /// Wayland has no pid-targeted events: text goes to the focused surface.
+    /// A `Some` pid is only checked for liveness, so a closed app is still
+    /// reported as [`FocusLost`].
+    pub(super) fn insert(
+        text: &str,
+        target_pid: Option<i32>,
+        mode: InsertMode,
+        restore_clipboard: bool,
+    ) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if let Some(pid) = target_pid {
+            if !pid_alive(pid) {
+                return Err(FocusLost { pid: Some(pid) }.into());
+            }
+        }
+        match mode {
+            InsertMode::Paste => match insert_via_paste(text, restore_clipboard) {
+                Ok(()) => Ok(()),
+                Err(error) if error.downcast_ref::<ClipboardWriteFailed>().is_some() => {
+                    // Nothing was posted: fall back to typing.
+                    insert_via_type(text).context("paste failed, type failed")
+                }
+                Err(error) => Err(error),
+            },
+            InsertMode::Type => insert_via_type(text),
+        }
+    }
+
+    /// Type `text` with `wtype -` (stdin), or `ydotool type` when wtype is
+    /// missing. Neither present is a clear error.
+    fn insert_via_type(text: &str) -> Result<()> {
+        if hyprctl::on_path("wtype") {
+            let output = hyprctl::run("wtype", &["-"], Some(text.as_bytes()), INPUT_TIMEOUT)?;
+            return check("wtype", output);
+        }
+        if hyprctl::on_path("ydotool") {
+            let output = hyprctl::run("ydotool", &["type", "--", text], None, INPUT_TIMEOUT)?;
+            return check("ydotool", output);
+        }
+        bail!("Can't insert: install wtype (or ydotool)")
+    }
+
+    /// Clipboard paste: save the text clipboard, `wl-copy` the dictation,
+    /// send Ctrl+V with `wtype`, then restore the saved text ~500 ms later,
+    /// only if the clipboard still holds our text.
+    fn insert_via_paste(text: &str, restore_clipboard: bool) -> Result<()> {
+        if !hyprctl::on_path("wl-copy") || !hyprctl::on_path("wtype") {
+            return Err(ClipboardWriteFailed.into());
+        }
+        let saved = read_clipboard();
+        hyprctl::run_quiet("wl-copy", &[], Some(text.as_bytes()), QUERY_TIMEOUT)
+            .map_err(|_| anyhow::Error::new(ClipboardWriteFailed))?;
+
+        let pasted = hyprctl::run(
+            "wtype",
+            &["-M", "ctrl", "-k", "v", "-m", "ctrl"],
+            None,
+            INPUT_TIMEOUT,
+        )
+        .and_then(|output| check("wtype", output));
+        if let Err(error) = pasted {
+            // The clipboard is put back; no typing fallback, so the text
+            // cannot be inserted twice.
+            put_back(saved.as_deref());
+            return Err(error.context("posting Ctrl+V failed"));
+        }
+
+        if restore_clipboard {
+            let ours = text.as_bytes().to_vec();
+            thread::spawn(move || {
+                thread::sleep(RESTORE_DELAY);
+                // Only restore when nobody copied something else meanwhile.
+                if read_clipboard().as_deref() == Some(ours.as_slice()) {
+                    put_back(saved.as_deref());
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// The text clipboard, or `None` when empty or not text.
+    fn read_clipboard() -> Option<Vec<u8>> {
+        hyprctl::run("wl-paste", &["--no-newline"], None, QUERY_TIMEOUT)
+            .ok()
+            .filter(|output| output.success)
+            .map(|output| output.stdout)
+    }
+
+    /// Put the saved text back, or clear the clipboard when there was none.
+    /// Best effort: the clipboard is shared, so a failed restore is ignored.
+    fn put_back(saved: Option<&[u8]>) {
+        let _ = match saved {
+            Some(bytes) => hyprctl::run_quiet("wl-copy", &[], Some(bytes), QUERY_TIMEOUT),
+            None => hyprctl::run_quiet("wl-copy", &["--clear"], None, QUERY_TIMEOUT),
+        };
+    }
+
+    fn check(program: &str, output: Output) -> Result<()> {
+        if output.success {
+            Ok(())
+        } else {
+            bail!("{program} failed: {}", output.stderr)
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use std::thread;
@@ -136,6 +282,7 @@ mod macos {
     use objc2_foundation::{NSArray, NSData, NSString};
 
     use super::super::keys::POSTED_EVENT_TAG;
+    use super::ClipboardWriteFailed;
 
     /// Restore delay after Cmd+V. The target app reads the pasteboard
     /// asynchronously; if it is slower than this it pastes the restored
@@ -153,29 +300,6 @@ mod macos {
         "org.nspasteboard.AutoGeneratedType",
         "org.nspasteboard.ConcealedType",
     ];
-
-    /// The pasteboard refused our text. Nothing was posted, so the caller may
-    /// fall back to typing.
-    #[derive(Debug)]
-    pub(super) struct ClipboardWriteFailed;
-
-    impl std::fmt::Display for ClipboardWriteFailed {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("writing the text to the pasteboard failed")
-        }
-    }
-
-    impl std::error::Error for ClipboardWriteFailed {}
-
-    pub(super) fn pid_alive(pid: i32) -> bool {
-        // SAFETY: kill(pid, 0) performs no action; ESRCH means the pid is gone
-        // (EPERM means it exists but is not ours).
-        let result = unsafe { libc::kill(pid, 0) };
-        if result == 0 {
-            return true;
-        }
-        std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    }
 
     fn post_key(keycode: u16, down: bool, flags: u64, pid: i32) -> anyhow::Result<()> {
         use core_graphics::event::CGEventFlags;
@@ -353,14 +477,20 @@ mod tests {
         assert_eq!(utf16_chunks("ab", 0).len(), 2);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[test]
     fn stub_on_other_oses() {
         let err = insert_text("hi", Some(1), InsertMode::Paste, true).unwrap_err();
         assert_eq!(err.to_string(), "jisuno-platform: macOS only");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn empty_text_is_a_noop_even_without_a_target() {
+        assert!(insert_text("", None, InsertMode::Type, true).is_ok());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn dead_pid_is_focus_lost_and_live_pid_is_not() {
         // A reaped child is gone; our own pid is alive.
@@ -369,15 +499,12 @@ mod tests {
             .expect("spawn true");
         let pid = child.id() as i32;
         child.wait().expect("reap true");
-        assert!(
-            !super::macos::pid_alive(pid),
-            "reaped child {pid} must read as dead"
-        );
+        assert!(!pid_alive(pid), "reaped child {pid} must read as dead");
         let err = insert_text("hi", Some(pid), InsertMode::Paste, true).unwrap_err();
         assert!(
             err.downcast_ref::<FocusLost>().is_some(),
             "dead pid must surface FocusLost, got {err:?}"
         );
-        assert!(super::macos::pid_alive(std::process::id() as i32));
+        assert!(pid_alive(std::process::id() as i32));
     }
 }

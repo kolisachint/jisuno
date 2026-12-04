@@ -26,7 +26,8 @@ use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, rgb, size, AnyWindowHandle, App,
     Context, Div, Entity, HeadlessAppContext, Render, Window,
 };
-use jisuno_ui::hud_model::all_samples;
+use jisuno_logic::keybindings::{self, Platform};
+use jisuno_ui::hud_model::{all_samples, KeyLabels};
 use jisuno_ui::hud_view::{hud_island, load_system_fonts};
 use jisuno_ui::popover_model::PopoverModel;
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
@@ -158,10 +159,12 @@ fn main() -> Result<()> {
         eprintln!("snapshots: {error:#}");
     }
 
+    let keys = KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
     for (index, (label, state)) in all_samples().into_iter().enumerate() {
         let path = dir.join(format!("hud-{:02}-{}.png", index + 1, hud_slug(label)));
+        let keys = keys.clone();
         snap(&mut cx, &path, HUD_SIZE, move |_, cx| {
-            cx.new(|_| Scene::new(move || desktop(hud_island(&state))))
+            cx.new(|_| Scene::new(move || desktop(hud_island(&state, &keys, None))))
         })?;
     }
 

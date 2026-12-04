@@ -1,4 +1,5 @@
 //! `shell.run {cmd, cwd?}`: `/bin/zsh -lc <cmd>` in `cwd` (`~` expanded).
+//! Linux: the login shell `$SHELL -lc` (or `/bin/sh`).
 //!
 //! Non-interactive: stdin is null, the shell is never a login prompt, and
 //! the command runs behind the step runner's `confirm` gate (validation
@@ -8,37 +9,38 @@
 //! child can never block on a full pipe) and only its tail is kept — the
 //! reason text itself never carries output.
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::time::Duration;
 
 /// Kill-after timeout for the child.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const SHELL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How much stderr tail is kept (for diagnostics, not for the reason text).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const STDERR_TAIL_BYTES: usize = 4096;
 
 /// Last `max` bytes of `bytes` as lossy text. Pure: unit-tested on all OSes.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) fn stderr_tail(bytes: &[u8], max: usize) -> String {
     let start = bytes.len().saturating_sub(max);
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-/// Run `cmd` via `/bin/zsh -lc` in `cwd` (or the process cwd when `None`).
+/// Run `cmd` via the login shell in `cwd` (or the process cwd when `None`).
 pub(crate) fn run_command(cmd: &str, cwd: Option<&str>) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (cmd, cwd);
         Err("jisuno-platform: macOS only".to_string())
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let dir = cwd
             .filter(|cwd| !cwd.is_empty())
             .map(super::expand_tilde_live)
             .unwrap_or_default();
         run(
+            &login_shell(),
             cmd,
             if dir.is_empty() { None } else { Some(&dir) },
             SHELL_TIMEOUT,
@@ -46,14 +48,31 @@ pub(crate) fn run_command(cmd: &str, cwd: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// The shell `shell.run` uses: zsh on macOS, `$SHELL` (else `/bin/sh`) on
+/// Linux.
 #[cfg(target_os = "macos")]
-fn run(cmd: &str, dir: Option<&str>, timeout: Duration) -> Result<(), String> {
+fn login_shell() -> String {
+    "/bin/zsh".to_string()
+}
+
+/// See [`login_shell`] (Linux).
+#[cfg(target_os = "linux")]
+fn login_shell() -> String {
+    match std::env::var("SHELL") {
+        Ok(shell) if shell.starts_with('/') => shell,
+        _ => "/bin/sh".to_string(),
+    }
+}
+
+/// Run `cmd` as `shell -lc <cmd>` in its own process group, with a timeout.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run(shell: &str, cmd: &str, dir: Option<&str>, timeout: Duration) -> Result<(), String> {
     use std::io::Read;
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
 
-    let mut command = Command::new("/bin/zsh");
+    let mut command = Command::new(shell);
     command.arg("-lc").arg(cmd);
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
@@ -134,7 +153,7 @@ mod tests {
         assert!(tail.ends_with('\u{FFFD}'), "lossy tail, got {tail:?}");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn live_echo_succeeds_and_exit_code_surfaces() {
         assert!(run_command("echo jisuno-probe", None).is_ok());
@@ -145,13 +164,13 @@ mod tests {
         assert!(run_command("echo hi", Some("~")).is_ok());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn timeout_kills_the_process_group() {
         let pid_file =
             std::env::temp_dir().join(format!("jisuno-shell-test-{}", std::process::id()));
         let cmd = format!("sleep 30 & echo $! > '{}'; sleep 30", pid_file.display());
-        let result = run(&cmd, None, Duration::from_millis(500));
+        let result = run("/bin/sh", &cmd, None, Duration::from_millis(500));
         assert_eq!(result, Err("shell timed out after 60 s".to_string()));
         // The background child must be gone too, not just the shell.
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file)

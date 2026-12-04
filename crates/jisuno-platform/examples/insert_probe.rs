@@ -29,7 +29,7 @@ fn main() -> anyhow::Result<()> {
         Ok(()) => println!("inserted via {mode:?}"),
         Err(e) => println!("insert failed: {e:#}"),
     }
-    // Clipboard restore runs ~150 ms later on a background thread: outlive it.
-    std::thread::sleep(Duration::from_millis(500));
+    // Clipboard restore runs 500 ms later on a background thread: outlive it.
+    std::thread::sleep(Duration::from_millis(1200));
     Ok(())
 }

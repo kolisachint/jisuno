@@ -56,9 +56,14 @@ pub(crate) fn classify_arg(arg: &str) -> ArgKind {
 }
 
 /// Launch `app`, opening `arg` in it. `arg` is a file path (`~` expanded) or
-/// a URL; empty args just launch/activate.
+/// a URL; empty args just launch/activate. Linux: `hyprctl dispatch exec`
+/// with the app name (and argument) shell-quoted.
 pub(crate) fn open_app(app: &str, arg: Option<&str>) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_app(app, arg)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (app, arg);
         Err("jisuno-platform: macOS only".to_string())
@@ -66,6 +71,22 @@ pub(crate) fn open_app(app: &str, arg: Option<&str>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         macos::open_app(app, arg)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::super::expand_tilde_live;
+    use crate::hyprctl;
+
+    pub(super) fn open_app(app: &str, arg: Option<&str>) -> Result<(), String> {
+        let mut command = hyprctl::shell_quote(app);
+        if let Some(arg) = arg.filter(|arg| !arg.is_empty()) {
+            command.push(' ');
+            command.push_str(&hyprctl::shell_quote(&expand_tilde_live(arg)));
+        }
+        hyprctl::dispatch("exec", &command)
+            .map_err(|error| format!("app not installed: {app} ({error:#})"))
     }
 }
 

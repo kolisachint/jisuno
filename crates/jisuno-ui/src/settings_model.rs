@@ -413,11 +413,12 @@ impl KeybindingRow {
     /// Build the rows from a validated [`Keybindings`]: one row per bindable
     /// command, in `keybindings.md` §10 order.
     pub fn all_from(bindings: &Keybindings) -> Vec<KeybindingRow> {
-        const ORDER: [Command; 9] = [
+        const ORDER: [Command; 10] = [
             Command::Dictate,
             Command::VoiceCommand,
             Command::Warm,
             Command::HandsFreeToggle,
+            Command::Pause,
             Command::Cancel,
             Command::Confirm,
             Command::Settings,
@@ -1026,11 +1027,20 @@ mod tests {
         );
     }
 
+    /// `⌃⌥W` on macOS, `Ctrl+Alt+W` on Linux: the running platform's label.
+    fn warm_label() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "⌃⌥W"
+        } else {
+            "Ctrl+Alt+W"
+        }
+    }
+
     #[test]
     fn every_bindable_command_has_a_row() {
         let model = SettingsModel::sample();
-        // 9 commands, voice.cancel twice (listening + confirming).
-        assert_eq!(model.keybinding_rows.len(), 10);
+        // 10 commands, voice.cancel twice (listening + confirming).
+        assert_eq!(model.keybinding_rows.len(), 11);
         let unbound: Vec<_> = model
             .keybinding_rows
             .iter()
@@ -1088,7 +1098,7 @@ mod tests {
             .iter()
             .find(|row| row.command == Command::Warm)
             .unwrap();
-        assert_eq!(warm.key_display(), "⌃⌥W");
+        assert_eq!(warm.key_display(), warm_label());
     }
 
     #[test]
@@ -1125,7 +1135,7 @@ mod tests {
             .iter()
             .find(|row| row.command == Command::Warm)
             .unwrap();
-        assert_eq!(warm.key_display(), "⌃⌥W");
+        assert_eq!(warm.key_display(), warm_label());
     }
 
     #[test]

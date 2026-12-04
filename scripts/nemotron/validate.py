@@ -267,12 +267,11 @@ def nemo_reference(model, audio: np.ndarray, geo: dict, right: int):
     original = enc.cache_aware_stream_step
 
     def recorder(**kw):
+        # Caches are not kept (about 7 MB per chunk); encoder_check rebuilds its own cache chain.
         out = original(**kw)
         records.append({
             "in": kw["processed_signal"].detach().cpu().numpy(),
             "in_len": int(kw["processed_signal_length"].reshape(-1)[0]),
-            "cache_in": [kw[k].detach().cpu().numpy() for k in
-                         ("cache_last_channel", "cache_last_time", "cache_last_channel_len")],
             "enc": out[0].detach().cpu().numpy(),
             "enc_len": int(out[1].reshape(-1)[0]),
         })
@@ -343,23 +342,26 @@ def onnx_run(enc: Encoder, dec: Decoder, mel: np.ndarray, geo: dict, vocab: list
     }
 
 
-def encoder_check(enc: Encoder, records: list, geo: dict):
-    """Feed NeMo's exact per-chunk inputs and caches to ONNX and compare outputs."""
+def encoder_check(enc: Encoder, records: list):
+    """Feed NeMo's exact per-chunk inputs to ONNX, carrying ONNX's own caches, and compare outputs.
+
+    Both chains start from zero caches and see identical inputs, so their caches stay equal
+    if the export is correct. Any cache bug shows up as a growing output difference.
+    """
     cache = enc.initial_cache()
     max_abs = 0.0
+    max_rel = 0.0
     max_len_mismatch = 0
     for rec in records:
-        ch, tm, ln = rec["cache_in"]
-        onnx_cache = (
-            np.ascontiguousarray(np.transpose(ch, (1, 0, 2, 3))).astype(np.float32),
-            np.ascontiguousarray(np.transpose(tm, (1, 0, 2, 3))).astype(np.float32),
-            np.asarray(ln, np.int64).reshape(1),
-        )
-        outs, enc_len, _ = enc.run(rec["in"][0], rec["in_len"], onnx_cache)
+        outs, enc_len, cache = enc.run(rec["in"][0], rec["in_len"], cache)
         n = min(int(enc_len[0]), outs.shape[2], rec["enc"].shape[2])
         max_len_mismatch += int(int(enc_len[0]) != rec["enc_len"])
-        max_abs = max(max_abs, float(np.abs(outs[0, :, :n] - rec["enc"][0, :, :n]).max()) if n else 0.0)
-    return max_abs, max_len_mismatch
+        if n:
+            ref = rec["enc"][0, :, :n]
+            diff = float(np.abs(outs[0, :, :n] - ref).max())
+            max_abs = max(max_abs, diff)
+            max_rel = max(max_rel, diff / max(float(np.abs(ref).max()), 1e-6))
+    return max_abs, max_rel, max_len_mismatch
 
 
 def wer(ref: str, hyp: str) -> float:
@@ -458,7 +460,7 @@ def main() -> None:
                 mel = log_mel_reference(audios[w], fb, window)
                 feat_err = max_abs_diff_windows(ref["records"], chunk_windows_list(mel, geo))
                 full_feat_err = float(np.abs(mel - ref["feats"]).max()) if mel.shape == ref["feats"].shape else float("nan")
-                enc_err, len_mismatch = encoder_check(enc, ref["records"], geo)
+                enc_err, enc_rel, len_mismatch = encoder_check(enc, ref["records"])
                 out = onnx_run(enc, dec, mel, geo, vocab, blank)
                 # Keep the chunk count honest: NeMo and ONNX should see the same number of calls.
                 n_calls_match = len(out["windows"]) == len(ref["records"])
@@ -474,6 +476,7 @@ def main() -> None:
                     "mel_max_abs_diff_full": full_feat_err,
                     "window_max_abs_diff": feat_err,
                     "encoder_max_abs_diff_vs_nemo": enc_err,
+                    "encoder_max_rel_diff_vs_nemo": enc_rel,
                     "encoder_length_mismatch_chunks": len_mismatch,
                     "encoder_ms_mean": float(enc_ms.mean()) if enc_ms.size else None,
                     "encoder_ms_p50": float(np.median(enc_ms)) if enc_ms.size else None,
