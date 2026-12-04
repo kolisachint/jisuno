@@ -104,7 +104,7 @@ pub const MODEL_TOTAL_MB: u32 = 650;
 /// Welcome window height on macOS (three permission rows).
 pub const MACOS_HEIGHT: f32 = 580.0;
 /// Welcome window height on Linux (five steps).
-pub const LINUX_HEIGHT: f32 = 640.0;
+pub const LINUX_HEIGHT: f32 = 720.0;
 
 /// What the Linux Welcome steps show, from live checks. `hotkeys` is the
 /// Hyprland bind check; `hyprland` says whether Hyprland is the compositor

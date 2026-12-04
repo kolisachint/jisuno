@@ -160,6 +160,15 @@ enum ModelsCommand {
         /// Registry id, e.g. parakeet-tdt-0.6b-v3-int8.
         model: String,
     },
+    /// Install a model from a local export directory (see
+    /// scripts/nemotron/export.py). Files are checked against the pinned
+    /// hashes; text files may sit in the directory's parent.
+    Import {
+        /// Registry id, e.g. nemotron-speech-streaming-en-0.6b-int8.
+        model: String,
+        /// Export directory holding the graphs, e.g. the export's int8/.
+        dir: PathBuf,
+    },
 }
 
 #[derive(Args, Clone, Debug)]
@@ -202,13 +211,18 @@ struct ServeArgs {
 
 #[derive(Args, Clone)]
 struct TranscribeArgs {
-    /// Model to use (parakeet-tdt-0.6b-v3-int8, parakeet-tdt-0.6b-v2-int8).
+    /// Model to use (parakeet-tdt-0.6b-v3-int8, parakeet-tdt-0.6b-v2-int8,
+    /// nemotron-speech-streaming-en-0.6b-int8).
     #[arg(
         long,
         env = "JISUNO_MODEL",
         default_value = "parakeet-tdt-0.6b-v3-int8"
     )]
     model: String,
+    /// Cache-aware chunk size in ms (Nemotron: 80, 160, 560, 1120). Omit for
+    /// the model default; rejected by models without a latency setting.
+    #[arg(long)]
+    latency_ms: Option<u32>,
     /// Trailing-silence timeout, in milliseconds, before auto-stop.
     #[arg(long, env = "JISUNO_SILENCE_MS", default_value_t = 600)]
     silence_ms: u64,
@@ -234,6 +248,7 @@ impl TranscribeArgs {
             .unwrap_or(600);
         Self {
             model,
+            latency_ms: None,
             silence_ms,
             wav: None,
         }
@@ -481,6 +496,12 @@ fn run_models(args: ModelsArgs) -> anyhow::Result<()> {
             println!("{} verified", name.id());
             Ok(())
         }
+        Some(ModelsCommand::Import { model, dir }) => {
+            let name = Model::parse(&model)?;
+            setup::import(&name, &dir)?;
+            println!("{} imported", name.id());
+            Ok(())
+        }
     }
 }
 
@@ -551,7 +572,11 @@ fn run_transcribe(args: TranscribeArgs) -> anyhow::Result<()> {
         std::process::exit(1);
     }
 
-    let mut transcriber = transcribe::load_session(model, &transcribe::LoadOptions::default())?;
+    let opts = transcribe::LoadOptions {
+        latency_ms: args.latency_ms,
+        ..Default::default()
+    };
+    let mut transcriber = transcribe::load_session(model, &opts)?;
     let mut emit = |seg: &str| protocol::segment(seg);
 
     // File mode: handy for validating the inference path without a mic.

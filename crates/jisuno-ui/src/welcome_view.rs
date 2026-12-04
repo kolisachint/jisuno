@@ -2,7 +2,7 @@
 //! (`app-ui.md` §6, `spec-ui.md` B): a hero, numbered step cards and the Start
 //! button bottom-right. macOS has three steps (permissions, speech model, try
 //! it), 540 x 580. Linux has five (microphone, text insertion, hotkeys, speech
-//! model, try it), 540 x 640. System fonts (see `tokens::ui_font`).
+//! model, try it), 540 x 720. System fonts (see `tokens::ui_font`).
 //!
 //! The view emits [`WelcomeIntent`]s through the callback; the host checks
 //! permissions live, runs the download, writes the config files and the
