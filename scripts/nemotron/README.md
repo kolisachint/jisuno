@@ -37,11 +37,19 @@ Options: `--settings 13 6 1 0` (default; right-context values, chunk = (r+1) x 8
 Output (`DIR`):
 
 ```
-fp32/encoder_{1120,560,160,80}ms.onnx (+ .onnx.data sidecar, ~2.4 GB each)
-fp32/decoder_joint.onnx
-int8/...                       same names, QInt8 weights, MatMul+Gemm only
+fp32/encoder_{1120,560,160,80}ms.onnx   4 small graphs (~42 MB each)
+fp32/encoder.onnx.data                  weights shared by all four graphs (2.4 GB)
+fp32/decoder_joint.onnx                 RNNT prediction net + joint, 36 MB
+int8/encoder_{...}ms.onnx              QInt8 MatMul/Gemm weights, ~44 MB graphs
+int8/encoder.int8.onnx.data            shared int8 weights (0.84 GB)
+int8/decoder_joint.onnx                QInt8 MatMul/Gemm (31 MB)
 preprocessor.json  vocab.txt  streaming.json  manifest.json
 ```
+
+The four encoder graphs of a precision share one external-data file. `export.py` checks
+that the weights are byte-identical across settings and that onnxruntime returns
+bit-identical outputs for the shared-file graphs. The `.onnx.data` path is relative to
+the graph's directory, so keep each graph next to its data file.
 
 The encoder is exported once per latency setting because NeMo bakes the attention context
 into the graph. Run `validate.py` after export.
@@ -62,6 +70,6 @@ difference, log-mel window difference, WER against the reference, and per-chunk 
 - The first run downloads the checkpoint into the HF cache (`from_pretrained`).
 - `export.py` and `validate.py` run NeMo and onnxruntime on the checkpoint. Run them with
   `python -I` as above, and do not run them from inside an untrusted directory.
-- The `.onnx.data` sidecar is one file per graph. The TorchScript exporter writes one file
-  per weight tensor by default; `export.py` repacks them so that settings do not overwrite
-  each other.
+- The TorchScript exporter writes one file per weight tensor. `export.py` stages each
+  setting in `OUT/.stage` (one data file each), then repacks them into one shared file per
+  precision and deletes the staging directory.
