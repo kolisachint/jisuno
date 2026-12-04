@@ -1,0 +1,98 @@
+name: Export Nemotron
+
+# One-off, manual: exports nvidia/nemotron-speech-streaming-en-0.6b to ONNX with
+# scripts/nemotron/export.py (fp32 and int8), checks the int8 artifacts against
+# scripts/nemotron/expected-int8.sha256, and publishes them to the
+# `models-nemotron-v1` release. Nothing is uploaded when the check fails.
+#
+# Owner step before the first run: commit the verbatim NVIDIA Open Model License
+# text as scripts/nemotron/NVIDIA-Open-Model-License.txt (see MODELS_NOTICE.md).
+# The job stops early if that file is missing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  OUT: ${{ runner.temp }}/nemotron-out
+  ASSETS: ${{ runner.temp }}/nemotron-assets
+  TAG: models-nemotron-v1
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
+      - uses: actions/checkout@v7
+
+      - name: Check licence file
+        run: |
+          set -euo pipefail
+          test -s scripts/nemotron/NVIDIA-Open-Model-License.txt || {
+            echo "::error::scripts/nemotron/NVIDIA-Open-Model-License.txt is missing. Commit the verbatim NVIDIA Open Model License text first (see MODELS_NOTICE.md)."
+            exit 1
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install export dependencies (CPU torch)
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu
+          pip install -r scripts/nemotron/requirements.txt
+
+      # export.py has no int8-only mode (--skip-int8 drops int8), so both precisions
+      # are written. Only int8 is published.
+      - name: Export to ONNX (fp32 and int8)
+        run: |
+          set -euo pipefail
+          python -I scripts/nemotron/export.py --out "$OUT"
+          du -sh "$OUT"/*
+
+      - name: Check int8 artifacts against expected hashes
+        run: |
+          set -euo pipefail
+          expected="$GITHUB_WORKSPACE/scripts/nemotron/expected-int8.sha256"
+          cd "$OUT"
+          awk '{print $2}' "$expected" | xargs sha256sum > "$RUNNER_TEMP/actual-int8.sha256"
+          if ! diff -u "$expected" "$RUNNER_TEMP/actual-int8.sha256"; then
+            echo "::error::int8 export differs from scripts/nemotron/expected-int8.sha256 (diff above). Not publishing."
+            exit 1
+          fi
+          echo "int8 artifacts match expected-int8.sha256"
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          rm -rf "$ASSETS" && mkdir -p "$ASSETS"
+          while read -r _hash path; do
+            cp "$OUT/$path" "$ASSETS/nemotron-en-0.6b-$(basename "$path")"
+          done < "$GITHUB_WORKSPACE/scripts/nemotron/expected-int8.sha256"
+          cp "$GITHUB_WORKSPACE/scripts/nemotron/NVIDIA-Open-Model-License.txt" \
+            "$ASSETS/NVIDIA-Open-Model-License.txt"
+          ls -lh "$ASSETS"
+
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists, uploading assets"
+          else
+            gh release create "$TAG" \
+              --title "Nemotron streaming ASR v1 (int8)" \
+              --notes-file MODELS_NOTICE.md \
+              --latest=false
+          fi
+          gh release upload "$TAG" "$ASSETS"/* --clobber
