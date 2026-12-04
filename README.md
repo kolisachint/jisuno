@@ -45,6 +45,7 @@ The command line:
 ```bash
 jisuno transcribe                     # speak; prints the text after silence
 jisuno transcribe --wav recording.wav # transcribe a file
+jisuno transcribe --wav recording.wav --model nemotron-speech-streaming-en-0.6b-int8 --latency-ms 560
 ```
 
 ## Documentation
@@ -66,6 +67,12 @@ Agent and release references: [`AGENTS.md`](AGENTS.md), [`ci/README.md`](ci/READ
 |---|---|---|---|
 | Parakeet TDT 0.6B v3 int8 (default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | multilingual (25 European languages) |
 | Parakeet TDT 0.6B v2 int8 (optional) | `parakeet-tdt-0.6b-v2-int8` | about 630 MB | English |
+| Nemotron Speech Streaming 0.6B int8 (optional, cache-aware) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English |
+
+Nemotron streams chunk by chunk with `--latency-ms` (80, 160, 560 default, or 1120). It has no download
+source yet: build the export with `scripts/nemotron/export.py` and run
+`jisuno models import nemotron-speech-streaming-en-0.6b-int8 <export>/int8`. Its weights are under the
+NVIDIA Open Model License.
 
 Models live in `~/Library/Application Support/jisuno/models/`. Downloads are resumable and hash-verified. Weights
 are NVIDIA's, under CC-BY-4.0 ([MODELS_NOTICE.md](MODELS_NOTICE.md)). See [Models](docs/user/src/models.md).

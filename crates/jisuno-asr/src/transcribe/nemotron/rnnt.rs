@@ -25,13 +25,8 @@ pub struct JointOut {
 /// Predictor + joint for one encoder frame. `h` and `c` hold the state
 /// before `token` was consumed.
 pub trait Joint {
-    fn step(
-        &mut self,
-        frame: &[f32],
-        token: i32,
-        h: &[f32],
-        c: &[f32],
-    ) -> anyhow::Result<JointOut>;
+    fn step(&mut self, frame: &[f32], token: i32, h: &[f32], c: &[f32])
+        -> anyhow::Result<JointOut>;
 }
 
 /// Encoder output `[dim, t_total]` channel-major, of which the first
@@ -357,7 +352,13 @@ mod tests {
     fn wrong_logit_count_is_an_error() {
         struct Short;
         impl Joint for Short {
-            fn step(&mut self, _: &[f32], _: i32, h: &[f32], c: &[f32]) -> anyhow::Result<JointOut> {
+            fn step(
+                &mut self,
+                _: &[f32],
+                _: i32,
+                h: &[f32],
+                c: &[f32],
+            ) -> anyhow::Result<JointOut> {
                 Ok(JointOut {
                     logits: vec![0.0; 3],
                     h: h.to_vec(),

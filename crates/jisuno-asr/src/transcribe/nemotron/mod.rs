@@ -274,7 +274,9 @@ fn run_chunk(
 /// Requests from the session to the decode thread.
 enum Req {
     /// Start a new utterance: reset caches and decoder state.
-    Reset { gen: u64 },
+    Reset {
+        gen: u64,
+    },
     /// One encoder window, `[n_mels, width]` channel-major.
     Chunk {
         gen: u64,
@@ -283,7 +285,9 @@ enum Req {
         length: i64,
     },
     /// Close the word in progress, then acknowledge with `Finished`.
-    Finish { gen: u64 },
+    Finish {
+        gen: u64,
+    },
     Stop,
 }
 
@@ -338,8 +342,7 @@ fn decode_thread(mut rt: Runtime, req_rx: Receiver<Req>, msg_tx: Sender<Msg>, pr
                 if g != gen {
                     continue;
                 }
-                let msg = match run_chunk(&mut rt, &mut cache, &mut st, &window, width, length)
-                {
+                let msg = match run_chunk(&mut rt, &mut cache, &mut st, &window, width, length) {
                     Ok((enc_ms, dec_ms)) => {
                         if profile {
                             eprintln!(
@@ -517,7 +520,10 @@ impl NemotronSession {
     }
 
     fn push_with(&mut self, pcm: &[f32], on_word: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
-        ensure!(!self.finalized, "nemotron push after finish: call begin first");
+        ensure!(
+            !self.finalized,
+            "nemotron push after finish: call begin first"
+        );
         if pcm.is_empty() {
             return Ok(());
         }
@@ -673,8 +679,8 @@ fn profiling() -> bool {
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 

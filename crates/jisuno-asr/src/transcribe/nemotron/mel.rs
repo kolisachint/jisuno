@@ -209,8 +209,7 @@ impl MelStream {
             .collect();
         for row in self.front.filterbank.chunks_exact(BINS) {
             let mel: f64 = row.iter().zip(&power).map(|(w, p)| w * p).sum();
-            self.frames
-                .push((mel + self.front.guard).ln() as f32);
+            self.frames.push((mel + self.front.guard).ln() as f32);
         }
     }
 }

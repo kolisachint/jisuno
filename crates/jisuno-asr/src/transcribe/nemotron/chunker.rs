@@ -26,7 +26,10 @@ impl Geometry {
     /// Validate a `streaming.json` block and take its chunk geometry.
     pub fn from_setting(s: &Setting) -> anyhow::Result<Self> {
         if s.chunk_frames == 0 || s.shift_frames == 0 {
-            bail!("streaming.json {}ms: chunk and shift must be > 0", s.chunk_ms);
+            bail!(
+                "streaming.json {}ms: chunk and shift must be > 0",
+                s.chunk_ms
+            );
         }
         if s.window_frames != s.pre_encode_cache_frames + s.chunk_frames {
             bail!(
@@ -201,7 +204,7 @@ mod tests {
         assert!(w[..9].iter().all(|&v| v == 0.0));
         assert_eq!(w[9], 0.0); // frame 0, channel 0
         assert_eq!(w[10], 2.0); // frame 1, channel 0
-        // Channel 1 starts at column offset 65.
+                                // Channel 1 starts at column offset 65.
         assert_eq!(w[65 + 9], 1.0); // frame 0, channel 1
     }
 

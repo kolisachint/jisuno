@@ -97,17 +97,20 @@ fn nemotron_int8_matches_validation_json() {
     for ms in LATENCIES_MS {
         let mut s = session(ms);
         for (name, pcm) in &clips {
-            let Some((_, _, expected)) = want
-                .iter()
-                .find(|(m, f, _)| *m == ms && f == name)
-                .cloned()
+            let Some((_, _, expected)) =
+                want.iter().find(|(m, f, _)| *m == ms && f == name).cloned()
             else {
                 continue;
             };
-            let got = s.transcribe(pcm, &mut |_: &str| {}).expect("transcribe").text;
+            let got = s
+                .transcribe(pcm, &mut |_: &str| {})
+                .expect("transcribe")
+                .text;
             eprintln!("{ms:>5} ms {name:<14} match={}", got == expected);
             if got != expected {
-                failures.push(format!("{ms} ms {name}:\n  want {expected:?}\n  got  {got:?}"));
+                failures.push(format!(
+                    "{ms} ms {name}:\n  want {expected:?}\n  got  {got:?}"
+                ));
             }
         }
     }
@@ -123,7 +126,10 @@ fn nemotron_stream_matches_transcribe() {
     let Some(clips) = fixtures() else { return };
     let mut s = session(560);
     for (name, pcm) in &clips {
-        let full = s.transcribe(pcm, &mut |_: &str| {}).expect("transcribe").text;
+        let full = s
+            .transcribe(pcm, &mut |_: &str| {})
+            .expect("transcribe")
+            .text;
         s.begin();
         let mut saw_partial = false;
         for piece in pcm.chunks(PUSH_SAMPLES) {

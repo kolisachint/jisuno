@@ -9,6 +9,7 @@ weights. The model weights are NVIDIA's, redistributed as ONNX exports under CC-
 |---|---|---|---|
 | Parakeet TDT 0.6B v3 int8 (default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | Multilingual. The model detects the language of each utterance. |
 | Parakeet TDT 0.6B v2 int8 (optional) | `parakeet-tdt-0.6b-v2-int8` | about 630 MB | English only. |
+| Nemotron Speech Streaming 0.6B int8 (optional) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English only. Cache-aware streaming, see below. |
 
 Choose the model in **Settings → Model**, or set `model` in `settings.json`. Only one model is
 loaded at a time.
@@ -22,9 +23,28 @@ jisuno models                                       # list the models and whethe
 jisuno models download <id>                         # (re)download one model, e.g. after deleting it
 jisuno models verify <id>                           # check installed files against their pinned hashes
 jisuno models remove <id>                           # delete an installed model
+jisuno models import <id> <dir>                     # install from a local export directory
 ```
 
-`<id>` is the registry id: `parakeet-tdt-0.6b-v3-int8` or `parakeet-tdt-0.6b-v2-int8`.
+`<id>` is the registry id: `parakeet-tdt-0.6b-v3-int8`, `parakeet-tdt-0.6b-v2-int8` or
+`nemotron-speech-streaming-en-0.6b-int8`.
+
+### Nemotron (cache-aware streaming)
+
+The Nemotron model has no download source yet. Export it with `scripts/nemotron/export.py`, then
+install the int8 files:
+
+```sh
+jisuno models import nemotron-speech-streaming-en-0.6b-int8 /path/to/export/int8
+```
+
+Text files (`vocab.txt`, `preprocessor.json`, `streaming.json`) are read from the export directory,
+or from its parent. Each file is checked against its pinned hash before it is installed.
+
+Nemotron takes a chunk size in milliseconds, `--latency-ms` on the command line: 80, 160, 560
+(default) or 1120. Smaller chunks give text sooner but cost more encoder time per second of audio.
+Only the graph for the chosen size is loaded. The weights are NVIDIA's, under the NVIDIA Open Model
+License.
 
 `setup` and `models download` take `--ca-cert <file.pem>` (an extra trusted CA, repeatable) for a
 network with its own certificate authority. `--insecure` turns TLS verification off. Use it only as
