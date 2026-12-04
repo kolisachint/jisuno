@@ -211,7 +211,12 @@ fn dense_row(title: &str, description: &str, control: Div, theme: &Theme) -> Div
         .child(div().flex().items_center().flex_shrink_0().child(control))
 }
 
-fn permission_row(kind: PermissionKind, allowed: bool, theme: &Theme, on_intent: &WelcomeEmit) -> Div {
+fn permission_row(
+    kind: PermissionKind,
+    allowed: bool,
+    theme: &Theme,
+    on_intent: &WelcomeEmit,
+) -> Div {
     let control = if allowed {
         badge("Allowed", Tone::Ok, theme)
     } else {

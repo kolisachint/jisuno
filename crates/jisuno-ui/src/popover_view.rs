@@ -45,7 +45,6 @@ fn tone_from(name: &str) -> Tone {
     }
 }
 
-
 /// A popover group: small uppercase label over its card.
 fn group(title: &str, rows: Vec<Div>, theme: &Theme) -> Div {
     div()
@@ -71,9 +70,12 @@ fn prow(theme: &Theme, tap: Option<Tap>, child: Div) -> Div {
         row = row
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                tap(window, cx);
-            });
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
+                    tap(window, cx);
+                },
+            );
     }
     row
 }
@@ -182,9 +184,7 @@ fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -
         ModelPresence::NotDownloaded => (Some(PopoverIntent::DownloadModel), ButtonKind::Primary),
         ModelPresence::Warm => (Some(PopoverIntent::UnloadModel), ButtonKind::Secondary),
         ModelPresence::Cold => (Some(PopoverIntent::WarmModel), ButtonKind::Secondary),
-        ModelPresence::Downloading { .. } | ModelPresence::Loading => {
-            (None, ButtonKind::Secondary)
-        }
+        ModelPresence::Downloading { .. } | ModelPresence::Loading => (None, ButtonKind::Secondary),
     };
     // Busy (downloading or loading): the label stays, the button is inert.
     let idle = model.model.action_enabled();
@@ -195,13 +195,7 @@ fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -
     if idle && model.model.action_label() == "Warm model" {
         action = action.child(key_cap("⌃⌥W", theme));
     }
-    action = action.child(button(
-        model.model.action_label(),
-        kind,
-        theme,
-        idle,
-        tap,
-    ));
+    action = action.child(button(model.model.action_label(), kind, theme, idle, tap));
     let info = div()
         .flex()
         .items_center()
@@ -217,11 +211,7 @@ fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -
                 .text_color(rgb(theme.palette.text))
                 .child(state_copy),
         );
-    group(
-        "Model",
-        vec![line(info).child(action)],
-        theme,
-    )
+    group("Model", vec![line(info).child(action)], theme)
 }
 
 fn permissions_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
@@ -234,7 +224,12 @@ fn permissions_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverE
     group("Permissions", rows, theme)
 }
 
-fn permission_row(pane: PermissionPane, allowed: bool, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+fn permission_row(
+    pane: PermissionPane,
+    allowed: bool,
+    theme: &Theme,
+    on_intent: &PopoverEmit,
+) -> Div {
     let name = div()
         .flex_1()
         .min_w(px(0.0))
@@ -256,10 +251,7 @@ fn permission_row(pane: PermissionPane, allowed: bool, theme: &Theme, on_intent:
     } else {
         prow(
             theme,
-            Some(emit_tap(
-                on_intent,
-                PopoverIntent::OpenPermissionPane(pane),
-            )),
+            Some(emit_tap(on_intent, PopoverIntent::OpenPermissionPane(pane))),
             div()
                 .flex()
                 .items_center()
@@ -312,10 +304,11 @@ fn recent_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) 
             content,
         ));
     }
-    let mut section = div().flex().flex_col().gap(px(5.0)).child(group_label(
-        "Recent · memory only",
-        theme,
-    ));
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(group_label("Recent · memory only", theme));
     section = section.child(card(items, theme));
     section.child(caption(
         "Recent is kept in memory until you quit".to_string(),

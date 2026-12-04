@@ -162,12 +162,7 @@ fn pane_glyph(pane: Pane) -> &'static str {
 fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
     let mut nav = div().flex().flex_col().gap(px(2.0)).pt(px(SECTION_GAP));
     for pane in Pane::all() {
-        nav = nav.child(sidebar_item(
-            pane,
-            pane == model.pane,
-            theme,
-            on_intent,
-        ));
+        nav = nav.child(sidebar_item(pane, pane == model.pane, theme, on_intent));
     }
     let header = div()
         .flex()
@@ -466,7 +461,14 @@ fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
                 .flex_1()
                 .items_center()
                 .justify_between()
-                .child(body(device.clone(), theme));
+                .child(body(
+                    if device == "system" {
+                        "System input".to_string()
+                    } else {
+                        device.clone()
+                    },
+                    theme,
+                ));
             if selected {
                 content = content.child(
                     div()
@@ -564,7 +566,11 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         .items_end()
         .gap(px(8.0))
         .flex_shrink_0()
-        .child(badge(card.status.label(), status_tone_for(card.status), theme))
+        .child(badge(
+            card.status.label(),
+            status_tone_for(card.status),
+            theme,
+        ))
         .child(button(action_text, kind, theme, true, Some(tap)));
     let mut root = div()
         .flex()
@@ -718,14 +724,12 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
                 ButtonKind::Secondary,
                 theme,
                 model.warm,
-                model.warm.then(|| emit_tap(on_intent, SettingsIntent::UnloadModel)),
+                model
+                    .warm
+                    .then(|| emit_tap(on_intent, SettingsIntent::UnloadModel)),
             )),
     );
-    sections.push(section(
-        "Memory",
-        vec![load_row, idle_row, state],
-        theme,
-    ));
+    sections.push(section("Memory", vec![load_row, idle_row, state], theme));
     page(
         "Model",
         "One model is loaded at a time. Switching unloads the current one.",
@@ -782,13 +786,10 @@ fn keybinding_row_view(
         .px(px(10.0))
         .rounded(px(RADIUS_KBD))
         .cursor_pointer()
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            {
-                let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
-                move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
-            },
-        );
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
+            move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
+        });
     if recording {
         key_cell = key_cell
             .border_color(rgb(theme.dictate_fill))
@@ -811,17 +812,25 @@ fn keybinding_row_view(
         .px(px(14.0))
         .py(px(8.0))
         .min_h(px(40.0))
-        .child(div().w(px(190.0)).child(mono(row.command.id().to_string(), theme)))
-        .child(div().w(px(130.0)).child(key_cell))
-        .child(div().w(px(90.0)).child(caption(row.when_display().to_string(), theme)))
         .child(
             div()
-                .w(px(50.0))
-                .child(caption(
-                    if row.hold { "hold".into() } else { String::new() },
-                    theme,
-                )),
+                .w(px(190.0))
+                .child(mono(row.command.id().to_string(), theme)),
         )
+        .child(div().w(px(130.0)).child(key_cell))
+        .child(
+            div()
+                .w(px(90.0))
+                .child(caption(row.when_display().to_string(), theme)),
+        )
+        .child(div().w(px(50.0)).child(caption(
+            if row.hold {
+                "hold".into()
+            } else {
+                String::new()
+            },
+            theme,
+        )))
         .child(div().flex_1().flex().justify_end().child(reset));
     let mut pane = div().flex().flex_col();
     if let Some(conflict) = &model.pending_conflict {
@@ -854,22 +863,20 @@ fn keybinding_row_view(
     }
     if let Some((command, message)) = &model.keybinding_error {
         if *command == row.command {
-            pane = pane.child(
-                div()
-                    .px(px(14.0))
-                    .pb(px(8.0))
-                    .child(notice(message.clone(), Tone::Caution, theme)),
-            );
+            pane = pane.child(div().px(px(14.0)).pb(px(8.0)).child(notice(
+                message.clone(),
+                Tone::Caution,
+                theme,
+            )));
         }
     }
     if let Some((command, warning)) = &model.keybinding_warning {
         if *command == row.command {
-            pane = pane.child(
-                div()
-                    .px(px(14.0))
-                    .pb(px(8.0))
-                    .child(notice(warning.clone(), Tone::Warning, theme)),
-            );
+            pane = pane.child(div().px(px(14.0)).pb(px(8.0)).child(notice(
+                warning.clone(),
+                Tone::Warning,
+                theme,
+            )));
         }
     }
     line = line.flex_shrink_0();
@@ -1118,8 +1125,16 @@ fn perf_row(row: &PerfRow, theme: &Theme) -> Div {
         .gap(px(10.0))
         .px(px(14.0))
         .py(px(7.0))
-        .child(div().w(px(300.0)).child(body(row.metric.to_string(), theme)))
-        .child(div().w(px(130.0)).child(mono(row.target.to_string(), theme)))
+        .child(
+            div()
+                .w(px(300.0))
+                .child(body(row.metric.to_string(), theme)),
+        )
+        .child(
+            div()
+                .w(px(130.0))
+                .child(mono(row.target.to_string(), theme)),
+        )
         .child(div().flex_1().child(measured_text))
 }
 
@@ -1163,7 +1178,8 @@ fn files_pane(files: &[FileRow], theme: &Theme, on_intent: &SettingsEmit) -> Div
                             ButtonKind::Secondary,
                             theme,
                             error,
-                            error.then(|| emit_tap(on_intent, SettingsIntent::CopyError(file.name))),
+                            error
+                                .then(|| emit_tap(on_intent, SettingsIntent::CopyError(file.name))),
                         )),
                 );
             if let Some(message) = &file.error {

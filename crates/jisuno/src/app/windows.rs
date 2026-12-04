@@ -34,8 +34,8 @@ use jisuno_ui::popover_model::{
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
 use jisuno_ui::settings_model::{
     command_rows, feed_recorded_key, file_rows, performance_rows, AppearanceModel, AudioModel,
-    GeneralModel, KeybindingRow, ModelId, ModelPaneModel, Pane as SettingsPane, PerfRow,
-    RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
+    CardStatus, GeneralModel, KeybindingRow, ModelId, ModelPaneModel, Pane as SettingsPane,
+    PerfRow, RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
 };
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
 use jisuno_ui::tokens::{Theme, POPOVER_W};
@@ -405,12 +405,13 @@ pub(crate) fn copy_to_clipboard(text: &str) {
     });
 }
 
-/// Window height for the model: base chrome plus one row per Recent entry.
+/// Window height for the model: base chrome plus one row per Recent entry
+/// (or the one `Nothing yet.` row), measured against `popover_view`.
 fn popover_height(model: &PopoverModel) -> f32 {
-    let mut height = 360.0;
-    height += 26.0 * model.recent_rows().len() as f32;
+    let mut height = 469.0;
+    height += 33.0 * model.recent_rows().len().max(1) as f32;
     if model.secure_input_holder.is_some() {
-        height += 26.0;
+        height += 45.0;
     }
     if model.toast.is_some() {
         height += 30.0;
@@ -583,6 +584,7 @@ impl AppState {
             pane: keep
                 .map(|model| model.pane)
                 .unwrap_or(SettingsPane::General),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             general: GeneralModel {
                 hud: match s.hud {
                     settings::Hud::Notch => "notch".into(),
@@ -591,6 +593,7 @@ impl AppState {
                 },
                 sounds: s.sounds,
                 partials: s.partials,
+                hud_confidence: s.hud_confidence,
                 insert: match s.insert {
                     settings::Insert::Paste => "paste".into(),
                     settings::Insert::Type => "type".into(),
@@ -623,6 +626,18 @@ impl AppState {
                     settings::ModelLoad::AtLogin => "at_login".into(),
                 },
                 unload_after_idle_min: s.unload_after_idle_min,
+                cards: ModelPaneModel::cards_for(selected, |id| {
+                    let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
+                        .map(|m| m.is_ready())
+                        .unwrap_or(false);
+                    match (id == selected && warm, on_disk) {
+                        (true, _) => CardStatus::Loaded,
+                        (false, true) => CardStatus::Downloaded,
+                        (false, false) => CardStatus::NotDownloaded,
+                    }
+                }),
+                // Cache-aware models are not selectable in the app yet.
+                latency: None,
             },
             keybinding_rows: keep_binding_ui
                 .map(|model| model.keybinding_rows.clone())
@@ -714,6 +729,15 @@ impl AppState {
             SettingsIntent::RemoveModel(file_id) => self.remove_model(file_id),
             SettingsIntent::WarmModel => self.start_load(cx, "settings"),
             SettingsIntent::UnloadModel => self.unload_model("settings"),
+            SettingsIntent::SelectModel(id) => self.write_setting(
+                cx,
+                "settings",
+                "model",
+                serde_json::Value::String(id.file_id().to_string()),
+            ),
+            SettingsIntent::SetLatency(ms) => {
+                self.log(&format!("streaming latency {ms} ms: not wired yet"));
+            }
             SettingsIntent::TestMic => self.log("mic level meter comes later"),
             SettingsIntent::RunBench => self.run_bench(),
         }

@@ -641,7 +641,12 @@ mod tests {
             assert!(contrast(p.soft, p.bg) >= 4.5, "soft {:06x}", p.soft);
             assert!(contrast(p.soft, p.panel) >= 4.5);
         }
-        for c in [HUD_TOKENS.text, HUD_TOKENS.soft, HUD_TOKENS.dictate, HUD_TOKENS.ok] {
+        for c in [
+            HUD_TOKENS.text,
+            HUD_TOKENS.soft,
+            HUD_TOKENS.dictate,
+            HUD_TOKENS.ok,
+        ] {
             assert!(contrast(c, HUD_TOKENS.bg) >= 4.5, "hud {c:06x}");
         }
     }

@@ -8,7 +8,10 @@
 
 use std::rc::Rc;
 
-use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba, App, Div, FontWeight, Rgba, Window};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba, App, Div, FontWeight, Rgba,
+    Window,
+};
 
 use crate::tokens::{
     mono_font, ui_font, Theme, BADGE_H, BODY, CAPTION, CARD_RADIUS, CARD_ROW_MIN_H, CARD_ROW_PAD_X,
@@ -300,7 +303,9 @@ pub fn toggle(on: bool, theme: &Theme, tap: Option<Tap>) -> Div {
             .bg(rgb(0xffffff)),
     );
     if let Some(tap) = tap {
-        track = track.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, on_tap(tap));
+        track = track
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, on_tap(tap));
     }
     track
 }
@@ -338,7 +343,9 @@ pub fn segmented(segments: Vec<Segment>, theme: &Theme) -> Div {
         } else {
             item = item.text_color(rgb(theme.palette.soft));
             if let Some(tap) = segment.tap {
-                item = item.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, on_tap(tap));
+                item = item
+                    .cursor_pointer()
+                    .on_mouse_down(gpui::MouseButton::Left, on_tap(tap));
             }
         }
         track = track.child(item.child(segment.label));

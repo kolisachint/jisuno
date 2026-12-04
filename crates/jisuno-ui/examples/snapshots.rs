@@ -42,7 +42,7 @@ use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 /// The HUD window size, as `hud_window::HUD_WINDOW_SIZE` (that module is
 /// macOS-only, so the tokens are used directly).
 const HUD_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
-const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 900.0);
+const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 600.0);
 const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WINDOW_W, SETTINGS_WINDOW_H);
 const WELCOME_SIZE: (f32, f32) = (WELCOME_W, WELCOME_H);
 

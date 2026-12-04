@@ -240,8 +240,8 @@ const cfg={
       {"id":"note","say":["open note {name}"],"steps":[{"do":"app.open","app":"Inkuno","arg":"{name}.md"}]},
       {"id":"send","say":["send it"],"steps":[{"do":"ax.press","app":"focused","role":"AXButton","name":"Send"}]},
       {"id":"clean","say":["clean build"],"confirm":true,"steps":[{"do":"shell.run","cmd":"cargo clean"}]},
-      {"id":"dark","say":["dark mode"],"steps":[{"do":"theme.set","theme":"jisuno-dark"}]},
-      {"id":"light","say":["light mode"],"steps":[{"do":"theme.set","theme":"jisuno-light"}]}
+      {"id":"dark","say":["dark mode"],"steps":[{"do":"theme.set","theme":"quiet-dark"}]},
+      {"id":"light","say":["light mode"],"steps":[{"do":"theme.set","theme":"quiet-light"}]}
     ],
     "workspaces":{
       "work":[
@@ -252,7 +252,7 @@ const cfg={
     }
   },
   'theme.json':{
-    "name":"jisuno-light",
+    "name":"quiet-light",
     "appearance":"system",
     "accent_dictate":"#3a85f7",
     "accent_command":"#e39b17",
@@ -457,7 +457,7 @@ const PAGES={
  Workspaces:()=>`<h3>Workspaces</h3><p class="small">Each entry opens its own window and is placed by the Accessibility API.</p>
   ${Object.entries(VC().workspaces).map(([n,ws])=>`<b>${n}</b><table><tr><th>App</th><th>Opens</th><th>Place</th></tr>${ws.map(w=>`<tr><td>${w.app}</td><td>${w.run||w.open}</td><td>${w.place}</td></tr>`).join('')}</table>`).join('')}`,
  Theme:()=>`<h3>Theme</h3>
-  <div class="f"><label>Theme</label><select data-t="name">${['jisuno-light','jisuno-dark'].map(o=>`<option ${cfg['theme.json'].name===o?'selected':''}>${o}</option>`).join('')}</select></div>
+  <div class="f"><label>Theme</label><select data-t="name">${['quiet-light','quiet-dark'].map(o=>`<option ${cfg['theme.json'].name===o?'selected':''}>${o}</option>`).join('')}</select></div>
   <div class="f"><label>Show partials in HUD</label><input type="checkbox" data-th="show_partials" ${cfg['theme.json'].hud.show_partials?'checked':''}></div>
   <div class="f"><label>Show latency in HUD</label><input type="checkbox" data-th="show_latency" ${cfg['theme.json'].hud.show_latency?'checked':''}></div>`,
  Performance:()=>{const q=(a,p)=>a.length?a.slice().sort((x,y)=>x-y)[Math.min(a.length-1,Math.floor(p*a.length))]:'—';
@@ -500,7 +500,7 @@ $('#s-main').addEventListener('change',e=>{const t=e.target;
 let recIdx=null;
 $('#s-main').addEventListener('click',e=>{const b=e.target.closest('.rec');if(!b)return;recIdx=+b.dataset.i;b.classList.add('listen');b.textContent='press keys…'});
 function fmtKey(k){return k.split('+').map(p=>({right_option:'Right ⌥',right_cmd:'Right ⌘',option:'⌥',shift:'⇧',ctrl:'⌃',cmd:'⌘',space:'Space',escape:'Esc',return:'Return'}[p]||p.toUpperCase())).join('')}
-function applyTheme(){document.body.classList.toggle('dark',cfg['theme.json'].name==='jisuno-dark')}
+function applyTheme(){document.body.classList.toggle('dark',cfg['theme.json'].name==='quiet-dark')}
 
 /* ---------- agent CLI: jisuno control / jisuno model ---------- */
 function out(t,cls){const c=$('#cli');const s=document.createElement('span');if(cls)s.className=cls;s.textContent=t+'\n';c.appendChild(s);c.scrollTop=1e9}

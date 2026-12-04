@@ -301,14 +301,15 @@ impl LatencyModel {
             .map(|w| format!("{w:.1}"))
             .collect::<Vec<_>>()
             .join(" / ");
-        format!(
-            "Lower latency shows words sooner; higher is more accurate. WER {wer} %."
-        )
+        format!("Lower latency shows words sooner; higher is more accurate. WER {wer} %.")
     }
 
     /// Segment labels, e.g. `80 ms`.
     pub fn segment_labels(&self) -> Vec<String> {
-        self.options_ms.iter().map(|ms| format!("{ms} ms")).collect()
+        self.options_ms
+            .iter()
+            .map(|ms| format!("{ms} ms"))
+            .collect()
     }
 }
 
@@ -335,7 +336,10 @@ pub struct ModelPaneModel {
 
 impl ModelPaneModel {
     /// Cards for every model, with `status_of` giving each model's status.
-    pub fn cards_for(selected: ModelId, status_of: impl Fn(ModelId) -> CardStatus) -> Vec<ModelCard> {
+    pub fn cards_for(
+        selected: ModelId,
+        status_of: impl Fn(ModelId) -> CardStatus,
+    ) -> Vec<ModelCard> {
         ModelId::ALL
             .into_iter()
             .map(|id| ModelCard::new(id, selected, status_of(id)))
