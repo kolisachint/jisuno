@@ -225,13 +225,13 @@ fn list_shows_steps_summary_per_action() {
             "--do",
             "theme.set",
             "--theme",
-            "quiet-dark",
+            "jisuno-dark",
         ],
     );
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let out = control(dir, &["list"]);
     assert!(
-        stdout(&out).contains("dark        dark mode       theme.set quiet-dark\n"),
+        stdout(&out).contains("dark        dark mode       theme.set jisuno-dark\n"),
         "{}",
         stdout(&out)
     );

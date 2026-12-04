@@ -14,6 +14,8 @@ pub mod tokens;
 pub mod welcome_model;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod components;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod hud_view;
 #[cfg(target_os = "macos")]
 pub mod hud_window;

@@ -1020,6 +1020,7 @@ impl AppState {
                             UiHud::Inserted {
                                 words: words as u32,
                                 latency_ms: latency,
+                                confidence: None,
                             },
                             &format!("inserted {words} words"),
                         );

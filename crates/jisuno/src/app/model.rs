@@ -449,7 +449,7 @@ impl AppState {
                     .handle(Input::LoadFailed, self.now_ms());
                 self.log(&format!("model load failed: {err}"));
             }
-            FromWorker::Partial { stream, text } => {
+            FromWorker::Partial { stream, text, .. } => {
                 self.partial_in_flight = false;
                 if self.settings.partials && self.stream == Some(stream) && self.mic_open {
                     let tail = tail_text(text.trim(), PARTIAL_TAIL_CHARS).to_string();
@@ -473,6 +473,7 @@ impl AppState {
                 text,
                 decode_ms,
                 child_rss_mb,
+                ..
             } => {
                 self.on_transcript(cx, id, text, decode_ms, child_rss_mb);
                 self.set_socket_rss(self.child_rss_mb);

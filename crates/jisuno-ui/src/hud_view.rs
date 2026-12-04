@@ -1,18 +1,18 @@
-//! The HUD island view (macOS and Linux): renders a [`HudState`] in the island
-//! style at the sizes in `app-ui.md` §§1/3 and the prototype `v3.html`.
+//! The HUD pill view (macOS and Linux): renders a [`HudState`] as the floating
+//! capsule of spec A (52 pt row, 44 pt chip, live text below a row).
 //!
-//! The island is always dark, whatever the palette (§1.1). Level bars redraw
-//! with the state (90 ms in the app); the spinner is a static ring and the
-//! island does not animate on its own, so there is nothing to disable for
-//! Reduce Motion — gpui-pre 0.3 also exposes no reduced-motion query. The
-//! view takes its families from [`ui_font`](crate::tokens::ui_font) and
-//! [`mono_font`](crate::tokens::mono_font): SF Pro / SF Mono on macOS, Inter /
-//! JetBrains Mono on Linux. [`load_system_fonts`] reads the macOS faces from
-//! `/System/Library/Fonts` at startup, since no font files ship with the app;
-//! on Linux it loads nothing.
+//! The pill is always dark, whatever the palette (§1.1). It does not animate
+//! on its own: the level bars redraw with the state, the spinner is a static
+//! arc, and there is nothing to disable for Reduce Motion. The view takes its
+//! families from [`ui_font`] and [`mono_font`]: SF Pro / SF Mono on macOS,
+//! Inter / JetBrains Mono on Linux. [`load_system_fonts`] reads the macOS
+//! faces from `/System/Library/Fonts` at startup, since no font files ship
+//! with the app; on Linux it loads nothing.
 
 use gpui::{
-    div, hsla, point, prelude::*, px, rgb, App, BoxShadow, Context, DefiniteLength, Div, FontWeight,
+    div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, App,
+    BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba, StyledText, TextRun,
+    UnderlineStyle,
 };
 
 /// Load the macOS system faces at runtime: SF Pro (`SFNS.ttf`) and SF Mono
@@ -50,15 +50,20 @@ pub fn load_system_fonts(cx: &mut App) -> anyhow::Result<()> {
 }
 
 use crate::hud_model::{
-    detail_lines, render_model, tail_text, HudAccent, HudIcon, HudState, PARTIAL_TAIL_CHARS,
+    badge_text, confidence, confidence_band, detail_lines, format_elapsed, is_row, orb,
+    partial_text, render_model, shows_controls, wave_alpha, wave_height, wave_level, word_spans,
+    Band, HudAccent, HudModel, HudOrb, HudState, SpanStyle, WordSpan, LIVE_TAIL_CHARS, WAVE_BARS,
+    WAVE_MIN_H,
 };
-use crate::tokens::{mono_font, ui_font};
 use crate::tokens::{
-    BODY, CAPTION, HUD_BAR_H, HUD_MAX_W, HUD_MIN_W, HUD_PAD_BOTTOM_NOTCH, HUD_PAD_TOP_NOTCH,
-    HUD_PAD_X, HUD_SPINNER, HUD_TOKENS, MICRO,
+    mono_font, ui_font, CAPTION, HUD_BADGE_H, HUD_BAR_H, HUD_CHIP_H, HUD_CHIP_ORB, HUD_CONTROL,
+    HUD_LOAD_BOTTOM, HUD_LOAD_INSET, HUD_MAX_W, HUD_ORB, HUD_PILL_MIN_W, HUD_PILL_PAD_L,
+    HUD_PILL_PAD_R, HUD_PILL_TOP_GAP, HUD_ROW_H, HUD_SHADOW_ALPHA, HUD_TEXT_RADIUS, HUD_TOKENS,
+    HUD_WAVE_BAR_W, HUD_WAVE_GAP,
 };
+use crate::tokens::{BODY, GRID};
 
-/// A HUD island showing one state. The app replaces the state (and the view)
+/// A HUD pill showing one state. The app replaces the state (and the view)
 /// on every HUD change; one state at a time (§3.2).
 pub struct HudView {
     state: HudState,
@@ -78,9 +83,9 @@ impl HudView {
 
 impl Render for HudView {
     fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // Transparent margins around the island: the window is the fixed
-        // HUD_WINDOW_SIZE, the island sizes to its content and the rest
-        // shows the desktop through (the window background is transparent).
+        // Transparent margins around the pill: the window is the fixed
+        // HUD_WINDOW size, the pill sizes to its content and the rest shows
+        // the desktop through (the window background is transparent).
         div()
             .size_full()
             .flex()
@@ -90,81 +95,203 @@ impl Render for HudView {
     }
 }
 
-fn accent_text(accent: HudAccent) -> u32 {
+/// A colour at `alpha`: `hex` is `0xRRGGBB`.
+fn tint(hex: u32, alpha: f32) -> Rgba {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    rgba((hex << 8) | a)
+}
+
+/// The accent colour of a model accent (the HUD tokens, always dark).
+fn accent_colour(accent: HudAccent) -> u32 {
     match accent {
         HudAccent::Dictate => HUD_TOKENS.dictate,
         HudAccent::Command => HUD_TOKENS.command,
         HudAccent::Ok => HUD_TOKENS.ok,
         HudAccent::Error => HUD_TOKENS.err,
         HudAccent::Neutral => HUD_TOKENS.text,
+        HudAccent::Paused => HUD_TOKENS.paused,
+        HudAccent::Processing => HUD_TOKENS.processing,
     }
 }
 
-/// The island: dark chrome, bottom corners 18 px (notch), spec padding and
-/// the floating shadow (§1.3, prototype `v3.html`).
-fn island_base() -> Div {
+/// The glow colour: the state colour, the soft text grey when neutral.
+fn glow_colour(accent: HudAccent) -> u32 {
+    match accent {
+        HudAccent::Neutral => HUD_TOKENS.soft,
+        other => accent_colour(other),
+    }
+}
+
+/// The pill capsule: dark glass, a 1 px white rim, the drop shadow and the
+/// state glow (spec A). `radius` is half the row height, or 22 with text.
+fn pill(radius: f32, glow: u32) -> Div {
     div()
-        .min_w(px(HUD_MIN_W))
+        .relative()
+        .mt(px(HUD_PILL_TOP_GAP))
+        .min_w(px(HUD_PILL_MIN_W))
         .max_w(px(HUD_MAX_W))
-        .bg(rgb(HUD_TOKENS.bg))
-        .rounded_b(px(18.0))
-        .px(px(HUD_PAD_X))
-        .pt(px(HUD_PAD_TOP_NOTCH))
-        .pb(px(HUD_PAD_BOTTOM_NOTCH))
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .shadow(vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.28),
-            offset: point(px(0.0), px(6.0)),
-            blur_radius: px(20.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
+        .rounded(px(radius))
+        .bg(tint(HUD_TOKENS.bg, HUD_TOKENS.bg_alpha))
+        .border_1()
+        .border_color(hsla(0.0, 0.0, 1.0, HUD_TOKENS.rim_alpha))
+        .shadow(vec![
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, HUD_SHADOW_ALPHA),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: Hsla::from(tint(glow, HUD_TOKENS.glow_alpha)),
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(22.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ])
 }
 
-fn mode_label(text: &str, color: u32) -> Div {
+fn glyph(text: &str, size: f32, colour: u32) -> Div {
     div()
-        .text_size(px(MICRO.size))
+        .text_size(px(size))
         .font_weight(FontWeight::SEMIBOLD)
         .font_family(ui_font())
-        .text_color(rgb(color))
-        .child(text.to_uppercase())
+        .text_color(rgb(colour))
+        .child(text.to_string())
 }
 
-/// The five level bars, 3 px wide, 3–14 px high in the mode colour.
-fn level_bars(level: f32, color: u32) -> Div {
-    const SHAPE: [f32; 5] = [0.55, 0.8, 1.0, 0.7, 0.9];
-    div().flex().items_center().gap(px(2.0)).children(
-        SHAPE
-            .into_iter()
-            .map(|f| {
-                div()
-                    .w(px(3.0))
-                    .h(px(3.0 + level.clamp(0.0, 1.0) * 11.0 * f))
-                    .rounded(px(2.0))
-                    .bg(rgb(color))
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
-/// The 12 px decoding ring. Static: the `decoding` text carries the state and
-/// Reduce Motion stops the prototype's spin anyway (§8).
-fn spinner() -> Div {
+/// The mic glyph: a capsule, a U arc and a stem, white (spec A).
+fn mic_glyph() -> Div {
     div()
-        .w(px(HUD_SPINNER))
-        .h(px(HUD_SPINNER))
-        .rounded_full()
-        .border_2()
-        .border_color(rgb(HUD_TOKENS.soft))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .w(px(8.0))
+                .h(px(12.0))
+                .rounded_full()
+                .bg(rgb(0xffffff)),
+        )
+        .child(
+            div()
+                .w(px(12.0))
+                .h(px(6.0))
+                .border_2()
+                .border_t_0()
+                .rounded_b(px(6.0))
+                .border_color(rgb(0xffffff)),
+        )
+        .child(div().w(px(2.0)).h(px(3.0)).bg(rgb(0xffffff)))
 }
 
-/// Right-aligned meta: 11 px mono, soft; the countdown reads in text colour.
+/// Two 3 x 12 bars, the pause glyph.
+fn pause_bars(colour: u32) -> Div {
+    let bar = || {
+        div()
+            .w(px(3.0))
+            .h(px(12.0))
+            .rounded(px(1.0))
+            .bg(rgb(colour))
+    };
+    div().flex().gap(px(3.0)).child(bar()).child(bar())
+}
+
+/// The state orb (36 pt in a row, 28 pt in a chip). Gradient fills for the
+/// listening orbs; rings with one brighter 90 degree arc for processing and
+/// download; filled circles for the result; rings with a glyph for errors.
+fn orb_base(size: f32) -> Div {
+    div()
+        .relative()
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+}
+
+fn orb_view(kind: HudOrb, size: f32) -> Div {
+    let t = HUD_TOKENS;
+    let base = orb_base(size);
+    let ring = |colour: u32| {
+        orb_base(size)
+            .bg(rgb(t.chip))
+            .border_2()
+            .border_color(tint(colour, 0.45))
+    };
+    // The brighter arc: the top and right borders of a box the orb's size.
+    let arc = |colour: u32| {
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size(px(size))
+            .rounded_full()
+            .border_2()
+            .border_t_2()
+            .border_r_2()
+            .border_b_0()
+            .border_l_0()
+            .border_color(rgb(colour))
+    };
+    match kind {
+        HudOrb::Mic => base
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(rgb(t.dictate_deep), 0.0),
+                linear_color_stop(rgb(t.dictate), 1.0),
+            ))
+            .child(mic_glyph()),
+        HudOrb::Command => base
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(rgb(t.command_deep), 0.0),
+                linear_color_stop(rgb(t.command), 1.0),
+            ))
+            .child(glyph("⌘", 15.0, 0xffffff)),
+        HudOrb::Paused => ring(t.paused).child(pause_bars(t.paused)),
+        HudOrb::Processing => ring(t.processing).child(arc(t.processing)),
+        HudOrb::Download => ring(t.dictate).child(arc(t.dictate)),
+        HudOrb::Done => base.bg(rgb(t.ok)).child(glyph("✓", size * 0.5, t.bg)),
+        HudOrb::Error => ring(t.err).child(glyph("!", size * 0.5, t.err)),
+        HudOrb::Cancel => ring(t.err).child(glyph("×", size * 0.5, t.err)),
+        HudOrb::Info => ring(t.soft).child(glyph("i", size * 0.5, t.soft)),
+    }
+}
+
+/// The waveform: 13 bars, 3 pt wide, heights from the level (spec A). With no
+/// level (decoding, paused) the bars sit at the minimum height at 0.4 alpha,
+/// the flat dotted line.
+fn wave(level: Option<f32>, colour: u32) -> Div {
+    let bars: Vec<Div> = (0..WAVE_BARS)
+        .map(|index| {
+            let (height, alpha) = match level {
+                Some(level) => (wave_height(level, index), wave_alpha(index)),
+                None => (WAVE_MIN_H, 0.4),
+            };
+            div()
+                .w(px(HUD_WAVE_BAR_W))
+                .h(px(height))
+                .rounded(px(HUD_WAVE_BAR_W / 2.0))
+                .bg(tint(colour, alpha))
+        })
+        .collect();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(HUD_WAVE_GAP))
+        .children(bars)
+}
+
+/// The meta line: MICRO soft, the countdown in text colour (spec A).
 fn meta(text: &str, countdown: bool) -> Div {
     div()
         .text_size(px(11.0))
-        .font_family(mono_font())
+        .font_family(ui_font())
         .text_color(rgb(if countdown {
             HUD_TOKENS.text
         } else {
@@ -174,135 +301,289 @@ fn meta(text: &str, countdown: bool) -> Div {
         .child(text.to_string())
 }
 
-fn chip(text: &str, color: u32) -> Div {
+/// The state label: body, semibold, hud.text.
+fn label(text: &str) -> Div {
     div()
-        .bg(rgb(HUD_TOKENS.chip))
-        .rounded(px(6.0))
-        .px(px(8.0))
-        .py(px(2.0))
-        .text_size(px(CAPTION.size))
+        .text_size(px(BODY.size))
+        .font_weight(FontWeight::SEMIBOLD)
         .font_family(ui_font())
-        .text_color(rgb(color))
+        .text_color(rgb(HUD_TOKENS.text))
         .child(text.to_string())
 }
 
-/// Render one state as an island. Layouts follow the prototype: a mode row
-/// (mode, bars/spinner, meta) with a load bar and detail lines under it; a
-/// chip row for results and failures; a plain text row for the no-match and
-/// download lines.
+/// The confidence badge: a 22 pt pill, the band colour at 18 % with the
+/// band colour as mono semibold text (spec A).
+fn badge(confidence: f32) -> Div {
+    let colour = match confidence_band(confidence) {
+        Band::High => HUD_TOKENS.ok,
+        Band::Medium => HUD_TOKENS.paused,
+        Band::Low => HUD_TOKENS.err,
+    };
+    div()
+        .h(px(HUD_BADGE_H))
+        .px(px(8.0))
+        .rounded(px(HUD_BADGE_H / 2.0))
+        .flex()
+        .items_center()
+        .flex_none()
+        .bg(tint(colour, 0.18))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_family(mono_font())
+                .text_color(rgb(colour))
+                .child(badge_text(confidence)),
+        )
+}
+
+/// A 28 pt chip-fill circle for the hands-free controls.
+fn control(glyph_el: Div) -> Div {
+    div()
+        .size(px(HUD_CONTROL))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_none()
+        .bg(rgb(HUD_TOKENS.chip))
+        .child(glyph_el)
+}
+
+/// Pause (or play, when paused) and stop: the hands-free buttons (spec A).
+fn controls(paused: bool) -> Div {
+    let toggle = if paused {
+        glyph("▶", 10.0, HUD_TOKENS.text)
+    } else {
+        pause_bars(HUD_TOKENS.text)
+    };
+    let stop = div()
+        .size(px(10.0))
+        .rounded(px(2.0))
+        .bg(rgb(HUD_TOKENS.err));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .flex_none()
+        .child(control(toggle))
+        .child(control(stop))
+}
+
+/// Live text (H4): confirmed words in hud.text, the provisional tail italic in
+/// hud.soft, low-confidence words with an err underline at 85 %, and the caret
+/// in the state colour. One styled run per span, so the text wraps as a
+/// paragraph (the caret ends the last run).
+fn live_text(spans: &[WordSpan], caret: u32) -> Div {
+    let mut text = String::new();
+    let mut runs: Vec<TextRun> = Vec::new();
+    for span in spans {
+        let run_font = font(ui_font());
+        let (run_font, color, underline) = match span.style {
+            SpanStyle::Confirmed => (run_font, HUD_TOKENS.text, None),
+            SpanStyle::Provisional => (run_font.italic(), HUD_TOKENS.soft, None),
+            SpanStyle::LowConfidence => (
+                run_font,
+                HUD_TOKENS.err,
+                Some(UnderlineStyle {
+                    thickness: px(2.0),
+                    color: Some(Hsla::from(rgb(HUD_TOKENS.err))),
+                    wavy: false,
+                }),
+            ),
+        };
+        let color = match span.style {
+            SpanStyle::LowConfidence => Hsla::from(tint(color, 0.85)),
+            _ => Hsla::from(rgb(color)),
+        };
+        text.push_str(&span.text);
+        runs.push(run(span.text.len(), run_font, color, underline));
+    }
+    text.push('▍');
+    runs.push(run(
+        '▍'.len_utf8(),
+        font(ui_font()),
+        Hsla::from(rgb(caret)),
+        None,
+    ));
+    div()
+        .text_size(px(BODY.size))
+        .line_height(px(BODY.line))
+        .child(StyledText::new(text).with_runs(runs))
+}
+
+fn run(len: usize, font: Font, color: Hsla, underline: Option<UnderlineStyle>) -> TextRun {
+    TextRun {
+        len,
+        font,
+        color,
+        background_color: None,
+        underline,
+        strikethrough: None,
+    }
+}
+
+/// The thin load or download bar along the bottom, inset 18 pt (spec A).
+fn load_bar(progress: f32, colour: u32) -> Div {
+    div()
+        .absolute()
+        .left(px(HUD_LOAD_INSET))
+        .right(px(HUD_LOAD_INSET))
+        .bottom(px(HUD_LOAD_BOTTOM))
+        .h(px(HUD_BAR_H))
+        .rounded_full()
+        .bg(rgb(HUD_TOKENS.chip))
+        .child(
+            div()
+                .h(px(HUD_BAR_H))
+                .rounded_full()
+                .bg(rgb(colour))
+                .w(DefiniteLength::Fraction(progress.clamp(0.0, 1.0))),
+        )
+}
+
+/// The paused time (`0:42`), mono soft, next to the label.
+fn elapsed(ms: u64) -> Div {
+    div()
+        .text_size(px(11.0))
+        .font_family(mono_font())
+        .text_color(rgb(HUD_TOKENS.soft))
+        .whitespace_nowrap()
+        .child(format_elapsed(ms))
+}
+
+/// Render one state as the HUD pill. Layout (spec A): orb, waveform (listening
+/// and decoding), label, meta, confidence badge, hands-free controls; a live
+/// text area under the row for partials, notes and the confirm body.
 pub fn hud_island(state: &HudState) -> Div {
-    let model = render_model(state);
-    let mut island = island_base();
+    let model: HudModel = render_model(state);
+    let row_form = is_row(state);
+    let row_h = if row_form { HUD_ROW_H } else { HUD_CHIP_H };
+    let orb_size = if row_form { HUD_ORB } else { HUD_CHIP_ORB };
+    let accent = accent_colour(model.accent);
+    let kind = orb(state);
+
+    // The text area under the row: live partial, notes, or the confirm body.
+    let partial = partial_text(state);
+    let details = detail_lines(state);
+    let (body, notes): (Vec<String>, Vec<String>) = match state {
+        HudState::ListeningDictate { .. } => (Vec::new(), details.into_iter().skip(1).collect()),
+        HudState::Confirm { .. } => (details, Vec::new()),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let has_text = partial.is_some() || !body.is_empty() || !notes.is_empty();
+
+    let glow = glow_colour(model.accent);
+    let mut pill_el = pill(
+        if has_text {
+            HUD_TEXT_RADIUS
+        } else {
+            row_h / 2.0
+        },
+        glow,
+    );
+
+    // The row: orb, waveform, label, elapsed, meta, badge, controls.
+    let mut row = div()
+        .min_h(px(row_h))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .pl(px(HUD_PILL_PAD_L))
+        .pr(px(HUD_PILL_PAD_R))
+        .child(orb_view(kind, orb_size));
     match state {
-        HudState::ListeningDictate { .. }
-        | HudState::ListeningCommand { .. }
-        | HudState::Decoding { .. }
-        | HudState::Confirm { .. } => {
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(mode_label(&model.primary_text, accent_text(model.accent)));
-            row = match model.icon {
-                HudIcon::Level(level) => row.child(level_bars(level, accent_text(model.accent))),
-                HudIcon::Spinner => row.child(spinner()),
-                HudIcon::None => row,
-            };
-            if let Some(meta_text) = &model.secondary_text {
-                let countdown = meta_text.ends_with("left");
-                row = row.child(div().flex_1()).child(meta(meta_text, countdown));
-            }
-            island = island.child(row);
-            if state_matches_loading(state) {
-                if let Some(progress) = model.progress {
-                    island = island.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h(px(HUD_BAR_H))
-                                    .rounded_full()
-                                    .bg(rgb(HUD_TOKENS.chip))
-                                    .child(
-                                        div()
-                                            .h(px(HUD_BAR_H))
-                                            .rounded_full()
-                                            .bg(rgb(HUD_TOKENS.dictate))
-                                            .w(DefiniteLength::Fraction(progress.clamp(0.0, 1.0))),
-                                    ),
-                            )
-                            .child(meta("loading model while you speak", false)),
-                    );
-                }
-            }
-            for (n, line) in detail_lines(state).into_iter().enumerate() {
-                let line = if n == 0 && state_is_listening(state) {
-                    tail_text(&line, PARTIAL_TAIL_CHARS).to_string()
-                } else {
-                    line
-                };
-                let note = n > 0;
-                let placeholder = line == "listening…";
-                island = island.child(
-                    div()
-                        .text_size(px(if note { CAPTION.size } else { BODY.size }))
-                        .font_family(ui_font())
-                        .text_color(rgb(if note || placeholder {
-                            HUD_TOKENS.soft
-                        } else {
-                            HUD_TOKENS.text
-                        }))
-                        .child(line),
-                );
-            }
+        HudState::ListeningDictate { .. } | HudState::ListeningCommand { .. } => {
+            row = row.child(wave(wave_level(state), accent));
         }
-        HudState::NoMatch { .. } | HudState::ModelDownloading { .. } => {
-            island = island.child(
-                div().flex().items_center().gap(px(10.0)).child(
-                    div()
-                        .text_size(px(BODY.size))
-                        .font_family(ui_font())
-                        .text_color(rgb(HUD_TOKENS.text))
-                        .child(model.primary_text),
-                ),
+        HudState::Decoding { .. } | HudState::Paused { .. } => {
+            row = row.child(wave(None, accent));
+        }
+        _ => {}
+    }
+    row = row.child(label(&model.primary_text));
+    if let HudState::Paused { elapsed_ms, .. } = state {
+        row = row.child(elapsed(*elapsed_ms));
+    }
+    // Loading (H3) shows its own copy in the meta slot; the bar carries progress.
+    let meta_text = if model.progress.is_some() && matches!(kind, HudOrb::Mic | HudOrb::Command) {
+        Some("loading model while you speak".to_string())
+    } else {
+        model.secondary_text.clone()
+    };
+    if let Some(text) = meta_text {
+        let countdown = text.ends_with("left");
+        row = row.child(meta(&text, countdown));
+    }
+    if let Some(c) = confidence(state) {
+        row = row.child(badge(c));
+    }
+    if row_form && shows_controls(state) {
+        let paused = matches!(state, HudState::Paused { .. });
+        row = row.child(controls(paused));
+    }
+    pill_el = pill_el.child(row);
+
+    if has_text {
+        let mut area = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .max_w(px(520.0))
+            .px(px(18.0))
+            .pb(px(GRID * 3.0));
+        if let Some(text) = partial {
+            let spans = word_spans(
+                text,
+                word_confidence(state),
+                stable_len(state),
+                LIVE_TAIL_CHARS,
+            );
+            area = area.child(live_text(&spans, accent));
+        }
+        for line in body {
+            area = area.child(
+                div()
+                    .text_size(px(BODY.size))
+                    .font_family(ui_font())
+                    .text_color(rgb(HUD_TOKENS.text))
+                    .child(line),
             );
         }
-        _ => {
-            let mut row = div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(chip(&model.primary_text, accent_text(model.accent)));
-            if let Some(meta_text) = &model.secondary_text {
-                row = row.child(meta(meta_text, false));
-            }
-            island = island.child(row);
+        for note in notes {
+            area = area.child(
+                div()
+                    .text_size(px(CAPTION.size))
+                    .font_family(ui_font())
+                    .text_color(rgb(HUD_TOKENS.soft))
+                    .child(note),
+            );
         }
+        pill_el = pill_el.child(area);
     }
-    island
+
+    if let Some(progress) = model.progress {
+        pill_el = pill_el.child(load_bar(progress, accent));
+    }
+    pill_el
 }
 
-/// The thin load bar only draws under a listening row (H3). The download
-/// state stays a plain text line, as the prototype does.
-fn state_matches_loading(state: &HudState) -> bool {
-    matches!(
-        state,
+fn word_confidence(state: &HudState) -> &[f32] {
+    match state {
         HudState::ListeningDictate {
-            loading: Some(_),
-            ..
-        } | HudState::ListeningCommand {
-            loading: Some(_),
-            ..
+            word_confidence, ..
         }
-    )
+        | HudState::ListeningCommand {
+            word_confidence, ..
+        } => word_confidence,
+        _ => &[],
+    }
 }
 
-fn state_is_listening(state: &HudState) -> bool {
-    matches!(
-        state,
-        HudState::ListeningDictate { .. } | HudState::ListeningCommand { .. }
-    )
+fn stable_len(state: &HudState) -> Option<usize> {
+    match state {
+        HudState::ListeningDictate { stable_len, .. }
+        | HudState::ListeningCommand { stable_len, .. } => *stable_len,
+        _ => None,
+    }
 }

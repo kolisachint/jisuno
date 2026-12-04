@@ -1,5 +1,6 @@
-//! The Settings window view (macOS and Linux): renders a [`SettingsModel`] with
-//! its eight panes at the sizes in `app-ui.md` §§1/5. System fonts (see `tokens::ui_font`).
+//! The Settings window view (macOS and Linux): renders a [`SettingsModel`] at
+//! 860 x 580 (`spec-ui.md` B): a 208 pt sidebar on `ground`, the pane on `bg`,
+//! and cards of rows built from `components`. System fonts (see `tokens::ui_font`).
 //!
 //! The view emits [`SettingsIntent`]s through the callback; the host writes
 //! files and feeds updated models back. Key recording: the key cell enters
@@ -10,9 +11,19 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
 
+use crate::components::{
+    badge, body, button, caption, card_row, glyph, group_label, key_cap, label, mic_orb, mono,
+    notice, page_header, progress_bar, section, segmented, status_dot, stepper, swatch, tag,
+    tappable_row, tinted, toggle, ButtonKind, Segment, Tap, Tone,
+};
 use crate::settings_model::{
-    AppearanceModel, AudioModel, FileRow, GeneralModel, KeybindingRow, ModelId, ModelPaneModel,
-    Pane, PerfRow, SettingsIntent, SettingsModel,
+    AppearanceModel, AudioModel, CardAction, CardStatus, FileRow, GeneralModel, KeybindingRow,
+    ModelCard, ModelPaneModel, Pane, PerfRow, SettingsIntent, SettingsModel,
+};
+use crate::tokens::{
+    parse_hex, ui_font, Theme, BODY, CARD_RADIUS, CARD_ROW_MIN_H, LABEL, RADIUS_KBD, RADIUS_WINDOW,
+    SECTION_GAP, SETTINGS_BODY_PAD, SETTINGS_NAV_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W,
+    SIDEBAR_HEADER_ORB, SIDEBAR_ITEM_H, TITLE,
 };
 
 /// Host callback: receives the intent plus the GPUI window/app so the
@@ -21,149 +32,35 @@ use crate::settings_model::{
 pub type SettingsEmit = Rc<dyn Fn(SettingsIntent, &mut gpui::Window, &mut gpui::App)>;
 
 /// A tap handler for plain buttons (no intent of its own).
-pub type SettingsTap = Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
-use crate::tokens::{mono_font, ui_font};
-use crate::tokens::{
-    Theme, BODY, CAPTION, CONTROL_MIN_H, KBD, LABEL, MICRO, RADIUS_CONTROL, RADIUS_WINDOW,
-    SETTINGS_H, SETTINGS_PAD, SETTINGS_SIDEBAR_W, SETTINGS_W, TITLE,
-};
+pub type SettingsTap = Tap;
 
-fn label_text(text: String, theme: &Theme) -> Div {
-    div()
-        .text_size(px(LABEL.size))
-        .font_weight(FontWeight::MEDIUM)
-        .font_family(ui_font())
-        .text_color(rgb(theme.palette.text))
-        .child(text)
-}
-
-fn body_text(text: String, theme: &Theme) -> Div {
-    div()
-        .text_size(px(BODY.size))
-        .font_family(ui_font())
-        .text_color(rgb(theme.palette.text))
-        .child(text)
-}
-
-fn caption(text: String, theme: &Theme) -> Div {
-    div()
-        .text_size(px(CAPTION.size))
-        .font_family(ui_font())
-        .text_color(rgb(theme.palette.soft))
-        .child(text)
-}
-
-fn mono(text: String, theme: &Theme) -> Div {
-    div()
-        .text_size(px(12.0))
-        .font_family(mono_font())
-        .text_color(rgb(theme.palette.text))
-        .child(text)
-}
-
-fn button(
-    label: &str,
-    theme: &Theme,
-    primary: bool,
-    enabled: bool,
-    on_tap: Option<SettingsTap>,
-) -> Div {
-    let mut b = div()
-        .min_h(px(CONTROL_MIN_H))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS_CONTROL))
-        .text_size(px(LABEL.size))
-        .font_family(ui_font());
-    if primary && enabled {
-        b = b
-            .bg(rgb(theme.dictate_fill))
-            .text_color(rgb(theme.button_label));
-    } else {
-        b = b
-            .bg(rgb(theme.palette.chip))
-            .text_color(rgb(theme.palette.text));
-    }
-    if !enabled {
-        return b.child(label.to_string());
-    }
-    if let Some(on_tap) = on_tap {
-        b = b.cursor_pointer().on_mouse_down(
-            gpui::MouseButton::Left,
-            move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                on_tap(window, cx);
-            },
-        );
-    }
-    b.child(label.to_string())
-}
-
-fn intent_button(
-    label: &str,
-    theme: &Theme,
-    primary: bool,
-    enabled: bool,
-    intent: SettingsIntent,
-    on_intent: &SettingsEmit,
-) -> Div {
+/// A tap that emits `intent`.
+fn emit_tap(on_intent: &SettingsEmit, intent: SettingsIntent) -> Tap {
     let on_intent = on_intent.clone();
-    button(
-        label,
-        theme,
-        primary,
-        enabled,
-        enabled.then(|| {
-            let tap: SettingsTap = Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
-                on_intent(intent.clone(), window, cx);
-            });
-            tap
-        }),
+    Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
+        on_intent(intent.clone(), window, cx);
+    })
+}
+
+/// A tap that writes one `settings.json` / `theme.json` key.
+fn set_tap(
+    on_intent: &SettingsEmit,
+    file: &'static str,
+    key: &str,
+    value: serde_json::Value,
+) -> Tap {
+    emit_tap(
+        on_intent,
+        SettingsIntent::SetSetting {
+            file,
+            key: key.to_string(),
+            value,
+        },
     )
 }
 
-fn field_row(label: &str, hint: Option<&str>, theme: &Theme, control: Div) -> Div {
-    div()
-        .flex()
-        .justify_between()
-        .gap(px(16.0))
-        .py(px(3.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .child(label_text(label.to_string(), theme))
-                .children(hint.map(|hint| caption(hint.to_string(), theme))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .min_w(px(240.0))
-                .child(control),
-        )
-}
-
-fn toggle(on: bool, theme: &Theme, file: &'static str, key: &str, on_intent: &SettingsEmit) -> Div {
-    let on_intent = on_intent.clone();
-    let key = key.to_string();
-    let tap: SettingsTap = Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
-        on_intent(
-            SettingsIntent::SetSetting {
-                file,
-                key: key.clone(),
-                value: serde_json::Value::Bool(!on),
-            },
-            window,
-            cx,
-        );
-    });
-    button(if on { "On" } else { "Off" }, theme, on, true, Some(tap))
-}
-
+/// A segmented choice over string values: the current one is selected and
+/// inert, the others write `key`.
 fn options(
     choices: &[(&str, &str)],
     current: &str,
@@ -172,171 +69,200 @@ fn options(
     key: &str,
     on_intent: &SettingsEmit,
 ) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .flex_nowrap()
-        .flex_shrink_0()
-        .gap(px(6.0))
-        .children(
-            choices
-                .iter()
-                .map(|(value, label)| {
-                    let selected = *value == current;
-                    let on_intent = on_intent.clone();
-                    let value = value.to_string();
-                    let key = key.to_string();
-                    let mut pill = div()
-                        .min_h(px(CONTROL_MIN_H))
-                        .px(px(10.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(RADIUS_CONTROL))
-                        .text_size(px(LABEL.size))
-                        .font_family(ui_font());
-                    if selected {
-                        pill = pill
-                            .bg(rgb(theme.dictate_fill))
-                            .text_color(rgb(theme.button_label));
-                    } else {
-                        pill = pill
-                            .bg(rgb(theme.palette.chip))
-                            .text_color(rgb(theme.palette.text))
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                                    on_intent(
-                                        SettingsIntent::SetSetting {
-                                            file,
-                                            key: key.clone(),
-                                            value: serde_json::Value::String(value.clone()),
-                                        },
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            );
-                    }
-                    pill.child(label.to_string())
-                })
-                .collect::<Vec<_>>(),
-        )
+    let segments = choices
+        .iter()
+        .map(|(value, text)| {
+            let selected = *value == current;
+            let tap = (!selected).then(|| {
+                set_tap(
+                    on_intent,
+                    file,
+                    key,
+                    serde_json::Value::String((*value).to_string()),
+                )
+            });
+            Segment::new(*text, selected, tap)
+        })
+        .collect();
+    segmented(segments, theme)
 }
 
-fn stepper(
+/// A stepper over an integer in `range`, moving by `step`, showing `text`.
+#[allow(clippy::too_many_arguments)]
+fn int_stepper(
     value: u32,
+    text: String,
+    range: (u32, u32),
+    step: u32,
     theme: &Theme,
     file: &'static str,
     key: &str,
     on_intent: &SettingsEmit,
 ) -> Div {
-    let mk = |next: u32| {
-        let on_intent = on_intent.clone();
-        let key = key.to_string();
-        let tap: SettingsTap = Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
-            on_intent(
-                SettingsIntent::SetSetting {
-                    file,
-                    key: key.clone(),
-                    value: serde_json::Value::from(next),
-                },
-                window,
-                cx,
-            );
-        });
-        tap
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(button(
-            "−",
-            theme,
-            false,
-            value > 0,
-            value.checked_sub(1).map(|next| mk(next)),
-        ))
-        .child(mono(value.to_string(), theme))
-        .child(button("+", theme, false, true, Some(mk(value + 1))))
-}
-
-fn pane_title(title: &str, subtitle: &str, theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .child(
-            div()
-                .text_size(px(TITLE.size))
-                .font_weight(FontWeight::SEMIBOLD)
-                .font_family(ui_font())
-                .text_color(rgb(theme.palette.text))
-                .child(title.to_string()),
+    let (min, max) = range;
+    let dec = (value > min).then(|| {
+        set_tap(
+            on_intent,
+            file,
+            key,
+            serde_json::Value::from(value.saturating_sub(step).max(min)),
         )
-        .child(caption(subtitle.to_string(), theme))
+    });
+    let inc = (value < max).then(|| {
+        set_tap(
+            on_intent,
+            file,
+            key,
+            serde_json::Value::from((value + step).min(max)),
+        )
+    });
+    stepper(text, theme, dec, inc)
 }
 
 /// Render the Settings window. `on_intent` receives every interaction.
 pub fn settings_view(model: &SettingsModel, theme: &Theme, on_intent: SettingsEmit) -> Div {
     div()
-        .w(px(SETTINGS_W))
-        .h(px(SETTINGS_H))
+        .w(px(SETTINGS_WINDOW_W))
+        .h(px(SETTINGS_WINDOW_H))
         .bg(rgb(theme.palette.bg))
         .rounded(px(RADIUS_WINDOW))
+        .overflow_hidden()
         .flex()
         .flex_row()
         .child(sidebar(model, theme, &on_intent))
         .child(
             div()
+                .id("settings-pane")
                 .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .overflow_y_scroll()
                 .bg(rgb(theme.palette.bg))
-                .p(px(SETTINGS_PAD))
+                .px(px(SETTINGS_BODY_PAD))
+                .pt(px(SETTINGS_BODY_PAD))
+                .pb(px(SETTINGS_BODY_PAD))
                 .child(pane_body(model, theme, &on_intent)),
         )
 }
 
+/// The pane glyphs in the sidebar (plain Unicode, one per pane).
+fn pane_glyph(pane: Pane) -> &'static str {
+    match pane {
+        Pane::General => "◎",
+        Pane::Audio => "∿",
+        Pane::Model => "◈",
+        Pane::Keybindings => "⌘",
+        Pane::Commands => "⏎",
+        Pane::Appearance => "◐",
+        Pane::Performance => "↯",
+        Pane::Files => "▤",
+    }
+}
+
 fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let all = Pane::all();
+    let mut nav = div().flex().flex_col().gap(px(2.0)).pt(px(SECTION_GAP));
+    for pane in Pane::all() {
+        nav = nav.child(sidebar_item(
+            pane,
+            pane == model.pane,
+            theme,
+            on_intent,
+        ));
+    }
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(4.0))
+        .child(mic_orb(SIDEBAR_HEADER_ORB))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .text_size(px(TITLE.size))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(ui_font())
+                        .text_color(rgb(theme.palette.text))
+                        .child("Jisuno"),
+                )
+                .child(caption(format!("v{}", model.version), theme)),
+        );
+    let model_line = div()
+        .px(px(4.0))
+        .pt(px(8.0))
+        .child(caption(model.model.sidebar_line(), theme));
     div()
-        .w(px(SETTINGS_SIDEBAR_W))
+        .w(px(SETTINGS_NAV_W))
+        .h_full()
+        .flex_shrink_0()
         .bg(rgb(theme.palette.ground))
-        .py(px(12.0))
-        .px(px(8.0))
+        .px(px(12.0))
+        .pt(px(18.0))
         .flex()
         .flex_col()
-        .gap(px(2.0))
-        .children(all.iter().map(|pane| {
-            let pane = *pane;
-            let selected = pane == model.pane;
-            let on_intent = on_intent.clone();
-            let mut item = div()
-                .min_h(px(CONTROL_MIN_H))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .rounded(px(RADIUS_CONTROL))
-                .text_size(px(BODY.size))
-                .font_family(ui_font());
-            if selected {
-                item = item
-                    .bg(rgb(theme.palette.selected))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.palette.text));
-            } else {
-                item = item
-                    .text_color(rgb(theme.palette.text))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            on_intent(SettingsIntent::SelectPane(pane), window, cx);
-                        },
-                    );
-            }
-            item.child(pane.title().to_string())
-        }))
+        .child(header)
+        .child(model_line)
+        .child(nav)
+}
+
+fn sidebar_item(pane: Pane, selected: bool, theme: &Theme, on_intent: &SettingsEmit) -> Div {
+    let mut item = div()
+        .relative()
+        .h(px(SIDEBAR_ITEM_H))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .rounded(px(8.0))
+        .text_size(px(BODY.size))
+        .font_family(ui_font());
+    if selected {
+        item = item
+            .bg(rgb(theme.palette.selected))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme.palette.text))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px((SIDEBAR_ITEM_H - 16.0) / 2.0))
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_full()
+                    .bg(rgb(theme.dictate_fill)),
+            );
+    } else {
+        let hover = tinted(theme.palette.text, 0.05);
+        let tap = emit_tap(on_intent, SettingsIntent::SelectPane(pane));
+        item = item
+            .text_color(rgb(theme.palette.text))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx),
+            );
+    }
+    let glyph_color = if selected {
+        theme.dictate_text
+    } else {
+        theme.palette.soft
+    };
+    item.child(glyph(pane_glyph(pane), glyph_color))
+        .child(pane.title().to_string())
+}
+
+/// Page wrapper: header, then sections separated by the section gap.
+fn page(title: &str, subtitle: &str, sections: Vec<Div>, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SECTION_GAP))
+        .child(page_header(title, subtitle, theme))
+        .children(sections)
 }
 
 fn pane_body(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
@@ -353,220 +279,368 @@ fn pane_body(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> 
 }
 
 fn general_pane(general: &GeneralModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    div().flex().flex_col()
-        .child(pane_title("General", "settings.json. Each change is written at once and hot-reloaded.", theme))
-        .child(field_row("Listening cue", Some("Where the HUD appears. Off hides it; failures still show in the popover and icon."), theme,
-            options(&[("notch", "Notch"), ("cursor", "Cursor"), ("off", "Off")], &general.hud, theme, "settings", "hud", on_intent)))
-        .child(field_row("Sounds", Some("Short tone on start, stop and cancel."), theme,
-            toggle(general.sounds, theme, "settings", "sounds", on_intent)))
-        .child(field_row("Live partial text", Some("partials · shown once the model is warm"), theme,
-            toggle(general.partials, theme, "settings", "partials", on_intent)))
-        .child(field_row("Insert text by", Some("Paste keeps the clipboard; type is used for apps in insert_type_apps and when paste fails."), theme,
-            options(&[("paste", "Paste"), ("type", "Type")], &general.insert, theme, "settings", "insert", on_intent)))
-        .child(field_row("Apps that take typing", Some("insert_type_apps (bundle ids)"), theme,
-            mono(if general.insert_type_apps.is_empty() { "none".into() } else { general.insert_type_apps.join(", ") }, theme)))
-        .child(field_row("Restore clipboard after paste", Some("restore_clipboard"), theme,
-            toggle(general.restore_clipboard, theme, "settings", "restore_clipboard", on_intent)))
-        .child(field_row("Dictation limit", Some("dictation_limit_s · seconds. The HUD counts down the last 15 s."), theme,
-            stepper(general.dictation_limit_s, theme, "settings", "dictation_limit_s", on_intent)))
-        .child(field_row("Hands-free stops after silence", Some("hands_free_silence_ms · hold keys ignore this: key-up ends the utterance"), theme,
-            stepper(general.hands_free_silence_ms, theme, "settings", "hands_free_silence_ms", on_intent)))
-        .child(field_row("Launch at login", Some("login_item"), theme,
-            toggle(general.login_item, theme, "settings", "login_item", on_intent)))
+    let overlay = section(
+        "Overlay",
+        vec![
+            card_row(
+                "Position",
+                Some("Where the HUD appears. Off hides it; failures still show in the popover and icon."),
+                options(
+                    &[("notch", "Notch"), ("cursor", "Cursor"), ("off", "Off")],
+                    &general.hud,
+                    theme,
+                    "settings",
+                    "hud",
+                    on_intent,
+                ),
+                theme,
+            ),
+            card_row(
+                "Live text",
+                Some("Words appear as you speak. Needs a warm model."),
+                toggle(
+                    general.partials,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "settings",
+                        "partials",
+                        serde_json::Value::Bool(!general.partials),
+                    )),
+                ),
+                theme,
+            ),
+            card_row(
+                "Show confidence",
+                Some("Confidence badge in the HUD. Low-confidence words are underlined."),
+                toggle(
+                    general.hud_confidence,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "settings",
+                        "hud_confidence",
+                        serde_json::Value::Bool(!general.hud_confidence),
+                    )),
+                ),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let apps = if general.insert_type_apps.is_empty() {
+        "None".to_string()
+    } else {
+        general.insert_type_apps.join(", ")
+    };
+    let insertion = section(
+        "Insertion",
+        vec![
+            card_row(
+                "Insert by",
+                Some("Paste keeps your clipboard. Type is used for the apps below and when paste fails."),
+                options(
+                    &[("paste", "Paste"), ("type", "Type")],
+                    &general.insert,
+                    theme,
+                    "settings",
+                    "insert",
+                    on_intent,
+                ),
+                theme,
+            ),
+            card_row(
+                "Apps that take typing",
+                Some("Bundle ids from insert_type_apps"),
+                mono(apps, theme),
+                theme,
+            ),
+            card_row(
+                "Restore clipboard",
+                Some("Put back what you copied after a paste."),
+                toggle(
+                    general.restore_clipboard,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "settings",
+                        "restore_clipboard",
+                        serde_json::Value::Bool(!general.restore_clipboard),
+                    )),
+                ),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let session = section(
+        "Session",
+        vec![
+            card_row(
+                "Dictation limit",
+                Some("Stops a dictation after this long. The HUD counts down the last 15 s."),
+                int_stepper(
+                    general.dictation_limit_s,
+                    format!("{} s", general.dictation_limit_s),
+                    (10, 600),
+                    10,
+                    theme,
+                    "settings",
+                    "dictation_limit_s",
+                    on_intent,
+                ),
+                theme,
+            ),
+            card_row(
+                "Hands-free stops after silence",
+                Some("Silence that ends a hands-free dictation. Hold keys end on key-up."),
+                int_stepper(
+                    general.hands_free_silence_ms,
+                    format!("{} ms", general.hands_free_silence_ms),
+                    (200, 5000),
+                    100,
+                    theme,
+                    "settings",
+                    "hands_free_silence_ms",
+                    on_intent,
+                ),
+                theme,
+            ),
+            card_row(
+                "Sounds",
+                Some("Short tone on start, stop and cancel."),
+                toggle(
+                    general.sounds,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "settings",
+                        "sounds",
+                        serde_json::Value::Bool(!general.sounds),
+                    )),
+                ),
+                theme,
+            ),
+            card_row(
+                "Launch at login",
+                Some("Start Jisuno when you log in."),
+                toggle(
+                    general.login_item,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "settings",
+                        "login_item",
+                        serde_json::Value::Bool(!general.login_item),
+                    )),
+                ),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    page(
+        "General",
+        "Written to settings.json at once and hot-reloaded.",
+        vec![overlay, insertion, session],
+        theme,
+    )
 }
 
 fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut pane = div()
-        .flex()
-        .flex_col()
-        .child(pane_title(
-            "Audio",
-            "Mic picker. Default is the system input.",
-            theme,
-        ))
-        .child(field_row(
-            "Input device",
-            Some("input_device"),
-            theme,
-            div().flex().flex_col().gap(px(6.0)).children(
-                audio
-                    .devices
-                    .iter()
-                    .map(|device| {
-                        let selected = *device == audio.input_device;
-                        let on_intent = on_intent.clone();
-                        let label = device.clone();
-                        let device = device.clone();
-                        let mut pill = div()
-                            .min_h(px(CONTROL_MIN_H))
-                            .px(px(10.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(RADIUS_CONTROL))
-                            .text_size(px(BODY.size))
-                            .font_family(ui_font());
-                        if selected {
-                            pill = pill
-                                .bg(rgb(theme.dictate_fill))
-                                .text_color(rgb(theme.button_label));
-                        } else {
-                            pill = pill
-                                .bg(rgb(theme.palette.chip))
-                                .text_color(rgb(theme.palette.text))
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                                        on_intent(
-                                            SettingsIntent::SetSetting {
-                                                file: "settings",
-                                                key: "input_device".into(),
-                                                value: serde_json::Value::String(device.clone()),
-                                            },
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                );
-                        }
-                        pill.child(label)
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-        ));
+    let rows: Vec<Div> = audio
+        .devices
+        .iter()
+        .map(|device| {
+            let selected = *device == audio.input_device;
+            let tap = (!selected).then(|| {
+                set_tap(
+                    on_intent,
+                    "settings",
+                    "input_device",
+                    serde_json::Value::String(device.clone()),
+                )
+            });
+            let mut content = div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_between()
+                .child(body(device.clone(), theme));
+            if selected {
+                content = content.child(
+                    div()
+                        .text_size(px(LABEL.size))
+                        .text_color(rgb(theme.dictate_text))
+                        .child("✓ In use"),
+                );
+            }
+            tappable_row(theme, tap, content)
+        })
+        .collect();
+    let mut sections = vec![section("Input device", rows, theme)];
+    let mut notes = div().flex().flex_col().gap(px(8.0));
+    let mut has_note = false;
     if let Some(warning) = audio.bluetooth_warning() {
-        pane = pane.child(notice(warning, tone_of(theme, "warning"), theme));
+        notes = notes.child(notice(warning, Tone::Warning, theme));
+        has_note = true;
     }
     if let Some(note) = audio.missing_device_note() {
-        pane = pane.child(notice(&note, tone_of(theme, "caution"), theme));
+        notes = notes.child(notice(note, Tone::Caution, theme));
+        has_note = true;
     }
-    pane = pane.child(field_row(
-        "Test the microphone",
-        Some("Shows the level meter for two seconds. Nothing is recorded."),
-        theme,
-        intent_button(
-            "Test",
+    if has_note {
+        sections.push(notes);
+    }
+    sections.push(section(
+        "Check",
+        vec![card_row(
+            "Test the microphone",
+            Some("Shows the level meter for two seconds. Nothing is recorded."),
+            button(
+                "Test",
+                ButtonKind::Secondary,
+                theme,
+                !audio.testing_mic,
+                (!audio.testing_mic).then(|| emit_tap(on_intent, SettingsIntent::TestMic)),
+            ),
             theme,
-            false,
-            !audio.testing_mic,
-            SettingsIntent::TestMic,
-            on_intent,
-        ),
-    ));
-    pane.child(caption(
-        "Devices come from the system. A missing device falls back to the system input with a HUD note.".into(),
+        )],
         theme,
-    ))
+    ));
+    page(
+        "Audio",
+        "Devices come from the system. A missing device falls back to the system input with a HUD note.",
+        sections,
+        theme,
+    )
 }
 
-fn tone_of(theme: &Theme, name: &str) -> u32 {
-    match (name, theme.dark) {
-        ("warning", false) => 0x9e5f09,
-        ("warning", true) => 0xe0a23c,
-        ("caution", false) => 0xc93a3a,
-        ("caution", true) => 0xff7b72,
-        ("ok", false) => 0x2a7b4d,
-        _ => 0x58c48a,
+fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) -> Div {
+    let file = card.id.file_id();
+    let (action_text, kind, tap) = match card.action() {
+        CardAction::Download => (
+            "Download",
+            ButtonKind::Primary,
+            emit_tap(on_intent, SettingsIntent::DownloadModel(file)),
+        ),
+        CardAction::Use => (
+            "Use",
+            ButtonKind::Secondary,
+            emit_tap(on_intent, SettingsIntent::SelectModel(card.id)),
+        ),
+        CardAction::Remove => (
+            "Remove",
+            ButtonKind::Destructive,
+            emit_tap(on_intent, SettingsIntent::RemoveModel(file)),
+        ),
+    };
+    let mut traits = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(label(card.name.clone(), theme));
+    for name in &card.badges {
+        traits = if matches!(name.as_str(), "Default" | "Streaming") {
+            traits.child(badge(name.clone(), Tone::Accent, theme))
+        } else {
+            traits.child(tag(name.clone(), theme))
+        };
     }
+    traits = traits.child(tag(card.size_label.clone(), theme));
+    let left = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(px(4.0))
+        .child(traits)
+        .child(caption(card.description.clone(), theme));
+    let right = div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(8.0))
+        .flex_shrink_0()
+        .child(badge(card.status.label(), status_tone_for(card.status), theme))
+        .child(button(action_text, kind, theme, true, Some(tap)));
+    let mut root = div()
+        .flex()
+        .items_center()
+        .gap(px(16.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(CARD_RADIUS))
+        .border_1()
+        .border_color(rgb(theme.palette.border))
+        .bg(rgb(theme.palette.panel))
+        .child(left)
+        .child(right);
+    if card.selected {
+        root = root
+            .border_2()
+            .border_color(rgb(theme.dictate_fill))
+            .bg(rgb(theme.palette.selected));
+    }
+    root
 }
 
-fn notice(text: &str, color: u32, _theme: &Theme) -> Div {
-    div()
-        .rounded(px(RADIUS_CONTROL))
-        .px(px(10.0))
-        .py(px(8.0))
-        .my(px(4.0))
-        .text_size(px(BODY.size))
-        .font_family(ui_font())
-        .text_color(rgb(color))
-        .child(text.to_string())
+/// Badge tone for a model's file/memory status (Loaded ok, Downloaded soft,
+/// Not downloaded warning).
+fn status_tone_for(status: CardStatus) -> Tone {
+    match status {
+        CardStatus::Loaded => Tone::Ok,
+        CardStatus::Downloaded => Tone::Soft,
+        CardStatus::NotDownloaded => Tone::Warning,
+    }
 }
 
 fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut pane = div().flex().flex_col().child(pane_title(
-        "Model",
-        "One model is loaded at a time. Switching unloads the current one.",
-        theme,
-    ));
-    for id in [ModelId::V3, ModelId::V2] {
-        let selected = model.selected == id;
-        let on_intent = on_intent.clone();
-        let file_id = id.file_id().to_string();
-        let mut card = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(RADIUS_CONTROL))
-            .px(px(10.0))
-            .py(px(8.0));
-        if selected {
-            card = card.bg(rgb(theme.palette.selected));
-        } else {
-            card = card.cursor_pointer().on_mouse_down(
-                gpui::MouseButton::Left,
-                move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                    on_intent(
-                        SettingsIntent::SetSetting {
-                            file: "settings",
-                            key: "model".into(),
-                            value: serde_json::Value::String(file_id.clone()),
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            );
-        }
-        pane = pane.child(card.child(body_text(format!("{} · {}", id.label(), id.note()), theme)));
+    let cards: Vec<Div> = model
+        .cards
+        .iter()
+        .map(|card| model_card_view(card, theme, on_intent))
+        .collect();
+    let speech = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(group_label("Speech models", theme))
+        .child(div().flex().flex_col().gap(px(8.0)).children(cards));
+    let mut sections = vec![speech];
+    if let Some(latency) = &model.latency {
+        let options = latency
+            .options_ms
+            .iter()
+            .zip(latency.segment_labels())
+            .map(|(ms, text)| {
+                let selected = *ms == latency.selected_ms;
+                let tap = (!selected).then(|| emit_tap(on_intent, SettingsIntent::SetLatency(*ms)));
+                Segment::new(text, selected, tap)
+            })
+            .collect();
+        sections.push(section(
+            "Streaming latency",
+            vec![
+                card_row(
+                    "Latency",
+                    Some("Trades speed for accuracy."),
+                    segmented(options, theme),
+                    theme,
+                ),
+                div()
+                    .px(px(14.0))
+                    .pb(px(10.0))
+                    .child(caption(latency.caption(), theme)),
+            ],
+            theme,
+        ));
     }
-    pane = pane.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .py(px(6.0))
-            .child(caption("State:".into(), theme))
-            .child(body_text(model.state_line(), theme)),
-    );
-    if let Some(percent) = model.download_percent {
-        pane = pane.child(progress_bar(percent, theme));
-    }
-    pane = pane.child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .py(px(6.0))
-            .child(intent_button(
-                "Download",
-                theme,
-                true,
-                !model.downloaded && model.download_percent.is_none(),
-                SettingsIntent::DownloadModel(model.selected.file_id()),
-                on_intent,
-            ))
-            .child(intent_button(
-                "Warm now",
-                theme,
-                false,
-                model.downloaded && !model.warm,
-                SettingsIntent::WarmModel,
-                on_intent,
-            ))
-            .child(intent_button(
-                "Unload now",
-                theme,
-                false,
-                model.warm,
-                SettingsIntent::UnloadModel,
-                on_intent,
-            )),
-    );
-    pane.child(field_row(
+    let load_row = card_row(
         "Load",
-        Some("model_load"),
-        theme,
+        Some("On demand loads at first use. At login loads when you log in."),
         options(
             &[("on_demand", "On demand"), ("at_login", "At login")],
             &model.load_policy,
@@ -575,48 +649,112 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
             "model_load",
             on_intent,
         ),
-    ))
-    .child(field_row(
-        "Unload after idle (min)",
-        Some("unload_after_idle_min · 0 = never"),
         theme,
-        stepper(
-            model.unload_after_idle_min,
+    );
+    let idle = model.unload_after_idle_min;
+    let idle_row = card_row(
+        "Unload after idle",
+        Some("Frees the model's memory. 0 keeps it loaded."),
+        int_stepper(
+            idle,
+            if idle == 0 {
+                "never".to_string()
+            } else {
+                format!("{idle} min")
+            },
+            (0, 240),
+            1,
             theme,
             "settings",
             "unload_after_idle_min",
             on_intent,
         ),
-    ))
-}
-
-fn progress_bar(percent: u32, theme: &Theme) -> Div {
-    div()
-        .flex_1()
-        .h(px(3.0))
-        .rounded_full()
-        .bg(rgb(theme.palette.chip))
+        theme,
+    );
+    let state_tone = if model.warm {
+        Tone::Ok
+    } else if model.loading || model.download_percent.is_some() {
+        Tone::Warning
+    } else if model.downloaded {
+        Tone::Soft
+    } else {
+        Tone::Caution
+    };
+    let mut state = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .min_h(px(CARD_ROW_MIN_H))
+        .px(px(14.0))
+        .py(px(10.0))
         .child(
             div()
-                .h(px(3.0))
-                .rounded_full()
-                .bg(rgb(theme.dictate_fill))
-                .w(gpui::DefiniteLength::Fraction(
-                    f32::from(percent.min(100) as u16) / 100.0,
-                )),
-        )
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(status_dot(state_tone, theme))
+                .child(body(model.state_line(), theme)),
+        );
+    if let Some(percent) = model.download_percent {
+        state = state.child(div().w(px(120.0)).child(progress_bar(percent, theme)));
+    }
+    state = state.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .flex_shrink_0()
+            .child(button(
+                "Warm now",
+                ButtonKind::Secondary,
+                theme,
+                model.downloaded && !model.warm,
+                (model.downloaded && !model.warm)
+                    .then(|| emit_tap(on_intent, SettingsIntent::WarmModel)),
+            ))
+            .child(button(
+                "Unload now",
+                ButtonKind::Secondary,
+                theme,
+                model.warm,
+                model.warm.then(|| emit_tap(on_intent, SettingsIntent::UnloadModel)),
+            )),
+    );
+    sections.push(section(
+        "Memory",
+        vec![load_row, idle_row, state],
+        theme,
+    ));
+    page(
+        "Model",
+        "One model is loaded at a time. Switching unloads the current one.",
+        sections,
+        theme,
+    )
 }
 
 fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut pane = div().flex().flex_col().child(pane_title(
+    let mut rows = vec![div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .child(div().w(px(190.0)).child(group_label("Command", theme)))
+        .child(div().w(px(130.0)).child(group_label("Key", theme)))
+        .child(div().w(px(90.0)).child(group_label("When", theme)))
+        .child(div().w(px(50.0)).child(group_label("Mode", theme)))
+        .child(div().flex_1())];
+    for row in &model.keybinding_rows {
+        rows.push(keybinding_row_view(model, row, theme, on_intent));
+    }
+    page(
         "Keybindings",
         "keybindings.json. Click a key, then press the new keys. Esc cancels. Save is immediate.",
+        vec![section("Shortcuts", rows, theme)],
         theme,
-    ));
-    for row in &model.keybinding_rows {
-        pane = pane.child(keybinding_row_view(model, row, theme, on_intent));
-    }
-    pane
+    )
 }
 
 fn keybinding_row_view(
@@ -638,364 +776,409 @@ fn keybinding_row_view(
     } else {
         row.key_display()
     };
-    let cell_intent = on_intent.clone();
     let (command, when) = (row.command, row.when);
-    let key_cell = div()
-        .min_h(px(CONTROL_MIN_H))
+    let mut key_cell = key_cap(key_copy, theme)
+        .min_h(px(26.0))
         .px(px(10.0))
-        .flex()
-        .items_center()
-        .rounded(px(4.0))
-        .bg(rgb(theme.palette.chip))
-        .text_size(px(KBD.size))
-        .font_family(ui_font())
-        .text_color(rgb(if recording {
-            theme.dictate_text
-        } else {
-            theme.palette.text
-        }))
+        .rounded(px(RADIUS_KBD))
         .cursor_pointer()
         .on_mouse_down(
             gpui::MouseButton::Left,
-            move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                cell_intent(SettingsIntent::StartRecording { command, when }, window, cx);
+            {
+                let tap = emit_tap(on_intent, SettingsIntent::StartRecording { command, when });
+                move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
             },
+        );
+    if recording {
+        key_cell = key_cell
+            .border_color(rgb(theme.dictate_fill))
+            .text_color(rgb(theme.dictate_text));
+    }
+    let reset = div()
+        .text_size(px(BODY.size))
+        .font_family(ui_font())
+        .text_color(rgb(theme.dictate_text))
+        .cursor_pointer()
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let tap = emit_tap(on_intent, SettingsIntent::ResetBinding(command));
+            move |_, window: &mut gpui::Window, cx: &mut gpui::App| tap(window, cx)
+        })
+        .child("Set to default");
+    let mut line = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .min_h(px(40.0))
+        .child(div().w(px(190.0)).child(mono(row.command.id().to_string(), theme)))
+        .child(div().w(px(130.0)).child(key_cell))
+        .child(div().w(px(90.0)).child(caption(row.when_display().to_string(), theme)))
+        .child(
+            div()
+                .w(px(50.0))
+                .child(caption(
+                    if row.hold { "hold".into() } else { String::new() },
+                    theme,
+                )),
         )
-        .child(key_copy);
-    let on_intent = on_intent.clone();
-    let mut pane = div().flex().flex_col().py(px(4.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .w(px(190.0))
-                    .child(mono(row.command.id().to_string(), theme)),
-            )
-            .child(div().w(px(120.0)).child(key_cell))
-            .child(
-                div()
-                    .w(px(80.0))
-                    .child(caption(row.when_display().to_string(), theme)),
-            )
-            .child(div().w(px(40.0)).child(caption(
-                if row.hold {
-                    "hold".into()
-                } else {
-                    String::new()
-                },
-                theme,
-            )))
-            .child({
-                let on_intent = on_intent.clone();
-                div()
-                    .text_size(px(BODY.size))
-                    .font_family(ui_font())
-                    .text_color(rgb(theme.dictate_text))
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                            on_intent(SettingsIntent::ResetBinding(command), window, cx);
-                        },
-                    )
-                    .child("Set to default")
-            }),
-    );
+        .child(div().flex_1().flex().justify_end().child(reset));
+    let mut pane = div().flex().flex_col();
     if let Some(conflict) = &model.pending_conflict {
         if recording {
             let taken = conflict.taken_by_line();
-            let on_intent = on_intent.clone();
             pane = pane.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(body_text(taken, theme))
-                    .child(intent_button(
+                    .px(px(14.0))
+                    .pb(px(8.0))
+                    .child(body(taken, theme))
+                    .child(button(
                         "Replace",
+                        ButtonKind::Primary,
                         theme,
                         true,
-                        true,
-                        SettingsIntent::ReplaceBinding,
-                        &on_intent,
+                        Some(emit_tap(on_intent, SettingsIntent::ReplaceBinding)),
                     ))
-                    .child(intent_button(
+                    .child(button(
                         "Cancel",
+                        ButtonKind::Secondary,
                         theme,
-                        false,
                         true,
-                        SettingsIntent::CancelRecording,
-                        &on_intent,
+                        Some(emit_tap(on_intent, SettingsIntent::CancelRecording)),
                     )),
             );
         }
     }
     if let Some((command, message)) = &model.keybinding_error {
         if *command == row.command {
-            pane = pane.child(notice(message, tone_of(theme, "caution"), theme));
+            pane = pane.child(
+                div()
+                    .px(px(14.0))
+                    .pb(px(8.0))
+                    .child(notice(message.clone(), Tone::Caution, theme)),
+            );
         }
     }
     if let Some((command, warning)) = &model.keybinding_warning {
         if *command == row.command {
-            pane = pane.child(notice(warning, tone_of(theme, "warning"), theme));
+            pane = pane.child(
+                div()
+                    .px(px(14.0))
+                    .pb(px(8.0))
+                    .child(notice(warning.clone(), Tone::Warning, theme)),
+            );
         }
     }
-    pane
+    line = line.flex_shrink_0();
+    pane.child(line)
 }
 
 fn commands_pane(model: &SettingsModel, theme: &Theme) -> Div {
-    let mut pane = div()
-        .flex()
-        .flex_col()
-        .child(pane_title(
-            "Commands",
-            "voice-control-config.json. Read-only here: edit the file or use jisuno control.",
-            theme,
-        ))
-        .child(section_header("Built in", theme));
-    for row in &model.builtin_commands {
-        pane = pane.child(command_row_view(
-            &row.say.join(", "),
-            &row.steps,
-            row.confirm,
-            theme,
-        ));
-    }
-    pane = pane.child(section_header(
-        &format!("Added by agents ({})", model.agent_commands.len()),
-        theme,
-    ));
-    if model.agent_commands.is_empty() {
-        pane = pane.child(caption("None.".into(), theme));
-    }
-    for row in &model.agent_commands {
-        pane = pane.child(command_row_view(
-            &row.say.join(", "),
-            &row.steps,
-            row.confirm,
-            theme,
-        ));
-    }
-    pane = pane.child(section_header("Workspaces", theme));
-    for window in &model.workspaces {
-        pane = pane.child(body_text(
-            format!(
-                "{} · {} · {} · {}",
-                window.workspace, window.app, window.opens, window.place
+    let builtin: Vec<Div> = if model.builtin_commands.is_empty() {
+        vec![empty_row("None.", theme)]
+    } else {
+        model
+            .builtin_commands
+            .iter()
+            .map(|row| command_row_view(&row.say.join(", "), &row.steps, row.confirm, theme))
+            .collect()
+    };
+    let agents: Vec<Div> = if model.agent_commands.is_empty() {
+        vec![empty_row("None.", theme)]
+    } else {
+        model
+            .agent_commands
+            .iter()
+            .map(|row| command_row_view(&row.say.join(", "), &row.steps, row.confirm, theme))
+            .collect()
+    };
+    let workspaces: Vec<Div> = if model.workspaces.is_empty() {
+        vec![empty_row("None.", theme)]
+    } else {
+        model
+            .workspaces
+            .iter()
+            .map(|window| {
+                tappable_row(
+                    theme,
+                    None,
+                    mono(
+                        format!(
+                            "{} · {} · {} · {}",
+                            window.workspace, window.app, window.opens, window.place
+                        ),
+                        theme,
+                    ),
+                )
+            })
+            .collect()
+    };
+    page(
+        "Commands",
+        "voice-control-config.json. Read-only here: edit the file or use jisuno control.",
+        vec![
+            section("Built in", builtin, theme),
+            section(
+                &format!("Added by agents ({})", model.agent_commands.len()),
+                agents,
+                theme,
             ),
-            theme,
-        ));
-    }
-    pane
+            section("Workspaces", workspaces, theme),
+        ],
+        theme,
+    )
 }
 
-fn section_header(text: &str, theme: &Theme) -> Div {
-    div()
-        .pt(px(10.0))
-        .text_size(px(MICRO.size))
-        .font_weight(FontWeight::MEDIUM)
-        .font_family(ui_font())
-        .text_color(rgb(theme.palette.soft))
-        .child(text.to_uppercase())
+fn empty_row(text: &str, theme: &Theme) -> Div {
+    tappable_row(theme, None, caption(text.to_string(), theme))
 }
 
 fn command_row_view(say: &str, steps: &str, confirm: bool, theme: &Theme) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .min_h(px(CARD_ROW_MIN_H))
+        .px(px(14.0))
+        .py(px(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(body(format!("\u{201c}{say}\u{201d}"), theme)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(caption(steps.to_string(), theme)),
+        );
+    if confirm {
+        row = row.child(key_cap("confirm", theme));
+    }
+    row
+}
+
+fn appearance_pane(appearance: &AppearanceModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
+    let palette = section(
+        "Palette",
+        vec![
+            card_row(
+                "Palette",
+                Some("Used when appearance is fixed."),
+                options(
+                    &[("jisuno-dark", "Dark"), ("jisuno-light", "Light")],
+                    &appearance.name,
+                    theme,
+                    "theme",
+                    "name",
+                    on_intent,
+                ),
+                theme,
+            ),
+            card_row(
+                "Appearance",
+                Some("System follows macOS. Fixed always uses the palette above."),
+                options(
+                    &[("system", "System"), ("fixed", "Fixed")],
+                    &appearance.appearance,
+                    theme,
+                    "theme",
+                    "appearance",
+                    on_intent,
+                ),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let accents = section(
+        "Accents",
+        vec![
+            card_row(
+                "Dictate accent",
+                Some("Fill for dictation. Text uses a legible variant."),
+                accent_value(&appearance.accent_dictate, theme),
+                theme,
+            ),
+            card_row(
+                "Command accent",
+                Some("Fill for voice commands."),
+                accent_value(&appearance.accent_command, theme),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    let hud = section(
+        "HUD",
+        vec![
+            card_row(
+                "HUD style",
+                Some("Island is the only style in v1."),
+                mono(appearance.hud_style.clone(), theme),
+                theme,
+            ),
+            card_row(
+                "Show latency",
+                Some("Milliseconds after the result line."),
+                toggle(
+                    appearance.show_latency,
+                    theme,
+                    Some(set_tap(
+                        on_intent,
+                        "theme",
+                        "hud.show_latency",
+                        serde_json::Value::Bool(!appearance.show_latency),
+                    )),
+                ),
+                theme,
+            ),
+        ],
+        theme,
+    );
+    page(
+        "Appearance",
+        "theme.json. Accents are fills; text uses the legible variants.",
+        vec![palette, accents, hud],
+        theme,
+    )
+}
+
+fn accent_value(hex: &str, theme: &Theme) -> Div {
+    let color = parse_hex(hex).unwrap_or(theme.palette.soft);
     div()
         .flex()
         .items_center()
         .gap(px(8.0))
-        .py(px(4.0))
-        .child(div().flex_1().child(body_text(format!("\"{say}\""), theme)))
-        .child(div().flex_1().child(mono(steps.to_string(), theme)))
-        .children(confirm.then(|| {
-            div()
-                .rounded(px(4.0))
-                .px(px(6.0))
-                .py(px(2.0))
-                .text_size(px(11.0))
-                .font_family(ui_font())
-                .text_color(rgb(theme.palette.soft))
-                .child("confirm")
-        }))
-}
-
-fn appearance_pane(appearance: &AppearanceModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .child(pane_title(
-            "Appearance",
-            "theme.json. Palette: inkuno Quiet. Accents are fills; text uses the read variants.",
-            theme,
-        ))
-        .child(field_row(
-            "Palette",
-            Some("name · quiet-light or quiet-dark. Used when appearance is fixed."),
-            theme,
-            options(
-                &[("quiet-light", "quiet-light"), ("quiet-dark", "quiet-dark")],
-                &appearance.name,
-                theme,
-                "theme",
-                "name",
-                on_intent,
-            ),
-        ))
-        .child(field_row(
-            "Appearance",
-            Some("system follows macOS; fixed uses name"),
-            theme,
-            options(
-                &[("system", "system"), ("fixed", "fixed")],
-                &appearance.appearance,
-                theme,
-                "theme",
-                "appearance",
-                on_intent,
-            ),
-        ))
-        .child(field_row(
-            "Dictate accent",
-            Some("accent_dictate · #rrggbb"),
-            theme,
-            mono(appearance.accent_dictate.clone(), theme),
-        ))
-        .child(field_row(
-            "Command accent",
-            Some("accent_command · #rrggbb"),
-            theme,
-            mono(appearance.accent_command.clone(), theme),
-        ))
-        .child(field_row(
-            "HUD style",
-            Some("hud.style · the only value in v1"),
-            theme,
-            mono(appearance.hud_style.clone(), theme),
-        ))
-        .child(field_row(
-            "Show latency in HUD",
-            Some("hud.show_latency · ms after the result line"),
-            theme,
-            toggle(
-                appearance.show_latency,
-                theme,
-                "theme",
-                "hud.show_latency",
-                on_intent,
-            ),
-        ))
+        .child(swatch(color))
+        .child(mono(hex.to_string(), theme))
 }
 
 fn performance_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut pane = div().flex().flex_col()
-        .child(pane_title("Performance", "Targets from jisuno.md §6 and §6.1. Measured values come from jisuno-bench on the reference Mac.", theme));
-    pane = pane.child(perf_table(&model.perf, theme));
-    pane = pane.child(caption(
-        "Reference machine: MacBook Air M1, 8 GB, macOS 27.3. Numbers are recorded, not gated."
-            .into(),
+    let mut rows = vec![div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(8.0))
+        .child(div().w(px(300.0)).child(group_label("Metric", theme)))
+        .child(div().w(px(130.0)).child(group_label("Target", theme)))
+        .child(div().flex_1().child(group_label("Measured", theme)))];
+    for row in &model.perf {
+        rows.push(perf_row(row, theme));
+    }
+    let running = model.bench_running;
+    page(
+        "Performance",
+        "Targets from jisuno.md §6 and §6.1. Measured values come from jisuno-bench on the reference Mac.",
+        vec![
+            section("Targets", rows, theme),
+            caption(
+                "Reference machine: MacBook Air M1, 8 GB, macOS 27.3. Numbers are recorded, not gated.",
+                theme,
+            ),
+            section(
+                "Benchmark",
+                vec![card_row(
+                    "Run jisuno-bench",
+                    Some("Measures the rows above on this Mac. Nothing is simulated."),
+                    button(
+                        if running { "Measuring…" } else { "Run benchmark" },
+                        ButtonKind::Secondary,
+                        theme,
+                        !running,
+                        (!running).then(|| emit_tap(on_intent, SettingsIntent::RunBench)),
+                    ),
+                    theme,
+                )],
+                theme,
+            ),
+        ],
         theme,
-    ));
-    pane.child(div().py(px(6.0)).child(intent_button(
-        if model.bench_running {
-            "Measuring…"
-        } else {
-            "Run benchmark"
-        },
-        theme,
-        false,
-        !model.bench_running,
-        SettingsIntent::RunBench,
-        on_intent,
-    )))
+    )
 }
 
-fn perf_table(rows: &[PerfRow], theme: &Theme) -> Div {
-    let mut table = div().flex().flex_col().py(px(6.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(div().w(px(340.0)).child(section_header("Metric", theme)))
-            .child(div().w(px(110.0)).child(section_header("Target", theme)))
-            .child(div().flex_1().child(section_header("Measured", theme))),
-    );
-    for row in rows {
-        table = table.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .py(px(3.0))
-                .child(
-                    div()
-                        .w(px(340.0))
-                        .child(body_text(row.metric.to_string(), theme)),
-                )
-                .child(
-                    div()
-                        .w(px(110.0))
-                        .child(mono(row.target.to_string(), theme)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(caption(row.measured_display().to_string(), theme)),
-                ),
-        );
+fn perf_row(row: &PerfRow, theme: &Theme) -> Div {
+    let measured = row.measured.is_some();
+    let mut measured_text = caption(row.measured_display().to_string(), theme);
+    if measured {
+        measured_text = div()
+            .text_size(px(BODY.size))
+            .font_family(ui_font())
+            .text_color(rgb(theme.palette.text))
+            .child(row.measured_display().to_string());
     }
-    table
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(14.0))
+        .py(px(7.0))
+        .child(div().w(px(300.0)).child(body(row.metric.to_string(), theme)))
+        .child(div().w(px(130.0)).child(mono(row.target.to_string(), theme)))
+        .child(div().flex_1().child(measured_text))
 }
 
 fn files_pane(files: &[FileRow], theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut pane = div().flex().flex_col()
-        .child(pane_title("Files", "Files are the settings. Open one in your editor, or copy its last error. Folder: ~/.config/jisuno/", theme));
-    for file in files {
-        let error = file.error.is_some();
-        pane = pane.child(
-            div()
+    let rows: Vec<Div> = files
+        .iter()
+        .map(|file| {
+            let error = file.error.is_some();
+            let tone = if error { Tone::Caution } else { Tone::Ok };
+            let mut row = div()
                 .flex()
-                .items_center()
-                .gap(px(10.0))
-                .py(px(4.0))
-                .child(div().w(px(220.0)).child(mono(file.name.to_string(), theme)))
-                .child(div().flex_1().child(caption(file.path.clone(), theme)))
+                .flex_col()
+                .gap(px(6.0))
+                .px(px(14.0))
+                .py(px(10.0))
                 .child(
                     div()
-                        .text_size(px(BODY.size))
-                        .font_family(ui_font())
-                        .text_color(rgb(tone_of(theme, if error { "caution" } else { "ok" })))
-                        .child(file.status()),
-                ),
-        );
-        if let Some(message) = &file.error {
-            pane = pane.child(notice(message, tone_of(theme, "caution"), theme));
-        }
-        let name = file.name;
-        pane = pane.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(6.0))
-                .py(px(2.0))
-                .child(intent_button(
-                    "Open file",
-                    theme,
-                    false,
-                    true,
-                    SettingsIntent::OpenFile(name),
-                    on_intent,
-                ))
-                .child(intent_button(
-                    "Copy error",
-                    theme,
-                    false,
-                    error,
-                    SettingsIntent::CopyError(name),
-                    on_intent,
-                )),
-        );
-    }
-    pane
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(mono(file.name.to_string(), theme))
+                                .child(caption(file.path.clone(), theme)),
+                        )
+                        .child(badge(file.status(), tone, theme))
+                        .child(button(
+                            "Open",
+                            ButtonKind::Secondary,
+                            theme,
+                            true,
+                            Some(emit_tap(on_intent, SettingsIntent::OpenFile(file.name))),
+                        ))
+                        .child(button(
+                            "Copy error",
+                            ButtonKind::Secondary,
+                            theme,
+                            error,
+                            error.then(|| emit_tap(on_intent, SettingsIntent::CopyError(file.name))),
+                        )),
+                );
+            if let Some(message) = &file.error {
+                row = row.child(notice(message.clone(), Tone::Caution, theme));
+            }
+            row
+        })
+        .collect();
+    page(
+        "Files",
+        "Files are the settings. Open one in your editor, or copy its last error.",
+        vec![
+            section("Config files", rows, theme),
+            caption("Folder: ~/.config/jisuno/", theme),
+        ],
+        theme,
+    )
 }

@@ -214,7 +214,7 @@ file at once (atomic write, hot reload, `keybindings.md` §9); an error shows th
 | Model | `settings.json` | Model (`model`): v3 default, v2 optional; state line; Download / Warm now / Unload now; Load (`model_load`: On demand, At login); Unload after idle (`unload_after_idle_min`, 10, 0 = never); Language (`language`) | one model is in memory at a time; switching unloads the current one |
 | Keybindings | `keybindings.json` | the nine commands of `keybindings.md` §10: key, when, hold, `Set to default` | §5.1 |
 | Commands | `voice-control-config.json` | built-in commands; commands added by agents (`"agent": true`) under their own heading; workspaces | read-only: edit the file or use `jisuno control` |
-| Appearance | `theme.json` | Palette (`name`: `quiet-light`, `quiet-dark`); Appearance (`appearance`: `system`, `fixed`); Dictate accent (`accent_dictate`), Command accent (`accent_command`), both `#rrggbb`; HUD style (`hud.style`, `island`, the only value in v1); Show latency (`hud.show_latency`) | key table in `docs/user/src/config-files.md`; `appearance` as §12 |
+| Appearance | `theme.json` | Palette (`name`: `jisuno-light`, `jisuno-dark`); Appearance (`appearance`: `system`, `fixed`); Dictate accent (`accent_dictate`), Command accent (`accent_command`), both `#rrggbb`; HUD style (`hud.style`, `island`, the only value in v1); Show latency (`hud.show_latency`) | key table in `docs/user/src/config-files.md`; `appearance` as §12 |
 | Performance | none (reads `~/Library/Caches/jisuno/bench/*.json`) | table in §5.2 | `Run benchmark` runs the bundled `jisuno-bench --json` |
 | Files | all four | one row per file: name, path under `~/.config/jisuno/`, `OK` or `Error`, `Open file`, `Copy error` (enabled on error); `schemas/` folder row | the error copy is the §8 message |
 
@@ -323,7 +323,7 @@ desktop and its windows.
 |--|--|--|--|--|
 | 1 | Secure input copy | `jisuno.md` §10.7: `Secure input on: keys paused` | `keybindings.md` §8: `Secure input on (<app>) · keys paused` | Resolved: `Secure input on (<app>) · keys paused` everywhere (round 6, item 5) |
 | 2 | `partial_interval_ms` | v2 prototype | not in `jisuno.md` §4 | Resolved: not shown; not in the file list (round 6, item 9) |
-| 3 | Theme names | `voice-control.md` §2 examples: `quiet-dark`, `quiet-light` | inkuno: `Dark`, `Light` (and `Quiet Dark` legacy) | Resolved: `quiet-dark`, `quiet-light` (round 6, item 9) |
+| 3 | Theme names | `voice-control.md` §2 examples: `jisuno-dark`, `jisuno-light` | inkuno: `Dark`, `Light` (and `Quiet Dark` legacy) | Resolved: `jisuno-dark`, `jisuno-light` (round 6, item 9) |
 | 4 | Whisper | prototypes v1, v2 list `whisper-small-en` | `jisuno.md` §10.2: whisper dropped | Resolved: dropped (round 6, item 9) |
 | 5 | `launch_at_login` | `jisuno.md` §4: "login item" | (no key name) | Resolved: `login_item`, as in `settings.schema.json` (round 6, item 6) |
 | 6 | Performance targets | v2 prototype: cold load ≤ 1.5 s; memory warm < 1 GB, unloaded < 60 MB | `jisuno.md` §6, §6.1: no such targets | Resolved: targets added to `jisuno.md` §6.1 and §5.2 here (round 6, item 3); warm memory raised to < 1.2 GB (round 9) |
@@ -340,7 +340,7 @@ All accepted as written (round 6, item 9), except fonts (round 6, item 2).
 - `cursor` HUD position is the mouse pointer, not the text caret.
 - First run is detected by a missing `~/.config/jisuno/settings.json`.
 - Mic does not open when the model is missing or no mic is present; the HUD says so after the 150 ms hold.
-- `theme.json` `appearance`: `system` follows macOS; `fixed` uses `name`. Theme names `quiet-light`, `quiet-dark`.
+- `theme.json` `appearance`: `system` follows macOS; `fixed` uses `name`. Theme names `jisuno-light`, `jisuno-dark`.
 - With `hud: off`, failures show only in the popover and icon badge; no HUD line.
 - Recent rows copy on click. Recent holds commands too, tagged `failed` when a step fails.
 - Popover shows model and permissions and no workspace starter (v2 had one; the brief does not list it).

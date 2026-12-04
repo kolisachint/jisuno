@@ -30,19 +30,20 @@ use jisuno_ui::hud_model::all_samples;
 use jisuno_ui::hud_view::{hud_island, load_system_fonts};
 use jisuno_ui::popover_model::PopoverModel;
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
-use jisuno_ui::settings_model::{Pane, SettingsModel};
+use jisuno_ui::settings_model::{ModelId, Pane, SettingsModel};
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
 use jisuno_ui::tokens::{
-    Theme, HUD_MAX_W, POPOVER_W, SETTINGS_H, SETTINGS_W, WELCOME_H, WELCOME_W,
+    Theme, HUD_WINDOW_H, HUD_WINDOW_W, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W, WELCOME_H,
+    WELCOME_W,
 };
 use jisuno_ui::welcome_model::WelcomeModel;
 use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 
 /// The HUD window size, as `hud_window::HUD_WINDOW_SIZE` (that module is
-/// macOS-only, so the height is repeated here).
-const HUD_SIZE: (f32, f32) = (HUD_MAX_W, 190.0);
-const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 560.0);
-const SETTINGS_SIZE: (f32, f32) = (SETTINGS_W, SETTINGS_H);
+/// macOS-only, so the tokens are used directly).
+const HUD_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
+const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 900.0);
+const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WINDOW_W, SETTINGS_WINDOW_H);
 const WELCOME_SIZE: (f32, f32) = (WELCOME_W, WELCOME_H);
 
 /// A render root that calls a draw closure each frame.
@@ -197,6 +198,21 @@ fn main() -> Result<()> {
                 })
             })?;
         }
+    }
+
+    // Model pane with the streaming model selected: the latency card shows.
+    for (palette, theme) in palettes() {
+        let mut model = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8);
+        model.pane = Pane::Model;
+        let path = dir.join(format!("settings-model-streaming-{palette}.png"));
+        snap(&mut cx, &path, SETTINGS_SIZE, move |_, cx| {
+            cx.new(|_| {
+                Scene::new(move || {
+                    let emit: SettingsEmit = Rc::new(|_, _, _| {});
+                    ground(theme.palette.ground, settings_view(&model, &theme, emit))
+                })
+            })
+        })?;
     }
 
     let welcomes = [

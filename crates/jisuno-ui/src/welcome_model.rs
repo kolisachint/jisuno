@@ -49,6 +49,18 @@ pub const PERMISSIONS: [PermissionKind; 3] = [
     PermissionKind::InputMonitoring,
 ];
 
+/// The hold key the Welcome "Try it" step names (the default dictation key).
+pub const TRY_IT_KEY: &str = "Right ⌥";
+
+/// The "Try it" step copy: the instruction, split so the key can be drawn as a key cap.
+pub const TRY_IT_LEAD: &str = "Hold";
+pub const TRY_IT_TAIL: &str = "and speak";
+
+/// The "Try it" step's plain-text line, for tests and tooltips.
+pub fn try_it_line() -> String {
+    format!("{TRY_IT_LEAD} {TRY_IT_KEY} {TRY_IT_TAIL}")
+}
+
 /// The speech-model download: Parakeet TDT 0.6B v3, int8, about 650 MB (§6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadProgress {
@@ -191,6 +203,12 @@ mod tests {
         ready.allowed = [true, true, true];
         assert!(ready.can_start());
         assert_eq!(ready.start_hint(), None);
+    }
+
+    #[test]
+    fn try_it_step_names_the_default_key() {
+        assert_eq!(try_it_line(), "Hold Right ⌥ and speak");
+        assert_eq!(TRY_IT_KEY, "Right ⌥");
     }
 
     #[test]

@@ -17,6 +17,7 @@ use std::time::Duration;
 use anyhow::{anyhow, Context};
 
 use super::frame::*;
+use crate::transcribe::Hypothesis;
 
 /// Error when the helper child is gone. Check with
 /// [`is_crashed`] to tell it apart from timeouts and worker-reported
@@ -37,12 +38,12 @@ pub fn is_crashed(err: &anyhow::Error) -> bool {
     err.downcast_ref::<WorkerCrashed>().is_some()
 }
 
-type TextWaiter = mpsc::Sender<Result<String, String>>;
+type HypWaiter = mpsc::Sender<Result<Hypothesis, String>>;
 
 #[derive(Default)]
 struct Pending {
-    finish: HashMap<u64, TextWaiter>,
-    partial: HashMap<u64, TextWaiter>,
+    finish: HashMap<u64, HypWaiter>,
+    partial: HashMap<u64, HypWaiter>,
     load: Option<mpsc::Sender<Result<u64, String>>>,
     status: Option<mpsc::Sender<String>>,
     pong: Option<mpsc::Sender<()>>,
@@ -116,8 +117,9 @@ impl AsrWorker {
         }
     }
 
-    /// Load `model_id` in the child; returns load milliseconds.
-    pub fn load(&self, model_id: &str, timeout: Duration) -> anyhow::Result<u64> {
+    /// Load `model` in the child (a `ModelRef` string: `id` or `id@<ms>`);
+    /// returns load milliseconds.
+    pub fn load(&self, model: &str, timeout: Duration) -> anyhow::Result<u64> {
         self.check_alive()?;
         let (tx, rx) = mpsc::channel::<Result<u64, String>>();
         {
@@ -127,7 +129,7 @@ impl AsrWorker {
             }
             p.load = Some(tx);
         }
-        self.send(REQ_LOAD, model_id.as_bytes())?;
+        self.send(REQ_LOAD, model.as_bytes())?;
         match rx.recv_timeout(timeout) {
             Ok(Ok(ms)) => Ok(ms),
             Ok(Err(msg)) => Err(anyhow!("worker failed to load model: {msg}")),
@@ -149,14 +151,14 @@ impl AsrWorker {
         self.send(REQ_PUSH, &encode_push(id, samples))
     }
 
-    /// End utterance `id` and wait for its transcript.
-    pub fn finish(&self, id: u64, timeout: Duration) -> anyhow::Result<String> {
+    /// End utterance `id` and wait for its hypothesis.
+    pub fn finish(&self, id: u64, timeout: Duration) -> anyhow::Result<Hypothesis> {
         self.check_alive()?;
         let rx = self.register(&mut |p, tx| {
             p.finish.insert(id, tx);
         });
         self.send(REQ_FINISH, &encode_id(id))?;
-        self.wait_text(rx, timeout, "FINISH")
+        self.wait_hypothesis(rx, timeout, "FINISH")
     }
 
     /// Drop utterance `id` without decoding. A pending `finish` for `id`
@@ -173,25 +175,25 @@ impl AsrWorker {
         self.send(REQ_CANCEL, &encode_id(id))
     }
 
-    /// Decode the audio-so-far of utterance `id` without ending it.
-    pub fn partial(&self, id: u64, timeout: Duration) -> anyhow::Result<String> {
+    /// Finished segments of utterance `id` so far, without ending it.
+    pub fn partial(&self, id: u64, timeout: Duration) -> anyhow::Result<Hypothesis> {
         self.check_alive()?;
         let rx = self.register(&mut |p, tx| {
             p.partial.insert(id, tx);
         });
         self.send(REQ_PARTIAL, &encode_id(id))?;
-        self.wait_text(rx, timeout, "PARTIAL")
+        self.wait_hypothesis(rx, timeout, "PARTIAL")
     }
 
     /// One-shot transcription without an utterance. Id 0 is reserved for
     /// this path; do not `begin(0)`.
-    pub fn transcribe(&self, samples: &[f32], timeout: Duration) -> anyhow::Result<String> {
+    pub fn transcribe(&self, samples: &[f32], timeout: Duration) -> anyhow::Result<Hypothesis> {
         self.check_alive()?;
         let rx = self.register(&mut |p, tx| {
             p.finish.insert(0, tx);
         });
         self.send(REQ_TRANSCRIBE, &encode_samples(samples))?;
-        self.wait_text(rx, timeout, "TRANSCRIBE")
+        self.wait_hypothesis(rx, timeout, "TRANSCRIBE")
     }
 
     /// Ask the child for its `STATUS_REPLY` JSON (`state`/`model`/`rss_mb`).
@@ -276,9 +278,9 @@ impl AsrWorker {
 
     fn register(
         &self,
-        slot: &mut dyn FnMut(&mut Pending, TextWaiter),
-    ) -> mpsc::Receiver<Result<String, String>> {
-        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        slot: &mut dyn FnMut(&mut Pending, HypWaiter),
+    ) -> mpsc::Receiver<Result<Hypothesis, String>> {
+        let (tx, rx) = mpsc::channel::<Result<Hypothesis, String>>();
         slot(
             &mut self.pending.lock().expect("pending mutex poisoned"),
             tx,
@@ -286,14 +288,14 @@ impl AsrWorker {
         rx
     }
 
-    fn wait_text(
+    fn wait_hypothesis(
         &self,
-        rx: mpsc::Receiver<Result<String, String>>,
+        rx: mpsc::Receiver<Result<Hypothesis, String>>,
         timeout: Duration,
         what: &str,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Hypothesis> {
         match rx.recv_timeout(timeout) {
-            Ok(Ok(text)) => Ok(text),
+            Ok(Ok(hyp)) => Ok(hyp),
             Ok(Err(msg)) => Err(anyhow!("worker {what} failed: {msg}")),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(self.timeout_or_crash(what)),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(WorkerCrashed.into()),
@@ -352,16 +354,16 @@ fn reader_loop(stdout: impl std::io::Read, pending: Arc<Mutex<Pending>>) {
         let mut p = pending.lock().expect("pending mutex poisoned");
         match msg {
             REP_FINAL => {
-                if let Ok((id, text)) = decode_id_text(&payload) {
+                if let Ok((id, hyp)) = decode_hypothesis(&payload) {
                     if let Some(tx) = p.finish.remove(&id) {
-                        let _ = tx.send(Ok(text));
+                        let _ = tx.send(Ok(hyp));
                     }
                 }
             }
             REP_PARTIAL => {
-                if let Ok((id, text)) = decode_id_text(&payload) {
+                if let Ok((id, hyp)) = decode_hypothesis(&payload) {
                     if let Some(tx) = p.partial.remove(&id) {
-                        let _ = tx.send(Ok(text));
+                        let _ = tx.send(Ok(hyp));
                     }
                 }
             }

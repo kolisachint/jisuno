@@ -72,8 +72,8 @@ $ jisuno control list
 id          phrases         steps
 menu        open jisuno     jisuno.menu
 settings    open settings   jisuno.settings
-dark        dark mode       theme.set quiet-dark
-light       light mode      theme.set quiet-light
+dark        dark mode       theme.set jisuno-dark
+light       light mode      theme.set jisuno-light
 warm        warm up         model.warm
 mail        open mail       app.open Mail
 clean       clean build     shell.run cargo clean

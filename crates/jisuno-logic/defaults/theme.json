@@ -1,6 +1,6 @@
 {
   "$schema": "./schemas/theme.schema.json",
-  "name": "quiet-light",
+  "name": "jisuno-dark",
   "appearance": "system",
   "accent_dictate": "#3a85f7",
   "accent_command": "#e39b17",

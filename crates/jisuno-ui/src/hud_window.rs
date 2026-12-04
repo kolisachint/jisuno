@@ -20,12 +20,15 @@ use objc2_app_kit::NSView;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::hud_view::HudView;
-use crate::{hud_model::HudState, tokens::HUD_MAX_W};
+use crate::{
+    hud_model::HudState,
+    tokens::{HUD_WINDOW_H, HUD_WINDOW_W},
+};
 
-/// Fixed HUD window size in points: the island max width (§1.3) and room
-/// for the mode row plus two detail lines. The island draws top-left;
-/// transparent margins show the desktop through.
-pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_MAX_W, 190.0);
+/// Fixed HUD window size in points: the pill's max width plus room for the
+/// glow, and the row plus two lines of live text. The pill draws at the top,
+/// centred; transparent margins show the desktop through.
+pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
 
 /// Open the HUD window at `origin` (GPUI global points, e.g. from
 /// `jisuno_platform::hud_placement::hud_origin`) showing `state`.

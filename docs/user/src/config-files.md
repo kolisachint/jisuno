@@ -49,6 +49,7 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 | `dictation_limit_s` | integer, 10 to 600 | `120` | Longest dictation in seconds, hands-free included. At the cap Jisuno transcribes as if released. |
 | `hands_free_silence_ms` | integer, 200 to 5000 | `500` | Silence in milliseconds that ends a hands-free session. |
 | `partials` | boolean | `true` | Show live partial text in the HUD while you speak. Also in Settings → General. |
+| `hud_confidence` | boolean | `true` | Show the confidence badge (for example `98%`) in the HUD. Words below the medium band are underlined in live text. Also in Settings → General. |
 | `insert` | enum | `paste` | `paste` (with clipboard save and restore) or `type` (key events). |
 | `insert_type_apps` | array of bundle IDs | `[]` | Apps that always get typed text instead of paste. |
 | `restore_clipboard` | boolean | `true` | Restore the clipboard after a paste. |
@@ -98,7 +99,7 @@ through `jisuno control`. See [Agents](agents.md).
 ```json
 {
   "$schema": "./schemas/theme.schema.json",
-  "name": "quiet-light",
+  "name": "jisuno-light",
   "appearance": "system",
   "accent_dictate": "#3a85f7",
   "accent_command": "#e39b17",
@@ -109,7 +110,7 @@ through `jisuno control`. See [Agents](agents.md).
 | Key | Type | Default | Values and meaning |
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
-| `name` | enum | `quiet-light` | `quiet-light` or `quiet-dark`. The palette, used when `appearance` is `fixed`. |
+| `name` | enum | `jisuno-light` | `jisuno-light` or `jisuno-dark`. The palette, used when `appearance` is `fixed`. |
 | `appearance` | enum | `system` | `system` follows macOS light and dark. `fixed` always uses `name`. |
 | `accent_dictate` | string, `#rrggbb` | `#3a85f7` | Dictation accent, lowercase hex, for example `#3a85f7`. |
 | `accent_command` | string, `#rrggbb` | `#e39b17` | Command accent, lowercase hex, for example `#e39b17`. |

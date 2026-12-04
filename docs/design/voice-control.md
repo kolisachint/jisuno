@@ -33,8 +33,8 @@ Comments are annotations, not part of the file.
     {"id": "send", "say": ["send it"], "steps": [{"do": "ax.press", "app": "focused", "role": "AXButton", "name": "Send"}]},
     {"id": "clean", "say": ["clean build"], "confirm": true, "steps": [{"do": "shell.run", "cmd": "cargo clean"}]},
     // ^ shell.run requires "confirm": true, rejected otherwise (§7).
-    {"id": "dark", "say": ["dark mode"], "steps": [{"do": "theme.set", "theme": "quiet-dark"}]},
-    {"id": "light", "say": ["light mode"], "steps": [{"do": "theme.set", "theme": "quiet-light"}]},
+    {"id": "dark", "say": ["dark mode"], "steps": [{"do": "theme.set", "theme": "jisuno-dark"}]},
+    {"id": "light", "say": ["light mode"], "steps": [{"do": "theme.set", "theme": "jisuno-light"}]},
     {"id": "reply", "say": ["reply"], "when": {"app": ["com.apple.mail"]},
      "steps": [{"do": "ax.press", "app": "focused", "role": "AXButton", "name": "Reply"}]},
     // ^ "when": only matches while Mail is frontmost. Filtering happens before matching (§5).

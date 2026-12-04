@@ -83,16 +83,25 @@ pub(crate) enum FromWorker {
         gen: u64,
         err: String,
     },
+    // The confidence fields are plumbed for the HUD (a later step); no
+    // reader yet.
+    #[allow(dead_code)]
     Partial {
         stream: u64,
         text: String,
+        confidence: Option<f32>,
+        word_confidence: Vec<f32>,
     },
     PartialFailed {
         stream: u64,
     },
+    // Confidence fields: see `Partial`.
+    #[allow(dead_code)]
     Transcript {
         id: u64,
         text: String,
+        confidence: Option<f32>,
+        word_confidence: Vec<f32>,
         decode_ms: u64,
         child_rss_mb: u64,
     },
@@ -171,8 +180,13 @@ pub(crate) fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWor
                 }
                 if let Some(worker) = engine.worker.as_ref() {
                     match worker.partial(stream, PARTIAL_TIMEOUT) {
-                        Ok(text) => {
-                            let _ = tx.send(FromWorker::Partial { stream, text });
+                        Ok(hyp) => {
+                            let _ = tx.send(FromWorker::Partial {
+                                stream,
+                                text: hyp.text,
+                                confidence: hyp.confidence,
+                                word_confidence: hyp.word_confidence,
+                            });
                         }
                         Err(e) if is_crashed(&e) => {
                             crashed(&mut engine, &tx, format!("{e:#}"));
@@ -293,9 +307,11 @@ fn do_finish(
         // Key-up budget: 10 s plus the streamed clip length.
         let timeout = Duration::from_secs(10 + samples.div_ceil(16_000) as u64);
         match worker.finish(stream, timeout) {
-            Ok(text) => send(FromWorker::Transcript {
+            Ok(hyp) => send(FromWorker::Transcript {
                 id: reply,
-                text,
+                text: hyp.text,
+                confidence: hyp.confidence,
+                word_confidence: hyp.word_confidence,
                 decode_ms: started.elapsed().as_millis() as u64,
                 child_rss_mb: child_rss(worker),
             }),
@@ -330,9 +346,11 @@ fn do_finish(
     };
     let timeout = Duration::from_secs(10 + pcm.len().div_ceil(16_000) as u64);
     match worker.transcribe(&pcm, timeout) {
-        Ok(text) => send(FromWorker::Transcript {
+        Ok(hyp) => send(FromWorker::Transcript {
             id: reply,
-            text,
+            text: hyp.text,
+            confidence: hyp.confidence,
+            word_confidence: hyp.word_confidence,
             decode_ms: started.elapsed().as_millis() as u64,
             child_rss_mb: child_rss(worker),
         }),

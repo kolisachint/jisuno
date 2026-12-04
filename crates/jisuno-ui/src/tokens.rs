@@ -254,6 +254,33 @@ pub const HUD_CURSOR_GAP: f32 = 24.0;
 pub const HUD_BAR_H: f32 = 3.0;
 pub const HUD_SPINNER: f32 = 12.0;
 
+/// HUD pill geometry (spec A): a capsule, 52 pt row or 44 pt chip, radius
+/// half the height; the live-text area below a row uses radius 22.
+pub const HUD_PILL_MIN_W: f32 = 240.0;
+pub const HUD_ROW_H: f32 = 52.0;
+pub const HUD_CHIP_H: f32 = 44.0;
+pub const HUD_PILL_PAD_L: f32 = 8.0;
+pub const HUD_PILL_PAD_R: f32 = 14.0;
+pub const HUD_TEXT_RADIUS: f32 = 22.0;
+/// The pill hangs this far below the notch or menu bar.
+pub const HUD_PILL_TOP_GAP: f32 = 8.0;
+pub const HUD_ORB: f32 = 36.0;
+pub const HUD_CHIP_ORB: f32 = 28.0;
+pub const HUD_WAVE_BAR_W: f32 = 3.0;
+pub const HUD_WAVE_GAP: f32 = 3.0;
+pub const HUD_BADGE_H: f32 = 22.0;
+pub const HUD_CONTROL: f32 = 28.0;
+/// The load bar sits along the bottom of the pill, inset from the sides.
+pub const HUD_LOAD_INSET: f32 = 18.0;
+pub const HUD_LOAD_BOTTOM: f32 = 5.0;
+/// Shadow: a soft drop (0, 8, 24) at black 45 %, then the state glow (blur 22).
+pub const HUD_SHADOW_ALPHA: f32 = 0.45;
+pub const HUD_GLOW_BLUR: f32 = 22.0;
+/// The HUD window: the pill's max width plus room for the glow, and two
+/// lines of live text under the row.
+pub const HUD_WINDOW_W: f32 = 600.0;
+pub const HUD_WINDOW_H: f32 = 200.0;
+
 /// Radii (§1.3).
 pub const RADIUS_KBD: f32 = 4.0;
 pub const RADIUS_CONTROL: f32 = 6.0;
@@ -388,7 +415,7 @@ pub struct ThemeJson {
 impl Default for ThemeJson {
     fn default() -> Self {
         Self {
-            name: "quiet-light".into(),
+            name: "jisuno-dark".into(),
             appearance: "system".into(),
             accent_dictate: "#3a85f7".into(),
             accent_command: "#e39b17".into(),
@@ -429,8 +456,8 @@ impl ThemeJson {
             }
         };
         if let Some(name) = get_str("name")? {
-            if !matches!(name.as_str(), "quiet-light" | "quiet-dark") {
-                return Err(anyhow!("theme: name must be quiet-light or quiet-dark"));
+            if !matches!(name.as_str(), "jisuno-light" | "jisuno-dark") {
+                return Err(anyhow!("theme: name must be jisuno-light or jisuno-dark"));
             }
             out.name = name;
         }
@@ -532,7 +559,7 @@ impl Theme {
     pub fn from_theme_json(value: &serde_json::Value, system_dark: bool) -> Result<Self> {
         let doc = ThemeJson::from_value(value)?;
         let dark = match doc.appearance.as_str() {
-            "fixed" => doc.name == "quiet-dark",
+            "fixed" => doc.name == "jisuno-dark",
             _ => system_dark,
         };
         let mut theme = if dark {
@@ -570,23 +597,53 @@ pub fn format_countdown(ms_left: u64) -> String {
     format!("{}:{:02} left", secs / 60, secs % 60)
 }
 
+/// Settings, popover and Welcome components (cards, rows, controls). Sizes only.
+pub const CARD_RADIUS: f32 = 12.0;
+pub const CARD_ROW_PAD_X: f32 = 14.0;
+pub const CARD_ROW_PAD_Y: f32 = 10.0;
+pub const CARD_ROW_MIN_H: f32 = 44.0;
+pub const SIDEBAR_ITEM_H: f32 = 32.0;
+pub const SIDEBAR_HEADER_ORB: f32 = 28.0;
+pub const TOGGLE_W: f32 = 36.0;
+pub const TOGGLE_H: f32 = 20.0;
+pub const BADGE_H: f32 = 20.0;
+pub const SECTION_GAP: f32 = 16.0;
+pub const POPOVER_ORB: f32 = 22.0;
+/// Settings window per `spec-ui.md` B: 860 x 580, sidebar 208, 28 pt padding.
+pub const SETTINGS_WINDOW_W: f32 = 860.0;
+pub const SETTINGS_WINDOW_H: f32 = 580.0;
+pub const SETTINGS_NAV_W: f32 = 208.0;
+pub const SETTINGS_BODY_PAD: f32 = 28.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn quiet_palettes_match_the_spec_table() {
+    fn palettes_match_the_spec_table() {
         assert_eq!(QUIET_LIGHT.bg, 0xffffff);
-        assert_eq!(QUIET_LIGHT.ground, 0xeff0f1);
-        assert_eq!(QUIET_LIGHT.text, 0x1f2225);
-        assert_eq!(QUIET_LIGHT.soft, 0x686a6c);
-        assert_eq!(QUIET_DARK.bg, 0x1c1c1e);
-        assert_eq!(QUIET_DARK.ground, 0x141517);
-        assert_eq!(QUIET_DARK.text, 0xe6e6e6);
-        assert_eq!(HUD_TOKENS.bg, 0x0b0b0c);
-        assert_eq!(HUD_TOKENS.dictate, 0x7faffa);
-        assert_eq!(HUD_TOKENS.command, 0xe8a01c);
-        assert_eq!((DICTATE_FILL, COMMAND_FILL), (0x3a85f7, 0xe39b17));
+        assert_eq!(QUIET_LIGHT.ground, 0xf3f1f9);
+        assert_eq!(QUIET_LIGHT.text, 0x1c1a26);
+        assert_eq!(QUIET_LIGHT.soft, 0x625d73);
+        assert_eq!(QUIET_DARK.bg, 0x15131f);
+        assert_eq!(QUIET_DARK.ground, 0x0f0d18);
+        assert_eq!(QUIET_DARK.text, 0xece9f5);
+        assert_eq!(HUD_TOKENS.bg, 0x141122);
+        assert_eq!(HUD_TOKENS.dictate, 0xa78bfa);
+        assert_eq!(HUD_TOKENS.command, 0x22d3ee);
+        assert_eq!((DICTATE_FILL, COMMAND_FILL), (0x8b5cf6, 0x06b6d4));
+    }
+
+    #[test]
+    fn body_text_stays_legible() {
+        for p in [QUIET_LIGHT, QUIET_DARK] {
+            assert!(contrast(p.text, p.bg) >= 7.0);
+            assert!(contrast(p.soft, p.bg) >= 4.5, "soft {:06x}", p.soft);
+            assert!(contrast(p.soft, p.panel) >= 4.5);
+        }
+        for c in [HUD_TOKENS.text, HUD_TOKENS.soft, HUD_TOKENS.dictate, HUD_TOKENS.ok] {
+            assert!(contrast(c, HUD_TOKENS.bg) >= 4.5, "hud {c:06x}");
+        }
     }
 
     #[test]
@@ -636,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn theme_json_defaults_match_quiet_light() {
+    fn theme_json_defaults_follow_the_system_appearance() {
         let theme = Theme::from_theme_json(&serde_json::json!({}), false).unwrap();
         assert_eq!(theme, Theme::quiet_light());
     }
@@ -644,7 +701,7 @@ mod tests {
     #[test]
     fn theme_json_fixed_dark_and_system_follow() {
         let dark = Theme::from_theme_json(
-            &serde_json::json!({"name": "quiet-dark", "appearance": "fixed"}),
+            &serde_json::json!({"name": "jisuno-dark", "appearance": "fixed"}),
             false,
         )
         .unwrap();

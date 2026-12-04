@@ -52,6 +52,11 @@
       "description": "Show live partial transcripts in the HUD.",
       "default": true
     },
+    "hud_confidence": {
+      "type": "boolean",
+      "description": "Show the confidence badge (98%) in the HUD and mark low-confidence words in live text.",
+      "default": true
+    },
     "insert": {
       "type": "string",
       "description": "How text is inserted: paste (with clipboard save/restore) or type (synthetic key events; fallback when the clipboard write fails).",

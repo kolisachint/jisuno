@@ -213,8 +213,8 @@ const cfg={
       {"say":["start working"],"do":"workspace.open","args":"work"},
       {"say":["stop working"],"do":"workspace.close","args":"work"},
       {"say":["focus terminal"],"do":"window.focus","args":"terminal"},
-      {"say":["dark mode"],"do":"theme.set","args":"quiet-dark"},
-      {"say":["light mode"],"do":"theme.set","args":"quiet-light"}
+      {"say":["dark mode"],"do":"theme.set","args":"jisuno-dark"},
+      {"say":["light mode"],"do":"theme.set","args":"jisuno-light"}
     ],
     "workspaces":{
       "work":[
@@ -232,7 +232,7 @@ const cfg={
     {"key":"ctrl+option+,","command":"jisuno.settings"}
   ],
   'theme.json':{
-    "name":"quiet-light",
+    "name":"jisuno-light",
     "appearance":"system",
     "accent_dictate":"#3a85f7",
     "accent_command":"#e39b17",
@@ -394,7 +394,7 @@ const PAGES={
  Workspaces:()=>`<h3>Workspaces</h3><p class="small">"start working" opens each window in its own OS window and tiles it. Needs Accessibility permission.</p>
   ${Object.entries(cfg['settings.json'].workspaces).map(([n,ws])=>`<b>${n}</b><table><tr><th>App</th><th>Opens</th><th>Place</th></tr>${ws.map(w=>`<tr><td>${w.app}</td><td>${w.run||w.open}</td><td>${w.rect}</td></tr>`).join('')}</table>`).join('')}`,
  Theme:()=>`<h3>Theme</h3>
-  <div class="f"><label>Theme</label><select data-t="name">${['quiet-light','quiet-dark'].map(o=>`<option ${cfg['theme.json'].name===o?'selected':''}>${o}</option>`).join('')}</select></div>
+  <div class="f"><label>Theme</label><select data-t="name">${['jisuno-light','jisuno-dark'].map(o=>`<option ${cfg['theme.json'].name===o?'selected':''}>${o}</option>`).join('')}</select></div>
   <div class="f"><label>Show partials in HUD</label><input type="checkbox" data-th="show_partials" ${cfg['theme.json'].hud.show_partials?'checked':''}></div>
   <div class="f"><label>Show latency in HUD</label><input type="checkbox" data-th="show_latency" ${cfg['theme.json'].hud.show_latency?'checked':''}></div>`
 };
@@ -424,7 +424,7 @@ $('#s-main').addEventListener('change',e=>{const t=e.target,S=cfg['settings.json
 let recIdx=null;
 $('#s-main').addEventListener('click',e=>{const b=e.target.closest('.rec');if(!b)return;recIdx=+b.dataset.i;b.classList.add('listen');b.textContent='press keys…'});
 function fmtKey(k){return k.split('+').map(p=>({right_option:'Right ⌥',option:'⌥',shift:'⇧',ctrl:'⌃',cmd:'⌘',space:'Space',escape:'Esc'}[p]||p.toUpperCase())).join('')}
-function applyTheme(){document.body.classList.toggle('dark',cfg['theme.json'].name==='quiet-dark')}
+function applyTheme(){document.body.classList.toggle('dark',cfg['theme.json'].name==='jisuno-dark')}
 
 /* ---------- keyboard: global hotkeys (simulated) ---------- */
 addEventListener('keydown',e=>{

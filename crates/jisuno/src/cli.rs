@@ -358,7 +358,7 @@ fn run_transcribe(args: TranscribeArgs) -> anyhow::Result<()> {
         std::process::exit(1);
     }
 
-    let mut transcriber = transcribe::load(model)?;
+    let mut transcriber = transcribe::load_session(model, &transcribe::LoadOptions::default())?;
     let mut emit = |seg: &str| protocol::segment(seg);
 
     // File mode: handy for validating the inference path without a mic.

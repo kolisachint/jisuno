@@ -59,6 +59,8 @@ pub struct GeneralModel {
     pub hud: String,
     pub sounds: bool,
     pub partials: bool,
+    /// `hud_confidence`: the confidence badge and low-confidence word marks.
+    pub hud_confidence: bool,
     pub insert: String,
     pub insert_type_apps: Vec<String>,
     pub restore_clipboard: bool,
@@ -73,6 +75,7 @@ impl Default for GeneralModel {
             hud: "notch".into(),
             sounds: true,
             partials: true,
+            hud_confidence: true,
             insert: "paste".into(),
             insert_type_apps: Vec::new(),
             restore_clipboard: true,
@@ -112,18 +115,25 @@ impl AudioModel {
     }
 }
 
-/// The two models on the Model pane (§5): v3 default (~650 MB), v2 optional.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The speech models offered on the Model pane. V3 is the default (~650 MB,
+/// multilingual); V2 is English-only and optional; Nemotron is the cache-aware
+/// streaming model, which adds the latency card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelId {
     V3,
     V2,
+    NemotronStreamingInt8,
 }
 
 impl ModelId {
+    /// Every model, in card order.
+    pub const ALL: [ModelId; 3] = [ModelId::V3, ModelId::V2, ModelId::NemotronStreamingInt8];
+
     pub fn file_id(self) -> &'static str {
         match self {
             ModelId::V3 => "parakeet-tdt-0.6b-v3-int8",
             ModelId::V2 => "parakeet-tdt-0.6b-v2-int8",
+            ModelId::NemotronStreamingInt8 => "nemotron-speech-streaming-en-0.6b-int8",
         }
     }
 
@@ -131,6 +141,7 @@ impl ModelId {
         match self {
             ModelId::V3 => "Parakeet TDT 0.6B v3, int8",
             ModelId::V2 => "Parakeet TDT 0.6B v2, int8",
+            ModelId::NemotronStreamingInt8 => "Nemotron Speech Streaming 0.6B, int8",
         }
     }
 
@@ -138,12 +149,172 @@ impl ModelId {
         match self {
             ModelId::V3 => "default · multilingual · ~650 MB",
             ModelId::V2 => "English only · optional download",
+            ModelId::NemotronStreamingInt8 => "streaming · English · cache-aware",
+        }
+    }
+
+    /// The card title (LABEL, semibold).
+    pub fn name(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Parakeet TDT 0.6B v3",
+            ModelId::V2 => "Parakeet TDT 0.6B v2",
+            ModelId::NemotronStreamingInt8 => "Nemotron Speech Streaming 0.6B",
+        }
+    }
+
+    /// Short name for the sidebar model line.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Parakeet v3",
+            ModelId::V2 => "Parakeet v2",
+            ModelId::NemotronStreamingInt8 => "Nemotron streaming",
+        }
+    }
+
+    /// One-line card description (CAPTION, soft).
+    pub fn description(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Multilingual dictation model and the default for most languages.",
+            ModelId::V2 => "English-only dictation model. Optional download.",
+            ModelId::NemotronStreamingInt8 => {
+                "Cache-aware streaming: words appear while you speak. Latency is set below."
+            }
+        }
+    }
+
+    /// Trait badges in card order, before the size badge.
+    pub fn badges(self) -> Vec<&'static str> {
+        match self {
+            ModelId::V3 => vec!["Default", "25 languages", "CC-BY-4.0"],
+            ModelId::V2 => vec!["English", "CC-BY-4.0"],
+            ModelId::NemotronStreamingInt8 => vec!["Streaming", "English", "CC-BY-4.0"],
+        }
+    }
+
+    /// The size badge (`~650 MB`); the streaming model's size is not pinned yet.
+    pub fn size_label(self) -> &'static str {
+        match self {
+            ModelId::V3 | ModelId::V2 => "~650 MB",
+            ModelId::NemotronStreamingInt8 => "size TBD",
+        }
+    }
+
+    /// Whether the model streams with a latency setting (shows the latency card).
+    pub fn is_cache_aware(self) -> bool {
+        matches!(self, ModelId::NemotronStreamingInt8)
+    }
+}
+
+/// Whether a model file is on disk and whether it is in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardStatus {
+    Loaded,
+    Downloaded,
+    NotDownloaded,
+}
+
+impl CardStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            CardStatus::Loaded => "Loaded",
+            CardStatus::Downloaded => "Downloaded",
+            CardStatus::NotDownloaded => "Not downloaded",
         }
     }
 }
 
-/// Model pane: selection, state line, load policy, idle unload.
+/// The action button on a model card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAction {
+    /// Fetch the file (`DownloadModel`).
+    Download,
+    /// Make this model the selected one (`SelectModel`).
+    Use,
+    /// Delete the file of the selected model (`RemoveModel`).
+    Remove,
+}
+
+/// One selectable model card on the Model pane (`spec-ui.md` B).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelCard {
+    pub id: ModelId,
+    pub name: String,
+    pub description: String,
+    /// Trait badges, in order (`Default`, `Streaming`, `English`, licence).
+    pub badges: Vec<String>,
+    pub size_label: String,
+    pub status: CardStatus,
+    pub selected: bool,
+}
+
+impl ModelCard {
+    /// The card for `id` when `selected` is the chosen model, with the host's
+    /// `status` for this model's file and memory state.
+    pub fn new(id: ModelId, selected: ModelId, status: CardStatus) -> Self {
+        Self {
+            id,
+            name: id.name().into(),
+            description: id.description().into(),
+            badges: id.badges().into_iter().map(str::to_string).collect(),
+            size_label: id.size_label().into(),
+            status,
+            selected: id == selected,
+        }
+    }
+
+    /// The action button: download a missing file, delete the selected
+    /// model's file, or select a downloaded one.
+    pub fn action(&self) -> CardAction {
+        match self.status {
+            CardStatus::NotDownloaded => CardAction::Download,
+            CardStatus::Downloaded | CardStatus::Loaded if self.selected => CardAction::Remove,
+            CardStatus::Downloaded | CardStatus::Loaded => CardAction::Use,
+        }
+    }
+}
+
+/// The streaming latency card (cache-aware models only): the options, the
+/// chosen one, and the WER measured at each option (`spec-ui.md` B).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyModel {
+    pub options_ms: Vec<u32>,
+    pub selected_ms: u32,
+    /// WER in percent, one per option, in `options_ms` order.
+    pub wer: Vec<f32>,
+}
+
+impl LatencyModel {
+    /// The Nemotron streaming settings: 80, 160, 560 and 1120 ms.
+    pub fn nemotron() -> Self {
+        Self {
+            options_ms: vec![80, 160, 560, 1120],
+            selected_ms: 160,
+            wer: vec![8.4, 7.7, 7.1, 6.9],
+        }
+    }
+
+    /// The card caption: the trade-off and the WER per option.
+    pub fn caption(&self) -> String {
+        let wer = self
+            .wer
+            .iter()
+            .map(|w| format!("{w:.1}"))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        format!(
+            "Lower latency shows words sooner; higher is more accurate. WER {wer} %."
+        )
+    }
+
+    /// Segment labels, e.g. `80 ms`.
+    pub fn segment_labels(&self) -> Vec<String> {
+        self.options_ms.iter().map(|ms| format!("{ms} ms")).collect()
+    }
+}
+
+/// Model pane: selection, state line, load policy, idle unload, and the
+/// model cards with the optional latency card.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelPaneModel {
     pub selected: ModelId,
     /// Whether the selected model's file is downloaded.
@@ -156,9 +327,38 @@ pub struct ModelPaneModel {
     pub download_percent: Option<u32>,
     pub load_policy: String,
     pub unload_after_idle_min: u32,
+    /// One card per model, in [`ModelId::ALL`] order.
+    pub cards: Vec<ModelCard>,
+    /// Shown only when the selected model is cache-aware.
+    pub latency: Option<LatencyModel>,
 }
 
 impl ModelPaneModel {
+    /// Cards for every model, with `status_of` giving each model's status.
+    pub fn cards_for(selected: ModelId, status_of: impl Fn(ModelId) -> CardStatus) -> Vec<ModelCard> {
+        ModelId::ALL
+            .into_iter()
+            .map(|id| ModelCard::new(id, selected, status_of(id)))
+            .collect()
+    }
+
+    /// The Model pane's latency card, when the selected model streams.
+    pub fn latency_for(selected: ModelId, latency: LatencyModel) -> Option<LatencyModel> {
+        selected.is_cache_aware().then_some(latency)
+    }
+
+    /// The sidebar model line: `Parakeet v3 · loaded`.
+    pub fn sidebar_line(&self) -> String {
+        let state = if self.warm {
+            "loaded"
+        } else if self.downloaded {
+            "downloaded"
+        } else {
+            "not downloaded"
+        };
+        format!("{} · {state}", self.selected.short_name())
+    }
+
     /// The state line copy (§5 prototype): download progress, presence,
     /// then memory state.
     pub fn state_line(&self) -> String {
@@ -480,7 +680,7 @@ pub struct AppearanceModel {
 impl Default for AppearanceModel {
     fn default() -> Self {
         Self {
-            name: "quiet-light".into(),
+            name: "jisuno-dark".into(),
             appearance: "system".into(),
             accent_dictate: "#3a85f7".into(),
             accent_command: "#e39b17".into(),
@@ -603,9 +803,11 @@ pub fn file_rows(config_dir: &str, errors: &[(&'static str, String)]) -> Vec<Fil
 
 /// The Settings window model: the selected pane plus one sub-model per pane.
 /// The host fills it from the config files and writes back through intents.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettingsModel {
     pub pane: Pane,
+    /// App version for the sidebar header, e.g. `0.4.2`.
+    pub version: String,
     pub general: GeneralModel,
     pub audio: AudioModel,
     pub model: ModelPaneModel,
@@ -703,6 +905,7 @@ impl SettingsModel {
         let (builtin_commands, agent_commands) = command_rows(&config);
         Self {
             pane: Pane::General,
+            version: env!("CARGO_PKG_VERSION").into(),
             general: GeneralModel::default(),
             audio: AudioModel {
                 input_device: "system".into(),
@@ -717,6 +920,12 @@ impl SettingsModel {
                 download_percent: None,
                 load_policy: "on_demand".into(),
                 unload_after_idle_min: 10,
+                cards: ModelPaneModel::cards_for(ModelId::V3, |id| match id {
+                    ModelId::V3 => CardStatus::Downloaded,
+                    ModelId::V2 => CardStatus::NotDownloaded,
+                    ModelId::NemotronStreamingInt8 => CardStatus::NotDownloaded,
+                }),
+                latency: None,
             },
             keybinding_rows: KeybindingRow::all_from(&bindings),
             recording: None,
@@ -731,6 +940,24 @@ impl SettingsModel {
             bench_running: false,
             files: file_rows("~/.config/jisuno", &[]),
         }
+    }
+
+    /// The sample with `selected` as the chosen model: its card is selected,
+    /// the streaming latency card shows for cache-aware models, and the file
+    /// status follows the sample (V3 downloaded, the rest not).
+    pub fn sample_with_model(selected: ModelId) -> Self {
+        let mut model = Self::sample();
+        model.model.selected = selected;
+        model.model.downloaded = true;
+        model.model.cards = ModelPaneModel::cards_for(selected, |id| {
+            if id == selected || id == ModelId::V3 {
+                CardStatus::Downloaded
+            } else {
+                CardStatus::NotDownloaded
+            }
+        });
+        model.model.latency = ModelPaneModel::latency_for(selected, LatencyModel::nemotron());
+        model
     }
 }
 
@@ -760,6 +987,10 @@ pub enum SettingsIntent {
     CopyError(&'static str),
     DownloadModel(&'static str),
     RemoveModel(&'static str),
+    /// Make a downloaded model the selected one (`model` setting).
+    SelectModel(ModelId),
+    /// Streaming latency for a cache-aware model, in milliseconds.
+    SetLatency(u32),
     WarmModel,
     UnloadModel,
     /// Run the mic level meter (nothing recorded).
@@ -946,6 +1177,60 @@ mod tests {
         assert_eq!(pane.state_line(), "Downloading 42%");
         assert_eq!(ModelId::V3.file_id(), "parakeet-tdt-0.6b-v3-int8");
         assert_eq!(ModelId::V2.label(), "Parakeet TDT 0.6B v2, int8");
+    }
+
+    #[test]
+    fn model_cards_cover_every_model_with_actions() {
+        let model = SettingsModel::sample().model;
+        assert_eq!(model.cards.len(), 3);
+        assert_eq!(model.cards[2].id, ModelId::NemotronStreamingInt8);
+        assert!(model.cards[0].selected);
+        assert_eq!(model.cards[0].badges[0], "Default");
+        assert_eq!(model.cards[0].action(), CardAction::Remove);
+        assert_eq!(model.cards[1].action(), CardAction::Download);
+        let use_v2 = ModelCard::new(ModelId::V2, ModelId::V3, CardStatus::Downloaded);
+        assert_eq!(use_v2.action(), CardAction::Use);
+        let loaded = ModelCard::new(ModelId::V3, ModelId::V3, CardStatus::Loaded);
+        assert_eq!(loaded.action(), CardAction::Remove);
+    }
+
+    #[test]
+    fn latency_card_only_for_cache_aware_models() {
+        assert!(SettingsModel::sample().model.latency.is_none());
+        let v3 = SettingsModel::sample_with_model(ModelId::V3);
+        assert!(v3.model.latency.is_none());
+        let nemotron = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8);
+        let latency = nemotron.model.latency.expect("latency card");
+        assert_eq!(
+            latency.segment_labels(),
+            ["80 ms", "160 ms", "560 ms", "1120 ms"]
+        );
+        assert_eq!(
+            latency.caption(),
+            "Lower latency shows words sooner; higher is more accurate. WER 8.4 / 7.7 / 7.1 / 6.9 %."
+        );
+        assert!(nemotron.model.cards[2].selected);
+        assert_eq!(
+            ModelId::NemotronStreamingInt8.file_id(),
+            "nemotron-speech-streaming-en-0.6b-int8"
+        );
+    }
+
+    #[test]
+    fn sidebar_model_line_names_the_state() {
+        let mut pane = SettingsModel::sample().model;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · downloaded");
+        pane.warm = true;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · loaded");
+        pane.warm = false;
+        pane.downloaded = false;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · not downloaded");
+    }
+
+    #[test]
+    fn general_model_defaults_show_confidence() {
+        assert!(GeneralModel::default().hud_confidence);
+        assert!(SettingsModel::sample().general.hud_confidence);
     }
 
     #[test]

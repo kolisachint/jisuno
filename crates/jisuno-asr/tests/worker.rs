@@ -74,13 +74,13 @@ fn lifecycle_against_fake_worker() {
     // Utterance path: two pushes, partial mid-way, finish at the end.
     w.begin(1).expect("begin");
     w.push(1, &[0.1; 1600]).expect("push");
-    assert_eq!(w.partial(1, TIMEOUT).expect("partial"), "samples=1600");
+    assert_eq!(w.partial(1, TIMEOUT).expect("partial").text, "samples=1600");
     w.push(1, &[0.1; 1600]).expect("push");
-    assert_eq!(w.finish(1, TIMEOUT).expect("finish"), "samples=3200");
+    assert_eq!(w.finish(1, TIMEOUT).expect("finish").text, "samples=3200");
 
     // One-shot path.
     assert_eq!(
-        w.transcribe(&[0.2; 800], TIMEOUT).expect("transcribe"),
+        w.transcribe(&[0.2; 800], TIMEOUT).expect("transcribe").text,
         "samples=800"
     );
 
@@ -143,6 +143,7 @@ fn crash_mid_utterance_fails_pending_calls() {
 #[ignore = "needs the installed Parakeet model"]
 fn helper_process_matches_in_process() {
     use jisuno_asr::setup::Model;
+    use jisuno_asr::transcribe::{load_session, LoadOptions};
     use std::path::Path;
 
     let model = Model::parse("parakeet-tdt-0.6b-v3-int8").expect("known model");
@@ -157,14 +158,13 @@ fn helper_process_matches_in_process() {
 
     // In-process baseline.
     let t0 = Instant::now();
-    let mut direct = jisuno_asr::transcribe::load(model).expect("in-process load");
+    let mut direct = load_session(model, &LoadOptions::default()).expect("in-process load");
     let direct_load_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let t0 = Instant::now();
-    let mut direct_parts = Vec::new();
-    direct
-        .transcribe(&clip, &mut |s: &str| direct_parts.push(s.to_string()))
-        .expect("in-process decode");
-    let direct_text = direct_parts.join(" ").trim().to_string();
+    let direct_text = direct
+        .transcribe(&clip, &mut |_: &str| {})
+        .expect("in-process decode")
+        .text;
     let direct_ms = t0.elapsed().as_secs_f64() * 1000.0;
     drop(direct);
 
@@ -181,12 +181,15 @@ fn helper_process_matches_in_process() {
     w.begin(id).expect("begin");
     w.push(id, &clip).expect("push");
     let t0 = Instant::now();
-    let worker_text = w.finish(id, Duration::from_secs(300)).expect("finish");
+    let worker_text = w.finish(id, Duration::from_secs(300)).expect("finish").text;
     let finish_ms = t0.elapsed().as_secs_f64() * 1000.0;
     // PARTIAL path decodes the same audio: spot-check parity too.
     w.begin(id).expect("begin");
     w.push(id, &clip).expect("push");
-    let partial_text = w.partial(id, Duration::from_secs(300)).expect("partial");
+    let partial_text = w
+        .partial(id, Duration::from_secs(300))
+        .expect("partial")
+        .text;
     w.cancel(id).expect("cancel");
     assert_eq!(partial_text, worker_text, "partial must match finish");
     let t0 = Instant::now();

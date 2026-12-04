@@ -141,7 +141,7 @@ tail. Cut at the middle of a >= pause run following >= min-speech of
 speech; force-cut at the lowest-energy frame of the last 2 s after
 8 s without a pause; join segments with single spaces plus a documented
 sentence-case heuristic. No predictor state crosses segments, so one
-bad segment cannot poison the rest. `StreamingTranscriber` and the
+bad segment cannot poison the rest. `ParakeetSession` (behind `AsrSession`) and the
 `--streaming` bench mode implement this.
 
 Fixtures added (local, `/tmp/fixtures`): `pause45` (32.9 s, 7 distinct

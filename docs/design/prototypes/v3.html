@@ -276,7 +276,7 @@ const cfg={
     {key:'escape',when:'listening',command:'voice.cancel'},
     {key:'return',when:'confirming',command:'voice.confirm'},
     {key:'ctrl+option+,',command:'jisuno.settings'}],
-  theme:{name:'quiet-light',appearance:'system',accent_dictate:'#3a85f7',accent_command:'#e39b17',hud:{style:'island',show_latency:false}},
+  theme:{name:'jisuno-light',appearance:'system',accent_dictate:'#3a85f7',accent_command:'#e39b17',hud:{style:'island',show_latency:false}},
   vc:{version:1,commands:[
     {id:'menu',say:['open jisuno'],steps:[{do:'jisuno.menu'}]},
     {id:'settings',say:['open settings'],steps:[{do:'jisuno.settings'}]},
@@ -286,8 +286,8 @@ const cfg={
     {id:'note',say:['open note {name}'],steps:[{do:'app.open',app:'Inkuno',arg:'{name}.md'}]},
     {id:'send',say:['send it'],steps:[{do:'ax.press',app:'focused',role:'AXButton',name:'Send'}]},
     {id:'clean',say:['clean build'],confirm:true,steps:[{do:'shell.run',cmd:'cargo clean'}]},
-    {id:'dark',say:['dark mode'],steps:[{do:'theme.set',theme:'quiet-dark'}]},
-    {id:'light',say:['light mode'],steps:[{do:'theme.set',theme:'quiet-light'}]},
+    {id:'dark',say:['dark mode'],steps:[{do:'theme.set',theme:'jisuno-dark'}]},
+    {id:'light',say:['light mode'],steps:[{do:'theme.set',theme:'jisuno-light'}]},
     {id:'mail',say:['open mail'],agent:true,steps:[{do:'app.open',app:'Mail'}]}],
     workspaces:{work:[
       {id:'terminal',app:'Rex',title:'hoocode — ~/github/jisuno',run:'hoocode',place:'left-half'},
@@ -652,7 +652,7 @@ Commands:()=>{
   <h4>Added by agents (${agents.length})</h4>${tbl(agents)}
   <h4>Workspaces</h4><b>work</b><table style="margin-top:4px"><tr><th>App</th><th>Opens</th><th>Place</th></tr>${ws.map(w=>`<tr><td>${w.app}</td><td class="mono">${esc(w.run||w.open)}</td><td>${w.place}</td></tr>`).join('')}</table>`},
 Appearance:()=>{const t=cfg.theme;return `<h3>Appearance</h3><p class="cap">theme.json. Palette: inkuno Quiet. Accents are fills; text uses the read variants (app-ui.md §1).</p>
-  ${fld('Palette','name · quiet-light or quiet-dark. Used when appearance is fixed.',sel('theme','name',[['quiet-light','quiet-light'],['quiet-dark','quiet-dark']],t.name))}
+  ${fld('Palette','name · jisuno-light or jisuno-dark. Used when appearance is fixed.',sel('theme','name',[['jisuno-light','jisuno-light'],['jisuno-dark','jisuno-dark']],t.name))}
   ${fld('Appearance','system follows macOS; fixed uses name',sel('theme','appearance',[['system','system'],['fixed','fixed']],t.appearance))}
   ${fld('Dictate accent','accent_dictate · hex',txt('theme','accent_dictate',t.accent_dictate))}
   ${fld('Command accent','accent_command · hex',txt('theme','accent_command',t.accent_command))}
@@ -804,7 +804,7 @@ function dlStart(){
 }
 
 /* ---------- palette, status, panel ---------- */
-function applyPalette(){document.body.classList.toggle('dark',cfg.theme.appearance==='system'?st.systemDark:cfg.theme.name==='quiet-dark');$('#b-dark').textContent=st.systemDark?'macOS: Dark':'macOS: Light'}
+function applyPalette(){document.body.classList.toggle('dark',cfg.theme.appearance==='system'?st.systemDark:cfg.theme.name==='jisuno-dark');$('#b-dark').textContent=st.systemDark?'macOS: Dark':'macOS: Light'}
 function setHoldButtons(){$('#hold-d').classList.toggle('on',!!(D.down&&D.down.cmd==='voice.dictate'));$('#hold-c').classList.toggle('on',!!(D.down&&D.down.cmd==='voice.command'))}
 function renderAll(){
   setIcon();

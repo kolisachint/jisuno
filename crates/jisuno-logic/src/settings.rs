@@ -34,6 +34,7 @@ const KNOWN_KEYS: &[&str] = &[
     "dictation_limit_s",
     "hands_free_silence_ms",
     "partials",
+    "hud_confidence",
     "insert",
     "insert_type_apps",
     "restore_clipboard",
@@ -55,6 +56,7 @@ pub struct Settings {
     pub dictation_limit_s: u32,
     pub hands_free_silence_ms: u32,
     pub partials: bool,
+    pub hud_confidence: bool,
     pub insert: Insert,
     pub insert_type_apps: Vec<String>,
     pub restore_clipboard: bool,
@@ -108,6 +110,7 @@ impl Default for Settings {
             dictation_limit_s: 120,
             hands_free_silence_ms: 500,
             partials: true,
+            hud_confidence: true,
             insert: Insert::default(),
             insert_type_apps: Vec::new(),
             restore_clipboard: true,
@@ -530,6 +533,17 @@ mod tests {
             Settings::parse(include_str!("../defaults/settings.json")).unwrap(),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn hud_confidence_defaults_on_and_parses() {
+        assert!(Settings::default().hud_confidence);
+        assert!(Settings::parse("{}").unwrap().hud_confidence);
+        let off = Settings::parse("{\"hud_confidence\": false}").unwrap();
+        assert!(!off.hud_confidence);
+        let bad = parse_err("{\n  \"hud_confidence\": \"yes\"\n}");
+        assert_eq!(bad.line, 2);
+        assert!(bad.message.starts_with("\"hud_confidence\": "), "{bad}");
     }
 
     #[test]

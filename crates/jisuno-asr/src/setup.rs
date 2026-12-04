@@ -26,6 +26,7 @@ use anyhow::{anyhow, Context};
 
 use crate::download::{self, Progress};
 use crate::tls::TlsOptions;
+use crate::transcribe::{Family, Licence, ModelInfo, Streaming};
 
 /// Where one-time mirrored copies of the model files live, for networks that
 /// can't reach huggingface.co (e.g. behind a corporate proxy). Uploaded
@@ -120,6 +121,35 @@ const V2_FILES: &[FileSpec] = &[
     },
 ];
 
+/// Parakeet weights are CC-BY-4.0 (NVIDIA).
+const PARAKEET_LICENCE: Licence = Licence {
+    name: "CC-BY-4.0",
+    url: "https://creativecommons.org/licenses/by/4.0/",
+};
+
+const PARAKEET_V3_LANGUAGES: &[&str] = &[
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
+    "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+static PARAKEET_V3_INFO: ModelInfo = ModelInfo {
+    id: "parakeet-tdt-0.6b-v3-int8",
+    display_name: "Parakeet TDT 0.6B v3 (int8)",
+    family: Family::Parakeet,
+    languages: PARAKEET_V3_LANGUAGES,
+    licence: PARAKEET_LICENCE,
+    streaming: Streaming::PauseSplit,
+};
+
+static PARAKEET_V2_INFO: ModelInfo = ModelInfo {
+    id: "parakeet-tdt-0.6b-v2-int8",
+    display_name: "Parakeet TDT 0.6B v2 (int8)",
+    family: Family::Parakeet,
+    languages: &["en"],
+    licence: PARAKEET_LICENCE,
+    streaming: Streaming::PauseSplit,
+};
+
 impl Model {
     /// Parse a CLI model name. Only the full registry ids are accepted.
     pub fn parse(name: &str) -> anyhow::Result<Model> {
@@ -147,6 +177,14 @@ impl Model {
         match self {
             Model::ParakeetV3Int8 => "parakeet-tdt-0.6b-v3-int8",
             Model::ParakeetV2Int8 => "parakeet-tdt-0.6b-v2-int8",
+        }
+    }
+
+    /// Static facts about this model: family, languages, licence, streaming.
+    pub fn info(&self) -> &'static ModelInfo {
+        match self {
+            Model::ParakeetV3Int8 => &PARAKEET_V3_INFO,
+            Model::ParakeetV2Int8 => &PARAKEET_V2_INFO,
         }
     }
 
@@ -218,6 +256,71 @@ impl Model {
             download::verify_file(&dir.join(spec.local_name), spec.sha256, spec.size)?;
         }
         Ok(())
+    }
+}
+
+/// A model plus its optional cache-aware latency: `id` or `id@560`. The
+/// latency is only accepted where the model is [`Streaming::CacheAware`].
+/// This string is what the worker LOAD request and the settings carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelRef {
+    pub model: Model,
+    pub latency_ms: Option<u32>,
+}
+
+impl ModelRef {
+    /// Parse `id` or `id@<ms>`; the suffix is validated against the model.
+    pub fn parse(spec: &str) -> anyhow::Result<ModelRef> {
+        let (id, latency) = match spec.trim().split_once('@') {
+            Some((id, ms)) => (id, Some(ms)),
+            None => (spec, None),
+        };
+        let model = Model::parse(id)?;
+        let latency_ms = match latency {
+            None => None,
+            Some(ms) => Some(
+                ms.trim()
+                    .parse::<u32>()
+                    .map_err(|_| anyhow!("'{}' is not a latency in ms", ms.trim()))?,
+            ),
+        };
+        check_latency(model.info(), latency_ms)?;
+        Ok(ModelRef { model, latency_ms })
+    }
+}
+
+impl std::fmt::Display for ModelRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.latency_ms {
+            Some(ms) => write!(f, "{}@{ms}", self.model.id()),
+            None => f.write_str(self.model.id()),
+        }
+    }
+}
+
+/// Reject a latency suffix the model cannot honor. PauseSplit models take
+/// none; CacheAware models take only their listed chunk sizes.
+fn check_latency(info: &ModelInfo, latency_ms: Option<u32>) -> anyhow::Result<()> {
+    let Some(ms) = latency_ms else {
+        return Ok(());
+    };
+    match info.streaming {
+        Streaming::PauseSplit => Err(anyhow!(
+            "{} takes no latency suffix (it streams by pause-split)",
+            info.id
+        )),
+        Streaming::CacheAware { latencies_ms, .. } => {
+            if latencies_ms.contains(&ms) {
+                Ok(())
+            } else {
+                let valid: Vec<String> = latencies_ms.iter().map(u32::to_string).collect();
+                Err(anyhow!(
+                    "{} has no {ms} ms latency (valid: {})",
+                    info.id,
+                    valid.join(", ")
+                ))
+            }
+        }
     }
 }
 
@@ -644,5 +747,56 @@ mod tests {
         assert!(atomic_install(&staging2, &dest2).is_err());
         assert!(staging2.exists(), "staging untouched");
         assert!(!dest2.exists());
+    }
+
+    #[test]
+    fn model_info_is_consistent_with_registry() {
+        let v3 = Model::ParakeetV3Int8.info();
+        assert_eq!(v3.id, Model::ParakeetV3Int8.id());
+        assert_eq!(v3.languages.len(), 25);
+        assert!(v3.languages.contains(&"uk"));
+        let v2 = Model::ParakeetV2Int8.info();
+        assert_eq!(v2.id, Model::ParakeetV2Int8.id());
+        assert_eq!(v2.languages, &["en"]);
+        for model in Model::all() {
+            let info = model.info();
+            assert_eq!(info.family, Family::Parakeet);
+            assert_eq!(info.streaming, Streaming::PauseSplit);
+            assert_eq!(info.licence.name, "CC-BY-4.0");
+        }
+    }
+
+    #[test]
+    fn model_ref_parses_plain_ids_and_rejects_suffix_on_pause_split() {
+        let plain = ModelRef::parse("parakeet-tdt-0.6b-v3-int8").expect("plain id");
+        assert_eq!(plain.model, Model::ParakeetV3Int8);
+        assert_eq!(plain.latency_ms, None);
+        assert_eq!(plain.to_string(), "parakeet-tdt-0.6b-v3-int8");
+        let err = ModelRef::parse("parakeet-tdt-0.6b-v3-int8@560")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no latency suffix"), "{err}");
+        assert!(ModelRef::parse("nope").is_err());
+        assert!(ModelRef::parse("parakeet-tdt-0.6b-v2-int8@").is_err());
+    }
+
+    #[test]
+    fn latency_suffix_is_checked_against_cache_aware_list() {
+        static LATENCIES: &[u32] = &[80, 560, 1120];
+        let info = ModelInfo {
+            id: "test-cache-aware",
+            display_name: "test",
+            family: Family::Nemotron,
+            languages: &["en"],
+            licence: PARAKEET_LICENCE,
+            streaming: Streaming::CacheAware {
+                latencies_ms: LATENCIES,
+                default_ms: 560,
+            },
+        };
+        assert!(check_latency(&info, None).is_ok());
+        assert!(check_latency(&info, Some(560)).is_ok());
+        let err = check_latency(&info, Some(100)).unwrap_err().to_string();
+        assert!(err.contains("valid: 80, 560, 1120"), "{err}");
     }
 }

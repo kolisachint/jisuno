@@ -22,6 +22,7 @@ you make in a file shows in Settings, and the reverse.
 | Listening cue | `hud` | Notch | Notch, Cursor or Off. Off hides the HUD. Failures still show in the popover and the icon. |
 | Sounds | `sounds` | on | Short tones on start, stop and cancel. |
 | Live partial text | `partials` | on | Shows finished segments in the HUD while you speak. Needs a warm model. |
+| Show confidence | `hud_confidence` | on | Shows the confidence badge in the HUD and marks low-confidence words in live text. |
 | Insert text by | `insert` | Paste | Paste keeps the clipboard. Type is used for apps in `insert_type_apps` and when paste fails. |
 | Apps that take typing | `insert_type_apps` | none | Bundle IDs, shown as a list. |
 | Restore clipboard after paste | `restore_clipboard` | on | |
@@ -71,7 +72,7 @@ To change a command, edit `voice-control-config.json` or use `jisuno control` ([
 
 | Control | Key | Values |
 |---|---|---|
-| Palette | `name` | `quiet-light`, `quiet-dark`. Used when Appearance is `fixed`. |
+| Palette | `name` | `jisuno-light`, `jisuno-dark`. Used when Appearance is `fixed`. |
 | Appearance | `appearance` | `system` (follows macOS) or `fixed` |
 | Dictate accent | `accent_dictate` | `#rrggbb` |
 | Command accent | `accent_command` | `#rrggbb` |

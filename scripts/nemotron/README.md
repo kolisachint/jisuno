@@ -1,0 +1,67 @@
+# Nemotron streaming ASR: ONNX export and validation
+
+Spike scripts for `nvidia/nemotron-speech-streaming-en-0.6b` (cache-aware FastConformer
+encoder + RNNT decoder, from NeMo). They export the model to ONNX with encoder cache
+tensors and check the exported files against NeMo's own streaming path. Nothing here is
+part of the Rust build.
+
+- `export.py`: NeMo checkpoint -> ONNX (fp32 and int8), `preprocessor.json`, `vocab.txt`,
+  `streaming.json`, `manifest.json`.
+- `validate.py`: NeMo streaming reference vs a numpy + onnxruntime streaming loop, per
+  latency setting and WAV fixture. The numpy code is the reference for the Rust port.
+- `requirements.txt`: exact pins.
+
+## Setup
+
+Linux x86_64, Python 3.11 (NeMo 3.0.0 supports 3.10+; 3.11 was used). CPU only.
+Roughly 3 GB of disk for the HF checkpoint, about 8 GB for the fp32 export, 4 GB for int8,
+and at least 12 GB RAM while exporting.
+
+```bash
+python3.11 -m venv .venv-nemotron
+. .venv-nemotron/bin/activate
+pip install --upgrade pip
+pip install torch==2.9.1+cpu --index-url https://download.pytorch.org/whl/cpu
+pip install -r scripts/nemotron/requirements.txt
+```
+
+## Export
+
+```bash
+python -I scripts/nemotron/export.py --out DIR
+```
+
+Options: `--settings 13 6 1 0` (default; right-context values, chunk = (r+1) x 80 ms),
+`--skip-int8`, `--per-tensor` (int8 with per-tensor weight scales instead of per-channel).
+
+Output (`DIR`):
+
+```
+fp32/encoder_{1120,560,160,80}ms.onnx (+ .onnx.data sidecar, ~2.4 GB each)
+fp32/decoder_joint.onnx
+int8/...                       same names, QInt8 weights, MatMul+Gemm only
+preprocessor.json  vocab.txt  streaming.json  manifest.json
+```
+
+The encoder is exported once per latency setting because NeMo bakes the attention context
+into the graph. Run `validate.py` after export.
+
+## Validate
+
+```bash
+python -I scripts/nemotron/validate.py --onnx DIR --fixtures FIXTURE_DIR \
+    [--settings 13 6 1 0] [--precisions fp32 int8] [--report out.json]
+```
+
+`FIXTURE_DIR` holds 16 kHz mono `*.wav` files and optional `*.txt` references. The script
+prints, per setting and file: whether the ONNX transcript equals NeMo's, encoder output
+difference, log-mel window difference, WER against the reference, and per-chunk encoder time.
+
+## Notes
+
+- The first run downloads the checkpoint into the HF cache (`from_pretrained`).
+- `export.py` and `validate.py` run NeMo and onnxruntime on the checkpoint. Run them with
+  `python -I` as above, and do not run them from inside an untrusted directory.
+- The `.onnx.data` sidecar is one file per graph. The TorchScript exporter writes one file
+  per weight tensor by default; `export.py` repacks them so that settings do not overwrite
+  each other.

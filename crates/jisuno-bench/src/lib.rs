@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use jisuno_asr::transcribe::{AsrSession, LoadOptions};
 use serde::Serialize;
 
 /// Sample rate every backend consumes.
@@ -564,16 +565,14 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     let mut cold_samples = Vec::with_capacity(runs);
     for _ in 0..runs {
         let start = Instant::now();
-        let transcriber =
-            jisuno_asr::transcribe::load(model).context("loading transcriber (cold load)")?;
+        let session = load_session(model).context("loading session (cold load)")?;
         cold_samples.push(start.elapsed().as_secs_f64() * 1000.0);
-        drop(transcriber);
+        drop(session);
     }
     let cold_load_ms = summarize(cold_samples);
 
-    // Keep one warm transcriber for the decode measurements.
-    let mut transcriber =
-        jisuno_asr::transcribe::load(model).context("loading transcriber (warm)")?;
+    // Keep one warm session for the decode measurements.
+    let mut transcriber = load_session(model).context("loading session (warm)")?;
     let rss_warm = rss_bytes();
 
     // b. Clips: slice or loop a fixture WAV; fall back to synthetic noise.
@@ -769,17 +768,21 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     })
 }
 
-/// Decode `pcm` the way `serve.rs` builds a FINAL: stream segments, join
-/// with spaces, trim. Returns the text and the elapsed milliseconds.
+/// Load the bench session for `model` with default options (no download).
+fn load_session(model: jisuno_asr::setup::Model) -> anyhow::Result<Box<dyn AsrSession>> {
+    jisuno_asr::transcribe::load_session(model, &LoadOptions::default())
+}
+
+/// Decode `pcm` the way `serve.rs` builds a FINAL: the session's hypothesis
+/// text (words joined with spaces, trimmed). Returns the text and the
+/// elapsed milliseconds.
 fn decode_to_string(
-    transcriber: &mut dyn jisuno_asr::transcribe::Transcriber,
+    transcriber: &mut dyn AsrSession,
     pcm: &[f32],
 ) -> anyhow::Result<(String, f64)> {
     let start = Instant::now();
-    let mut parts: Vec<String> = Vec::new();
-    transcriber.transcribe(pcm, &mut |seg: &str| parts.push(seg.to_string()))?;
-    let text = parts.join(" ").trim().to_string();
-    Ok((text, start.elapsed().as_secs_f64() * 1000.0))
+    let hyp = transcriber.transcribe(pcm, &mut |_: &str| {})?;
+    Ok((hyp.text, start.elapsed().as_secs_f64() * 1000.0))
 }
 
 /// First sorted `*.wav` in `fixtures_dir`, loaded as 16 kHz mono; otherwise
@@ -889,7 +892,7 @@ fn fixture_pairs(config: &BenchConfig) -> anyhow::Result<Vec<(String, PathBuf)>>
 /// Decode every `name.wav` with a sibling `name.txt` and score WER.
 fn measure_wer(
     config: &BenchConfig,
-    transcriber: &mut dyn jisuno_asr::transcribe::Transcriber,
+    transcriber: &mut dyn AsrSession,
 ) -> anyhow::Result<(Vec<WerCase>, Option<f64>, String)> {
     if config.fixtures_dir.is_none() {
         return Ok((
@@ -947,13 +950,14 @@ struct StreamingResults {
 
 /// Feed `pcm` to `session` in `push_samples` pieces with no sleeping,
 /// timing each push, then time `finish()`. Returns the transcript, the
-/// per-push costs, and the finish cost.
+/// per-push costs, and the finish cost. Starts a new utterance first.
 fn stream_decode_timed(
-    session: &mut dyn jisuno_asr::transcribe::StreamingTranscriber,
+    session: &mut dyn AsrSession,
     pcm: &[f32],
     push_samples: usize,
 ) -> anyhow::Result<(String, Vec<f64>, f64)> {
     use std::time::Instant;
+    session.begin();
     let mut pushes = Vec::new();
     for chunk in pcm.chunks(push_samples.max(1)) {
         let t0 = Instant::now();
@@ -961,7 +965,7 @@ fn stream_decode_timed(
         pushes.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
     let t0 = Instant::now();
-    let text = session.finish()?;
+    let text = session.finish()?.text;
     let finish_ms = t0.elapsed().as_secs_f64() * 1000.0;
     Ok((text, pushes, finish_ms))
 }
@@ -987,38 +991,40 @@ fn measure_streaming(
     };
     let push_samples = (config.stream_push_ms as usize * SAMPLE_RATE as usize / 1000).max(1);
     let model = jisuno_asr::setup::Model::parse(&config.model)?;
-    let mut session = jisuno_asr::transcribe::load_streaming_with_config(model, stream_config)?;
+    let mut session = jisuno_asr::transcribe::load_session(
+        model,
+        &LoadOptions {
+            stream: stream_config,
+            ..Default::default()
+        },
+    )?;
 
     // Warm-up: one full pass so ORT arenas and threads are hot, matching the
     // full-clip warmup discipline.
     for _ in 0..config.warmup.max(1) {
-        session.reset();
         let _ = stream_decode_timed(&mut *session, clip_5s, push_samples)?;
     }
 
     let mut push_costs = Vec::new();
     let mut finish_5s = Vec::new();
     for _ in 0..config.runs.max(1) {
-        session.reset();
         let (_, pushes, finish_ms) = stream_decode_timed(&mut *session, clip_5s, push_samples)?;
         push_costs.extend(pushes);
         finish_5s.push(finish_ms);
     }
     let mut finish_15s = Vec::new();
     for _ in 0..config.runs.max(1) {
-        session.reset();
         let (_, pushes, finish_ms) = stream_decode_timed(&mut *session, clip_15s, push_samples)?;
         push_costs.extend(pushes);
         finish_15s.push(finish_ms);
     }
 
-    // Streaming WER over the same pairs, one fresh session state per fixture.
+    // Streaming WER over the same pairs, one fresh utterance per fixture.
     let mut cases = Vec::new();
     for (name, wav) in fixture_pairs(config)? {
         let txt = wav.with_extension("txt");
         let reference = std::fs::read_to_string(&txt)?;
         let pcm = jisuno_audio::audio::load_wav_16k_mono(&wav)?;
-        session.reset();
         let (hypothesis, _, _) = stream_decode_timed(&mut *session, &pcm, push_samples)?;
         let score = wer(&reference, &hypothesis);
         cases.push(WerCase {

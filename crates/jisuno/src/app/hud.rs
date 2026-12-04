@@ -76,12 +76,19 @@ impl AppState {
                 countdown_ms,
                 bluetooth,
                 missing_device,
+                // The model does not report confidence or word timing yet.
+                confidence: None,
+                word_confidence: Vec::new(),
+                stable_len: None,
             })
         } else {
             Some(UiHud::ListeningCommand {
                 level: l.level,
                 loading,
                 partial,
+                confidence: None,
+                word_confidence: Vec::new(),
+                stable_len: None,
             })
         }
     }
