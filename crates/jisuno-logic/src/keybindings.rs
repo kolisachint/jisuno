@@ -1358,7 +1358,11 @@ mod tests {
         ];
         for (file, display) in cases {
             let key = parse_key(file).expect("display case must parse");
-            assert_eq!(key.display_on(Platform::MacOs), display, "display of {file}");
+            assert_eq!(
+                key.display_on(Platform::MacOs),
+                display,
+                "display of {file}"
+            );
         }
     }
 

@@ -576,10 +576,7 @@ impl HoldMachine {
                     paused_since: None,
                     paused_ms: paused_ms.saturating_add(elapsed(now_ms, started)),
                 };
-                vec![
-                    Effect::ResumeCapture,
-                    Effect::ShowHud(HudState::HandsFree),
-                ]
+                vec![Effect::ResumeCapture, Effect::ShowHud(HudState::HandsFree)]
             }
             _ => Vec::new(),
         }
@@ -768,12 +765,7 @@ fn elapsed(now_ms: u64, since: u64) -> u64 {
 
 /// Dictation clock of a hands-free session: wall time since it started, minus
 /// finished pauses and the pause in progress (if any).
-fn hands_free_active_ms(
-    now_ms: u64,
-    since: u64,
-    paused_since: Option<u64>,
-    paused_ms: u64,
-) -> u64 {
+fn hands_free_active_ms(now_ms: u64, since: u64, paused_since: Option<u64>, paused_ms: u64) -> u64 {
     let in_progress = paused_since.map_or(0, |started| elapsed(now_ms, started));
     elapsed(now_ms, since)
         .saturating_sub(paused_ms)
@@ -1779,7 +1771,10 @@ mod tests {
         assert!(fx.contains(&Effect::Countdown { secs_left: 11 }));
         assert_eq!(
             m.tick(720_000),
-            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+            vec![
+                Effect::CloseMic { discard: false },
+                transcribe(Mode::Dictate, 0)
+            ]
         );
     }
 
@@ -1792,7 +1787,10 @@ mod tests {
         m.handle(Input::Pause, 10_000);
         assert_eq!(
             m.handle(Input::HandsFreeToggle, 200_000),
-            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+            vec![
+                Effect::CloseMic { discard: false },
+                transcribe(Mode::Dictate, 0)
+            ]
         );
         assert!(m.tick(219_999).is_empty());
         assert_eq!(m.tick(220_000), vec![Effect::HideHud]);
@@ -1809,7 +1807,10 @@ mod tests {
         m.handle(Input::Pause, 6_000);
         assert_eq!(
             m.handle(Input::SilenceDetected, 7_000),
-            vec![Effect::CloseMic { discard: false }, transcribe(Mode::Dictate, 0)]
+            vec![
+                Effect::CloseMic { discard: false },
+                transcribe(Mode::Dictate, 0)
+            ]
         );
     }
 

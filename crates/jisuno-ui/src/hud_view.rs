@@ -521,11 +521,7 @@ fn elapsed(ms: u64) -> Div {
 /// and decoding), label, meta, confidence badge, hands-free controls; a live
 /// text area under the row for partials, notes and the confirm body. `keys`
 /// feeds the key hints; `on_intent` receives the control presses.
-pub fn hud_island(
-    state: &HudState,
-    keys: &KeyLabels,
-    on_intent: Option<&IntentCallback>,
-) -> Div {
+pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentCallback>) -> Div {
     let model: HudModel = render_model(state, keys);
     let row_form = is_row(state);
     let row_h = if row_form { HUD_ROW_H } else { HUD_CHIP_H };

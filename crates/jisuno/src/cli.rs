@@ -581,17 +581,36 @@ mod tests {
     #[test]
     fn ctl_subcommands_parse_to_requests() {
         let cases: [(&[&str], Request); 6] = [
-            (&["ctl", "dictate-start"], Request::Key { key: HoldKey::Dictate, down: true }),
-            (&["ctl", "command-stop"], Request::Key { key: HoldKey::Command, down: false }),
+            (
+                &["ctl", "dictate-start"],
+                Request::Key {
+                    key: HoldKey::Dictate,
+                    down: true,
+                },
+            ),
+            (
+                &["ctl", "command-stop"],
+                Request::Key {
+                    key: HoldKey::Command,
+                    down: false,
+                },
+            ),
             (&["ctl", "toggle"], Request::Toggle),
             (&["ctl", "pause"], Request::Pause),
             (&["ctl", "cancel"], Request::Cancel),
-            (&["ctl", "menu"], Request::Open { window: Window::Menu }),
+            (
+                &["ctl", "menu"],
+                Request::Open {
+                    window: Window::Menu,
+                },
+            ),
         ];
         for (args, expected) in cases {
             let cli = parse(args).expect("parses");
             match cli.command {
-                Some(Command::Ctl(ctl)) => assert_eq!(ctl_request(ctl.command), expected, "{args:?}"),
+                Some(Command::Ctl(ctl)) => {
+                    assert_eq!(ctl_request(ctl.command), expected, "{args:?}")
+                }
                 _ => panic!("not a ctl command: {args:?}"),
             }
         }

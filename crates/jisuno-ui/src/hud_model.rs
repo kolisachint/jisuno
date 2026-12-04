@@ -889,7 +889,9 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
                 confidence: None,
                 word_confidence: Vec::new(),
                 stable_len: None,
-                level_history: vec![0.1, 0.3, 0.2, 0.5, 0.8, 0.6, 0.9, 0.7, 0.4, 0.6, 0.3, 0.5, 0.6],
+                level_history: vec![
+                    0.1, 0.3, 0.2, 0.5, 0.8, 0.6, 0.9, 0.7, 0.4, 0.6, 0.3, 0.5, 0.6,
+                ],
             },
         ),
         (
@@ -1545,14 +1547,17 @@ mod tests {
             mode: Mode::Dictate,
             elapsed_ms: 0,
         };
-        let linux = KeyLabels::from_bindings(&jisuno_logic::keybindings::defaults(), Platform::Linux);
+        let linux =
+            KeyLabels::from_bindings(&jisuno_logic::keybindings::defaults(), Platform::Linux);
         assert_eq!(
             model_with(&state, &linux).secondary_text.as_deref(),
             Some("Ctrl+Alt+P to resume · esc to cancel")
         );
         // An unbound pause drops the key from the copy.
         assert_eq!(
-            model_with(&state, &KeyLabels::default()).secondary_text.as_deref(),
+            model_with(&state, &KeyLabels::default())
+                .secondary_text
+                .as_deref(),
             Some("esc to cancel")
         );
     }
@@ -1562,15 +1567,22 @@ mod tests {
         let text = r#"{"bindings": [{"key": "ctrl+option+shift+p", "command": "voice.pause"}]}"#;
         let bindings = jisuno_logic::keybindings::parse(text).expect("valid");
         assert_eq!(
-            KeyLabels::from_bindings(&bindings, Platform::MacOs).pause.as_deref(),
+            KeyLabels::from_bindings(&bindings, Platform::MacOs)
+                .pause
+                .as_deref(),
             Some("⌃⌥⇧P")
         );
         assert_eq!(
-            KeyLabels::from_bindings(&bindings, Platform::Linux).pause.as_deref(),
+            KeyLabels::from_bindings(&bindings, Platform::Linux)
+                .pause
+                .as_deref(),
             Some("Ctrl+Alt+Shift+P")
         );
         let none = jisuno_logic::keybindings::parse(r#"{"bindings": []}"#).expect("valid");
-        assert_eq!(KeyLabels::from_bindings(&none, Platform::Linux), KeyLabels::default());
+        assert_eq!(
+            KeyLabels::from_bindings(&none, Platform::Linux),
+            KeyLabels::default()
+        );
     }
 
     #[test]

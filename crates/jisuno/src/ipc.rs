@@ -30,7 +30,10 @@ pub enum Request {
     Warm,
     Unload,
     /// Hold key edge: `{"cmd":"key","key":"dictate","down":true}`.
-    Key { key: HoldKey, down: bool },
+    Key {
+        key: HoldKey,
+        down: bool,
+    },
     /// Hands-free toggle (⌃⌥Space): `{"cmd":"toggle"}`.
     Toggle,
     /// Pause/resume a hands-free session: `{"cmd":"pause"}`.
@@ -40,7 +43,9 @@ pub enum Request {
     /// Return in a confirm prompt: `{"cmd":"confirm"}`.
     Confirm,
     /// Open a window: `{"cmd":"open","window":"settings"}`.
-    Open { window: Window },
+    Open {
+        window: Window,
+    },
 }
 
 /// Hold keys reachable over the socket: `dictate` is Right ⌥, `command` is
@@ -175,7 +180,11 @@ pub fn waybar_json(status: &Result<Response, ClientError>) -> String {
         }
         Ok(response) => {
             let message = response.error.as_deref().unwrap_or("request failed");
-            ("jisuno error".to_string(), "error".to_string(), message.to_string())
+            (
+                "jisuno error".to_string(),
+                "error".to_string(),
+                message.to_string(),
+            )
         }
         Err(ClientError::NotRunning) => (
             "jisuno off".to_string(),
