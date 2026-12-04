@@ -1,4 +1,4 @@
-//! The menu bar popover view (macOS only): renders a [`PopoverModel`] at the
+//! The menu bar popover view (macOS and Linux): renders a [`PopoverModel`] at the
 //! sizes in `app-ui.md` §§1/4. System fonts (SF Pro / SF Mono), like the HUD.
 //!
 //! The view emits [`PopoverIntent`]s through the callback; the host performs
@@ -14,6 +14,7 @@ use crate::popover_model::{ModelState, PermissionPane, PopoverIntent, PopoverMod
 /// host can update its state (`entity.update(cx, …)`) and perform the
 /// file/OS side of the intent.
 pub type PopoverEmit = Rc<dyn Fn(PopoverIntent, &mut gpui::Window, &mut gpui::App)>;
+use crate::tokens::{mono_font, ui_font};
 use crate::tokens::{
     Theme, BODY, CAPTION, CONTROL_MIN_H, MICRO, POPOVER_PAD, POPOVER_ROW_H, POPOVER_W,
     RADIUS_CONTROL, RADIUS_WINDOW,
@@ -49,7 +50,7 @@ fn section_label(text: &str, theme: &Theme) -> Div {
     div()
         .text_size(px(MICRO.size))
         .font_weight(FontWeight::MEDIUM)
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text.to_uppercase())
 }
@@ -77,7 +78,7 @@ fn row(theme: &Theme, on_intent: PopoverEmit, intent: Option<PopoverIntent>) -> 
 fn body_text(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(BODY.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(text)
 }
@@ -85,7 +86,7 @@ fn body_text(text: String, theme: &Theme) -> Div {
 fn caption_text(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(CAPTION.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text)
 }
@@ -120,7 +121,7 @@ pub fn popover_view(model: &PopoverModel, theme: &Theme, on_intent: PopoverEmit)
                 .px(px(12.0))
                 .py(px(6.0))
                 .text_size(px(12.0))
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(theme.palette.text))
                 .child(toast.clone()),
         );
@@ -151,7 +152,7 @@ fn header(model: &PopoverModel, theme: &Theme) -> Div {
                     div()
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(theme.palette.text))
                         .child("Jisuno"),
                 )
@@ -226,7 +227,7 @@ fn permission_row(
             .child(
                 div()
                     .text_size(px(BODY.size))
-                    .font_family("SF Pro")
+                    .font_family(ui_font())
                     .text_color(rgb(tone_color("ok", theme.dark)))
                     .child("Allowed"),
             )
@@ -244,7 +245,7 @@ fn permission_row(
         .child(
             div()
                 .text_size(px(BODY.size))
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(tone_color("warning", theme.dark)))
                 .child("Not allowed · Open System Settings"),
         )
@@ -260,7 +261,7 @@ fn secure_row(holder: &str, theme: &Theme) -> Div {
         .child(
             div()
                 .text_size(px(BODY.size))
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(tone_color("caution", theme.dark)))
                 .child(format!("Secure input on ({holder}) · keys paused")),
         )
@@ -294,7 +295,7 @@ fn recent_section(model: &PopoverModel, theme: &Theme, on_intent: PopoverEmit) -
                     .px(px(6.0))
                     .py(px(2.0))
                     .text_size(px(11.0))
-                    .font_family("SF Pro")
+                    .font_family(ui_font())
                     .text_color(rgb(theme.palette.soft))
                     .child(tag.to_string()),
             );
@@ -326,7 +327,7 @@ fn kbd(text: &str, theme: &Theme) -> Div {
         .px(px(6.0))
         .py(px(2.0))
         .text_size(px(11.0))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text.to_string())
 }

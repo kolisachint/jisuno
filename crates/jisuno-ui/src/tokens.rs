@@ -102,9 +102,30 @@ pub const HUD_TOKENS: HudTokens = HudTokens {
     err: 0xff7b72,
 };
 
+/// The UI family for view text: SF Pro on macOS (the system face, by name),
+/// Inter elsewhere (fontconfig resolves it; installed as `fonts-inter`).
+pub fn ui_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "SF Pro"
+    } else {
+        "Inter"
+    }
+}
+
+/// The mono family for meta and countdown text: SF Mono on macOS, JetBrains
+/// Mono elsewhere (installed as `fonts-jetbrains-mono`).
+pub fn mono_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "SF Mono"
+    } else {
+        "JetBrains Mono"
+    }
+}
+
 /// Type roles from §1.2: size/line in px, weight, and whether the role is
 /// secondary (`soft`) or mono. macOS system fonts (SF Pro / SF Mono); nothing
-/// is bundled, so no font files or family names ship here.
+/// is bundled, so no font files ship here. [`ui_font`] / [`mono_font`] give
+/// the family names per platform.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeRole {
     pub size: f32,

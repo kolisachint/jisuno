@@ -1,23 +1,37 @@
 [package]
 name = "jisuno-ui"
-description = "Jisuno app UI foundation: theme tokens and the HUD view (GPUI, macOS)"
+description = "Jisuno app UI foundation: theme tokens and the GPUI views (macOS and Linux)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# Offscreen snapshot tool (`examples/snapshots.rs`): enables GPUI's headless
+# test platform. Off by default; the library never needs it.
+snapshots = ["gpui_platform/test-support"]
+
 [dependencies]
 anyhow = { workspace = true }
 jisuno-logic = { workspace = true }
 serde_json = { workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# The GPUI views build on macOS and Linux. `hud_window` (NSPanel hosting) is
+# macOS-only and needs objc2 on top.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
+
+# Window bootstrap for the examples (mirrors inkuno's `gpui_platform::application()`);
+# the library itself opens no windows. Linux needs an explicit backend.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
 objc2-app-kit = "0.3"
 raw-window-handle = "0.6"
 
-# Window bootstrap for the gallery example only (mirrors inkuno's
-# `gpui_platform::application()`); the library itself opens no windows.
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
+
+[[example]]
+name = "snapshots"
+required-features = ["snapshots"]

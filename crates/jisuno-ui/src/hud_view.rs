@@ -1,13 +1,15 @@
-//! The HUD island view (macOS only): renders a [`HudState`] in the island
+//! The HUD island view (macOS and Linux): renders a [`HudState`] in the island
 //! style at the sizes in `app-ui.md` §§1/3 and the prototype `v3.html`.
 //!
 //! The island is always dark, whatever the palette (§1.1). Level bars redraw
 //! with the state (90 ms in the app); the spinner is a static ring and the
 //! island does not animate on its own, so there is nothing to disable for
 //! Reduce Motion — gpui-pre 0.3 also exposes no reduced-motion query. The
-//! view sets its families to SF Pro (UI) and SF Mono (meta/countdown);
-//! [`load_system_fonts`] reads those faces from `/System/Library/Fonts` at
-//! startup, since no font files ship with the app.
+//! view takes its families from [`ui_font`](crate::tokens::ui_font) and
+//! [`mono_font`](crate::tokens::mono_font): SF Pro / SF Mono on macOS, Inter /
+//! JetBrains Mono on Linux. [`load_system_fonts`] reads the macOS faces from
+//! `/System/Library/Fonts` at startup, since no font files ship with the app;
+//! on Linux it loads nothing.
 
 use gpui::{
     div, hsla, point, prelude::*, px, rgb, App, BoxShadow, Context, DefiniteLength, Div, FontWeight,
@@ -22,6 +24,12 @@ use gpui::{
 /// without that feature gpui renders no text at all, and without loaded
 /// faces it depends on CoreText enumeration alone.
 pub fn load_system_fonts(cx: &mut App) -> anyhow::Result<()> {
+    if !cfg!(target_os = "macos") {
+        // Linux: the families (Inter, JetBrains Mono) resolve through
+        // fontconfig, so there is nothing to read here.
+        let _ = cx;
+        return Ok(());
+    }
     use std::borrow::Cow;
     let mut data = Vec::new();
     for path in [
@@ -44,6 +52,7 @@ pub fn load_system_fonts(cx: &mut App) -> anyhow::Result<()> {
 use crate::hud_model::{
     detail_lines, render_model, tail_text, HudAccent, HudIcon, HudState, PARTIAL_TAIL_CHARS,
 };
+use crate::tokens::{mono_font, ui_font};
 use crate::tokens::{
     BODY, CAPTION, HUD_BAR_H, HUD_MAX_W, HUD_MIN_W, HUD_PAD_BOTTOM_NOTCH, HUD_PAD_TOP_NOTCH,
     HUD_PAD_X, HUD_SPINNER, HUD_TOKENS, MICRO,
@@ -118,7 +127,7 @@ fn mode_label(text: &str, color: u32) -> Div {
     div()
         .text_size(px(MICRO.size))
         .font_weight(FontWeight::SEMIBOLD)
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(color))
         .child(text.to_uppercase())
 }
@@ -155,7 +164,7 @@ fn spinner() -> Div {
 fn meta(text: &str, countdown: bool) -> Div {
     div()
         .text_size(px(11.0))
-        .font_family("SF Mono")
+        .font_family(mono_font())
         .text_color(rgb(if countdown {
             HUD_TOKENS.text
         } else {
@@ -172,7 +181,7 @@ fn chip(text: &str, color: u32) -> Div {
         .px(px(8.0))
         .py(px(2.0))
         .text_size(px(CAPTION.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(color))
         .child(text.to_string())
 }
@@ -240,7 +249,7 @@ pub fn hud_island(state: &HudState) -> Div {
                 island = island.child(
                     div()
                         .text_size(px(if note { CAPTION.size } else { BODY.size }))
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(if note || placeholder {
                             HUD_TOKENS.soft
                         } else {
@@ -255,7 +264,7 @@ pub fn hud_island(state: &HudState) -> Div {
                 div().flex().items_center().gap(px(10.0)).child(
                     div()
                         .text_size(px(BODY.size))
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(HUD_TOKENS.text))
                         .child(model.primary_text),
                 ),

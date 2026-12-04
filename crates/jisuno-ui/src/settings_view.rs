@@ -1,5 +1,5 @@
-//! The Settings window view (macOS only): renders a [`SettingsModel`] with
-//! its eight panes at the sizes in `app-ui.md` §§1/5. System fonts.
+//! The Settings window view (macOS and Linux): renders a [`SettingsModel`] with
+//! its eight panes at the sizes in `app-ui.md` §§1/5. System fonts (see `tokens::ui_font`).
 //!
 //! The view emits [`SettingsIntent`]s through the callback; the host writes
 //! files and feeds updated models back. Key recording: the key cell enters
@@ -22,6 +22,7 @@ pub type SettingsEmit = Rc<dyn Fn(SettingsIntent, &mut gpui::Window, &mut gpui::
 
 /// A tap handler for plain buttons (no intent of its own).
 pub type SettingsTap = Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
+use crate::tokens::{mono_font, ui_font};
 use crate::tokens::{
     Theme, BODY, CAPTION, CONTROL_MIN_H, KBD, LABEL, MICRO, RADIUS_CONTROL, RADIUS_WINDOW,
     SETTINGS_H, SETTINGS_PAD, SETTINGS_SIDEBAR_W, SETTINGS_W, TITLE,
@@ -31,7 +32,7 @@ fn label_text(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(LABEL.size))
         .font_weight(FontWeight::MEDIUM)
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(text)
 }
@@ -39,7 +40,7 @@ fn label_text(text: String, theme: &Theme) -> Div {
 fn body_text(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(BODY.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(text)
 }
@@ -47,7 +48,7 @@ fn body_text(text: String, theme: &Theme) -> Div {
 fn caption(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(CAPTION.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text)
 }
@@ -55,7 +56,7 @@ fn caption(text: String, theme: &Theme) -> Div {
 fn mono(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(12.0))
-        .font_family("SF Mono")
+        .font_family(mono_font())
         .text_color(rgb(theme.palette.text))
         .child(text)
 }
@@ -75,7 +76,7 @@ fn button(
         .justify_center()
         .rounded(px(RADIUS_CONTROL))
         .text_size(px(LABEL.size))
-        .font_family("SF Pro");
+        .font_family(ui_font());
     if primary && enabled {
         b = b
             .bg(rgb(theme.dictate_fill))
@@ -192,7 +193,7 @@ fn options(
                         .items_center()
                         .rounded(px(RADIUS_CONTROL))
                         .text_size(px(LABEL.size))
-                        .font_family("SF Pro");
+                        .font_family(ui_font());
                     if selected {
                         pill = pill
                             .bg(rgb(theme.dictate_fill))
@@ -270,7 +271,7 @@ fn pane_title(title: &str, subtitle: &str, theme: &Theme) -> Div {
             div()
                 .text_size(px(TITLE.size))
                 .font_weight(FontWeight::SEMIBOLD)
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(theme.palette.text))
                 .child(title.to_string()),
         )
@@ -317,7 +318,7 @@ fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
                 .items_center()
                 .rounded(px(RADIUS_CONTROL))
                 .text_size(px(BODY.size))
-                .font_family("SF Pro");
+                .font_family(ui_font());
             if selected {
                 item = item
                     .bg(rgb(theme.palette.selected))
@@ -403,7 +404,7 @@ fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
                             .items_center()
                             .rounded(px(RADIUS_CONTROL))
                             .text_size(px(BODY.size))
-                            .font_family("SF Pro");
+                            .font_family(ui_font());
                         if selected {
                             pill = pill
                                 .bg(rgb(theme.dictate_fill))
@@ -476,7 +477,7 @@ fn notice(text: &str, color: u32, _theme: &Theme) -> Div {
         .py(px(8.0))
         .my(px(4.0))
         .text_size(px(BODY.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(color))
         .child(text.to_string())
 }
@@ -647,7 +648,7 @@ fn keybinding_row_view(
         .rounded(px(4.0))
         .bg(rgb(theme.palette.chip))
         .text_size(px(KBD.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(if recording {
             theme.dictate_text
         } else {
@@ -690,7 +691,7 @@ fn keybinding_row_view(
                 let on_intent = on_intent.clone();
                 div()
                     .text_size(px(BODY.size))
-                    .font_family("SF Pro")
+                    .font_family(ui_font())
                     .text_color(rgb(theme.dictate_text))
                     .cursor_pointer()
                     .on_mouse_down(
@@ -795,7 +796,7 @@ fn section_header(text: &str, theme: &Theme) -> Div {
         .pt(px(10.0))
         .text_size(px(MICRO.size))
         .font_weight(FontWeight::MEDIUM)
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text.to_uppercase())
 }
@@ -814,7 +815,7 @@ fn command_row_view(say: &str, steps: &str, confirm: bool, theme: &Theme) -> Div
                 .px(px(6.0))
                 .py(px(2.0))
                 .text_size(px(11.0))
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(theme.palette.soft))
                 .child("confirm")
         }))
@@ -963,7 +964,7 @@ fn files_pane(files: &[FileRow], theme: &Theme, on_intent: &SettingsEmit) -> Div
                 .child(
                     div()
                         .text_size(px(BODY.size))
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(tone_of(theme, if error { "caution" } else { "ok" })))
                         .child(file.status()),
                 ),

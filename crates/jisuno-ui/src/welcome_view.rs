@@ -1,5 +1,5 @@
-//! The first-run Welcome window view (macOS only): renders a [`WelcomeModel`]
-//! at the sizes in `app-ui.md` §§1/6. System fonts.
+//! The first-run Welcome window view (macOS and Linux): renders a [`WelcomeModel`]
+//! at the sizes in `app-ui.md` §§1/6. System fonts (see `tokens::ui_font`).
 //!
 //! The view emits [`WelcomeIntent`]s through the callback; the host checks
 //! permissions live, runs the download and writes the config files.
@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
 
+use crate::tokens::{mono_font, ui_font};
 use crate::tokens::{
     Theme, BODY, CAPTION, CONTROL_MIN_H, DISPLAY, LABEL, RADIUS_CONTROL, RADIUS_WINDOW, TITLE,
     WELCOME_H, WELCOME_W,
@@ -25,7 +26,7 @@ pub type WelcomeTap = Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 fn body_text(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(BODY.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(text)
 }
@@ -33,7 +34,7 @@ fn body_text(text: String, theme: &Theme) -> Div {
 fn caption(text: String, theme: &Theme) -> Div {
     div()
         .text_size(px(CAPTION.size))
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text)
 }
@@ -53,7 +54,7 @@ fn button(
         .justify_center()
         .rounded(px(RADIUS_CONTROL))
         .text_size(px(LABEL.size))
-        .font_family("SF Pro");
+        .font_family(ui_font());
     if primary && enabled {
         b = b
             .bg(rgb(theme.dictate_fill))
@@ -98,7 +99,7 @@ fn step_header(n: &str, title: &str, theme: &Theme) -> Div {
         .pt(px(4.0))
         .text_size(px(TITLE.size))
         .font_weight(FontWeight::SEMIBOLD)
-        .font_family("SF Pro")
+        .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(format!("{n} · {title}"))
 }
@@ -118,7 +119,7 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
             div()
                 .text_size(px(DISPLAY.size))
                 .font_weight(FontWeight::SEMIBOLD)
-                .font_family("SF Pro")
+                .font_family(ui_font())
                 .text_color(rgb(theme.palette.text))
                 .child("Welcome to Jisuno"),
         )
@@ -150,7 +151,7 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
                 .child(
                     div()
                         .text_size(px(BODY.size))
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(ok_color(theme)))
                         .child(if model.files_written {
                             format!("Written to {}", model.config_path)
@@ -161,7 +162,7 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .font_family("SF Mono")
+                        .font_family(mono_font())
                         .text_color(rgb(theme.palette.text))
                         .child("settings.json · keybindings.json · theme.json · voice-control-config.json · schemas/"),
                 ),
@@ -179,7 +180,7 @@ pub fn welcome_view(model: &WelcomeModel, theme: &Theme, on_intent: WelcomeEmit)
     root = root.child(
         div()
             .text_size(px(BODY.size))
-            .font_family("SF Pro")
+            .font_family(ui_font())
             .text_color(rgb(line_color))
             .child(line),
     );
@@ -254,7 +255,7 @@ fn permission_row(
             div().flex().items_center().child(
                 div()
                     .text_size(px(BODY.size))
-                    .font_family("SF Pro")
+                    .font_family(ui_font())
                     .text_color(rgb(ok_color(theme)))
                     .child("Allowed"),
             ),
@@ -272,7 +273,7 @@ fn permission_row(
                 .child(
                     div()
                         .text_size(px(BODY.size))
-                        .font_family("SF Pro")
+                        .font_family(ui_font())
                         .text_color(rgb(warn_color(theme)))
                         .child("Not allowed"),
                 )
