@@ -5,11 +5,10 @@
 //! backend for a [`Model`] (the family decides which one), and the session
 //! serves both one-shot decodes and the streaming utterance path.
 
-use anyhow::anyhow;
-
 use crate::setup::Model;
 
 pub mod confidence;
+pub mod nemotron;
 pub mod parakeet;
 
 pub use parakeet::StreamConfig;
@@ -109,6 +108,6 @@ pub fn load_session(model: Model, opts: &LoadOptions) -> anyhow::Result<Box<dyn 
                 opts.stream,
             )?))
         }
-        Family::Nemotron => Err(anyhow!("{} is not supported by this build", info.id)),
+        Family::Nemotron => nemotron::load(info, &model.dir()?, opts),
     }
 }

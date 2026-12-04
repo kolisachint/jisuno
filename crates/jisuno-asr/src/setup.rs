@@ -26,7 +26,7 @@ use anyhow::{anyhow, Context};
 
 use crate::download::{self, Progress};
 use crate::tls::TlsOptions;
-use crate::transcribe::{Family, Licence, ModelInfo, Streaming};
+use crate::transcribe::{nemotron, Family, Licence, ModelInfo, Streaming};
 
 /// Where one-time mirrored copies of the model files live, for networks that
 /// can't reach huggingface.co (e.g. behind a corporate proxy). Uploaded
@@ -40,6 +40,9 @@ pub enum Model {
     ParakeetV3Int8,
     /// English-only. istupakov/parakeet-tdt-0.6b-v2-onnx
     ParakeetV2Int8,
+    /// Cache-aware streaming, English. Exported by scripts/nemotron/export.py
+    /// (no download source yet: install with `jisuno models import`).
+    NemotronStreamingEnInt8,
 }
 
 /// One file of a model: where to fetch it, what it must hash to, and how big
@@ -47,12 +50,16 @@ pub enum Model {
 /// files and `shasum -a 256` of the resolved `vocab.txt` for the text files;
 /// all were cross-checked against a local install before pinning.
 pub struct FileSpec {
-    /// Full HuggingFace resolve URL (primary source).
-    pub hf_url: &'static str,
-    /// Filename of the same content as a release asset under [`MIRROR_BASE`].
+    /// Full HuggingFace resolve URL (primary source), when the model has one.
+    pub hf_url: Option<&'static str>,
+    /// Filename of the same content as a release asset under the model's
+    /// mirror base (see [`Model::mirror_base`]).
     pub mirror_name: &'static str,
     /// Filename installed under the model dir.
     pub local_name: &'static str,
+    /// Filename in a `scripts/nemotron/export.py` output directory, when it
+    /// differs from `local_name`. `None` means `local_name`.
+    pub export_name: Option<&'static str>,
     /// Expected lowercase hex sha256 of the file.
     pub sha256: &'static str,
     /// Expected byte size of the file.
@@ -61,63 +68,71 @@ pub struct FileSpec {
 
 const V3_FILES: &[FileSpec] = &[
     FileSpec {
-        hf_url: "https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/encoder-model.int8.onnx",
+        hf_url: Some("https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/encoder-model.int8.onnx"),
         mirror_name: "parakeet-v3-encoder.int8.onnx",
         local_name: "encoder.int8.onnx",
         sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
         size: 652_183_999,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/decoder_joint-model.int8.onnx",
+        hf_url: Some("https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/decoder_joint-model.int8.onnx"),
         mirror_name: "parakeet-v3-decoder_joint.int8.onnx",
         local_name: "decoder_joint.int8.onnx",
         sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
         size: 18_202_004,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/nemo128.onnx",
+        hf_url: Some("https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/nemo128.onnx"),
         mirror_name: "parakeet-v3-nemo128.onnx",
         local_name: "nemo128.onnx",
         sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
         size: 139_764,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/vocab.txt",
+        hf_url: Some("https://huggingface.co/PalatineVision/parakeet-tdt-0.6b-v3-onnx/resolve/main/vocab.txt"),
         mirror_name: "parakeet-v3-vocab.txt",
         local_name: "vocab.txt",
         sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
         size: 93_939,
+        export_name: None,
     },
 ];
 
 const V2_FILES: &[FileSpec] = &[
     FileSpec {
-        hf_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/encoder-model.int8.onnx",
+        hf_url: Some("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/encoder-model.int8.onnx"),
         mirror_name: "parakeet-v2-encoder.int8.onnx",
         local_name: "encoder.int8.onnx",
         sha256: "3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155",
         size: 652_184_014,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/decoder_joint-model.int8.onnx",
+        hf_url: Some("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/decoder_joint-model.int8.onnx"),
         mirror_name: "parakeet-v2-decoder_joint.int8.onnx",
         local_name: "decoder_joint.int8.onnx",
         sha256: "a449f49acd68979d418651dd2dcb737cc0f1bf0225e009e29ee326354edbf7d3",
         size: 8_998_286,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/nemo128.onnx",
+        hf_url: Some("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/nemo128.onnx"),
         mirror_name: "parakeet-v2-nemo128.onnx",
         local_name: "nemo128.onnx",
         sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
         size: 139_764,
+        export_name: None,
     },
     FileSpec {
-        hf_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/vocab.txt",
+        hf_url: Some("https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/vocab.txt"),
         mirror_name: "parakeet-v2-vocab.txt",
         local_name: "vocab.txt",
         sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
         size: 9_384,
+        export_name: None,
     },
 ];
 
@@ -150,21 +165,128 @@ static PARAKEET_V2_INFO: ModelInfo = ModelInfo {
     streaming: Streaming::PauseSplit,
 };
 
+/// Release that will host the Nemotron mirror copies (not uploaded yet).
+const NEMOTRON_MIRROR_BASE: &str =
+    "https://github.com/kolisachint/jisuno/releases/download/models-nemotron-v1";
+
+/// Nemotron weights are under the NVIDIA Open Model License.
+const NEMOTRON_LICENCE: Licence = Licence {
+    name: "NVIDIA Open Model License",
+    url: "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+};
+
+/// Int8 export of nvidia/nemotron-speech-streaming-en-0.6b. Every latency
+/// graph ships, so one install serves all four settings; the runtime loads
+/// only the chosen graph.
+const NEMOTRON_FILES: &[FileSpec] = &[
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-encoder.int8.onnx.data",
+        local_name: nemotron::ENCODER_DATA_FILE,
+        export_name: None,
+        sha256: "a17e1bebab700803033b8b2122ebf2831f913ae57fb7e86447c529e5111327eb",
+        size: 837_750_784,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-encoder-80ms.int8.onnx",
+        local_name: "encoder_80ms.int8.onnx",
+        export_name: Some("encoder_80ms.onnx"),
+        sha256: "864f8e1f3a6fcc88c751f7aab4bac2cf071484e717d937efc0b5e2d5b63a9707",
+        size: 44_532_672,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-encoder-160ms.int8.onnx",
+        local_name: "encoder_160ms.int8.onnx",
+        export_name: Some("encoder_160ms.onnx"),
+        sha256: "2cf57d98c46dac2d2d8fa6102e6d5ba038f457483a4a76806b7d5f3ab31b8af8",
+        size: 44_532_672,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-encoder-560ms.int8.onnx",
+        local_name: "encoder_560ms.int8.onnx",
+        export_name: Some("encoder_560ms.onnx"),
+        sha256: "7c483755abf3ad8e6992616139c17e073cd4904a4732c6ca41802fcd26ea2b77",
+        size: 44_532_672,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-encoder-1120ms.int8.onnx",
+        local_name: "encoder_1120ms.int8.onnx",
+        export_name: Some("encoder_1120ms.onnx"),
+        sha256: "4082aa2eccbe9267afc239242b32a171ab2e2af0b821624a72881e654178061e",
+        size: 44_532_672,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-decoder_joint.int8.onnx",
+        local_name: nemotron::DECODER_FILE,
+        export_name: Some("decoder_joint.onnx"),
+        sha256: "a1de416a443e95e55d2250dbf401a00c3e99f634e99a7917cf4c19b8d46a843e",
+        size: 30_634_408,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-vocab.txt",
+        local_name: nemotron::VOCAB_FILE,
+        export_name: None,
+        sha256: "94c9db05bcc2d33f8d1330168fb7f0a9d7f2760316c7a23f87c895eabca8acaf",
+        size: 4_937,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-preprocessor.json",
+        local_name: nemotron::PREPROCESSOR_FILE,
+        export_name: None,
+        sha256: "9420855af7c7418308893575f77185eab39cefd336488400201f5aa74118b98a",
+        size: 273_967,
+    },
+    FileSpec {
+        hf_url: None,
+        mirror_name: "nemotron-streaming.json",
+        local_name: nemotron::STREAMING_FILE,
+        export_name: None,
+        sha256: "cfe5a70ff9c25043d3e174ef49f416acd1780bfaf3497f91d4825282a60be638",
+        size: 3_654,
+    },
+];
+
+const NEMOTRON_LATENCIES_MS: &[u32] = &[80, 160, 560, 1120];
+
+static NEMOTRON_INFO: ModelInfo = ModelInfo {
+    id: "nemotron-speech-streaming-en-0.6b-int8",
+    display_name: "Nemotron Speech Streaming 0.6B (int8)",
+    family: Family::Nemotron,
+    languages: &["en"],
+    licence: NEMOTRON_LICENCE,
+    streaming: Streaming::CacheAware {
+        latencies_ms: NEMOTRON_LATENCIES_MS,
+        default_ms: 560,
+    },
+};
+
 impl Model {
     /// Parse a CLI model name. Only the full registry ids are accepted.
     pub fn parse(name: &str) -> anyhow::Result<Model> {
         match name.trim().to_lowercase().as_str() {
             "parakeet-tdt-0.6b-v3-int8" => Ok(Model::ParakeetV3Int8),
             "parakeet-tdt-0.6b-v2-int8" => Ok(Model::ParakeetV2Int8),
+            "nemotron-speech-streaming-en-0.6b-int8" => Ok(Model::NemotronStreamingEnInt8),
             other => Err(anyhow!(
-                "unknown model '{other}' (try: parakeet-tdt-0.6b-v3-int8, parakeet-tdt-0.6b-v2-int8)"
+                "unknown model '{other}' (try: parakeet-tdt-0.6b-v3-int8, parakeet-tdt-0.6b-v2-int8, nemotron-speech-streaming-en-0.6b-int8)"
             )),
         }
     }
 
     /// Every known model, default first.
-    pub fn all() -> [Model; 2] {
-        [Model::ParakeetV3Int8, Model::ParakeetV2Int8]
+    pub fn all() -> [Model; 3] {
+        [
+            Model::ParakeetV3Int8,
+            Model::ParakeetV2Int8,
+            Model::NemotronStreamingEnInt8,
+        ]
     }
 
     /// The model `setup` installs when no `--model` is given.
@@ -177,6 +299,7 @@ impl Model {
         match self {
             Model::ParakeetV3Int8 => "parakeet-tdt-0.6b-v3-int8",
             Model::ParakeetV2Int8 => "parakeet-tdt-0.6b-v2-int8",
+            Model::NemotronStreamingEnInt8 => "nemotron-speech-streaming-en-0.6b-int8",
         }
     }
 
@@ -185,6 +308,7 @@ impl Model {
         match self {
             Model::ParakeetV3Int8 => &PARAKEET_V3_INFO,
             Model::ParakeetV2Int8 => &PARAKEET_V2_INFO,
+            Model::NemotronStreamingEnInt8 => &NEMOTRON_INFO,
         }
     }
 
@@ -192,6 +316,15 @@ impl Model {
         match self {
             Model::ParakeetV3Int8 => "~650MB",
             Model::ParakeetV2Int8 => "~631MB",
+            Model::NemotronStreamingEnInt8 => "~1.0GB",
+        }
+    }
+
+    /// Base URL of this model's mirror release assets.
+    fn mirror_base(&self) -> &'static str {
+        match self {
+            Model::ParakeetV3Int8 | Model::ParakeetV2Int8 => MIRROR_BASE,
+            Model::NemotronStreamingEnInt8 => NEMOTRON_MIRROR_BASE,
         }
     }
 
@@ -202,15 +335,17 @@ impl Model {
         match self {
             Model::ParakeetV3Int8 => V3_FILES,
             Model::ParakeetV2Int8 => V2_FILES,
+            Model::NemotronStreamingEnInt8 => NEMOTRON_FILES,
         }
     }
 
     /// `(huggingface_url, mirror_filename, local_filename)` triples, kept
-    /// for callers that only need names and URLs.
+    /// for callers that only need names and URLs (`""` when there is no
+    /// Hugging Face source).
     pub fn files(&self) -> Vec<(&'static str, &'static str, &'static str)> {
         self.specs()
             .iter()
-            .map(|s| (s.hf_url, s.mirror_name, s.local_name))
+            .map(|s| (s.hf_url.unwrap_or(""), s.mirror_name, s.local_name))
             .collect()
     }
 
@@ -490,11 +625,14 @@ pub fn download_model(
             });
             continue;
         }
-        let mirror_url = format!("{MIRROR_BASE}/{}", spec.mirror_name);
-        let sources: [(&str, String); 2] = [
-            ("huggingface", spec.hf_url.to_owned()),
-            ("mirror", mirror_url),
-        ];
+        let mut sources: Vec<(&str, String)> = Vec::new();
+        if let Some(hf) = spec.hf_url {
+            sources.push(("huggingface", hf.to_owned()));
+        }
+        sources.push((
+            "mirror",
+            format!("{}/{}", model.mirror_base(), spec.mirror_name),
+        ));
         let sources_ref: Vec<(&str, &str)> = sources
             .iter()
             .map(|(label, url)| (*label, url.as_str()))
@@ -597,15 +735,84 @@ pub fn list() -> anyhow::Result<()> {
         } else {
             ""
         };
+        let latency = match model.info().streaming {
+            Streaming::CacheAware {
+                latencies_ms,
+                default_ms,
+            } => {
+                let list: Vec<String> = latencies_ms
+                    .iter()
+                    .map(|ms| {
+                        if *ms == default_ms {
+                            format!("{ms}*")
+                        } else {
+                            ms.to_string()
+                        }
+                    })
+                    .collect();
+                format!(" latency ms: {} (* default)", list.join(", "))
+            }
+            Streaming::PauseSplit => String::new(),
+        };
         println!(
-            "{:<28} {:>8} [{}]{}",
+            "{:<28} {:>8} [{}]{}{}",
             model.id(),
             human(model.total_size()),
             mark,
-            default
+            default,
+            latency
         );
     }
     Ok(())
+}
+
+/// `jisuno models import <id> <dir>`: install a model from a local export
+/// directory (`scripts/nemotron/export.py` output). Each pinned file is
+/// looked up in `dir` under its export name, then in `dir`'s parent (the
+/// export keeps its text files beside the `int8/` graph directory). Every
+/// file must match its pinned size and sha256 before the directory is
+/// published atomically, as in a download.
+pub fn import(model: &Model, src: &Path) -> anyhow::Result<()> {
+    if !src.is_dir() {
+        return Err(anyhow!("{} is not a directory", src.display()));
+    }
+    let root = models_root()?;
+    fs::create_dir_all(&root)
+        .with_context(|| format!("failed to create models dir {}", root.display()))?;
+    let _lock = acquire_lock(model)?;
+    let staging = model.staging_dir()?;
+    remove_dir(&staging)?;
+    fs::create_dir_all(&staging)
+        .with_context(|| format!("failed to create staging dir {}", staging.display()))?;
+    let staged = (|| -> anyhow::Result<()> {
+        for spec in model.specs() {
+            let from = find_export_file(src, spec)?;
+            download::verify_file(&from, spec.sha256, spec.size)?;
+            fs::copy(&from, staging.join(spec.local_name))
+                .with_context(|| format!("copying {}", from.display()))?;
+            eprintln!("  {:<24} ok ({})", spec.local_name, human(spec.size));
+        }
+        Ok(())
+    })();
+    if let Err(e) = staged {
+        remove_dir(&staging)?;
+        return Err(e);
+    }
+    atomic_install(&staging, &model.dir()?)?;
+    Ok(())
+}
+
+/// The file for `spec` in an export directory: `dir` first, then its parent.
+fn find_export_file(dir: &Path, spec: &FileSpec) -> anyhow::Result<PathBuf> {
+    let name = spec.export_name.unwrap_or(spec.local_name);
+    let mut candidates = vec![dir.join(name)];
+    if let Some(parent) = dir.parent() {
+        candidates.push(parent.join(name));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| anyhow!("{name} not found in {} (or its parent)", dir.display()))
 }
 
 /// One stderr progress line per update, with an overall percentage across the
@@ -678,18 +885,46 @@ mod tests {
     }
 
     #[test]
-    fn registry_has_four_pinned_files_per_model() {
+    fn registry_pins_every_file() {
         for model in Model::all() {
             let specs = model.specs();
-            assert_eq!(specs.len(), 4, "{}", model.id());
+            let want = if model == Model::NemotronStreamingEnInt8 {
+                9
+            } else {
+                4
+            };
+            assert_eq!(specs.len(), want, "{}", model.id());
             for spec in specs {
                 assert!(!spec.sha256.is_empty(), "{}", spec.local_name);
                 assert_eq!(spec.sha256.len(), 64, "{}", spec.local_name);
                 assert!(spec.size > 0, "{}", spec.local_name);
-                assert!(!spec.hf_url.is_empty());
+                assert!(spec.hf_url.is_some() || model == Model::NemotronStreamingEnInt8);
             }
         }
         assert_eq!(Model::ParakeetV3Int8.files().len(), 4);
+        assert_eq!(Model::NemotronStreamingEnInt8.files().len(), 9);
+    }
+
+    #[test]
+    fn nemotron_local_names_are_what_the_runtime_loads() {
+        let names: Vec<&str> = Model::NemotronStreamingEnInt8
+            .specs()
+            .iter()
+            .map(|s| s.local_name)
+            .collect();
+        assert!(names.contains(&"encoder.int8.onnx.data"));
+        assert!(names.contains(&"encoder_560ms.int8.onnx"));
+        assert!(names.contains(&"decoder_joint.int8.onnx"));
+        assert!(names.contains(&"vocab.txt"));
+        assert!(names.contains(&"preprocessor.json"));
+        assert!(names.contains(&"streaming.json"));
+        // Graph names differ from the export's, so import renames them.
+        let encoder = Model::NemotronStreamingEnInt8
+            .specs()
+            .iter()
+            .find(|s| s.local_name == "encoder_80ms.int8.onnx")
+            .expect("80 ms graph");
+        assert_eq!(encoder.export_name, Some("encoder_80ms.onnx"));
     }
 
     #[test]
@@ -758,12 +993,35 @@ mod tests {
         let v2 = Model::ParakeetV2Int8.info();
         assert_eq!(v2.id, Model::ParakeetV2Int8.id());
         assert_eq!(v2.languages, &["en"]);
-        for model in Model::all() {
+        for model in [Model::ParakeetV3Int8, Model::ParakeetV2Int8] {
             let info = model.info();
             assert_eq!(info.family, Family::Parakeet);
             assert_eq!(info.streaming, Streaming::PauseSplit);
             assert_eq!(info.licence.name, "CC-BY-4.0");
         }
+        let nemotron = Model::NemotronStreamingEnInt8.info();
+        assert_eq!(nemotron.id, Model::NemotronStreamingEnInt8.id());
+        assert_eq!(nemotron.family, Family::Nemotron);
+        assert_eq!(nemotron.languages, &["en"]);
+        assert_eq!(
+            nemotron.streaming,
+            Streaming::CacheAware {
+                latencies_ms: &[80, 160, 560, 1120],
+                default_ms: 560,
+            }
+        );
+    }
+
+    #[test]
+    fn nemotron_model_ref_takes_its_latencies() {
+        let ok = ModelRef::parse("nemotron-speech-streaming-en-0.6b-int8@80").expect("80 ms");
+        assert_eq!(ok.latency_ms, Some(80));
+        assert_eq!(ok.model, Model::NemotronStreamingEnInt8);
+        assert!(ModelRef::parse("nemotron-speech-streaming-en-0.6b-int8@100").is_err());
+        assert_eq!(
+            Model::parse("Nemotron-Speech-Streaming-EN-0.6B-Int8").unwrap(),
+            Model::NemotronStreamingEnInt8
+        );
     }
 
     #[test]

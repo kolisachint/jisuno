@@ -221,25 +221,6 @@ pub fn session_bind_argv(binding: &Binding, exe: &Path) -> Option<Vec<String>> {
     ])
 }
 
-/// `hyprctl` arguments that bind Esc to `jisuno ctl cancel` while the popover
-/// is open: `cancel` closes it (the popover has no key handler of its own).
-pub fn popover_escape_bind_argv(exe: &Path) -> Vec<String> {
-    vec![
-        "keyword".to_string(),
-        "bind".to_string(),
-        format!(",Escape,exec,{}", exec_command(exe, "cancel")),
-    ]
-}
-
-/// `hyprctl` arguments that remove every Esc bind (session or popover).
-pub fn escape_unbind_argv() -> Vec<String> {
-    vec![
-        "keyword".to_string(),
-        "unbind".to_string(),
-        ",Escape".to_string(),
-    ]
-}
-
 /// `hyprctl` arguments that remove a session bind. Example for Esc:
 /// `["keyword", "unbind", ",Escape"]`.
 pub fn session_unbind_argv(binding: &Binding) -> Vec<String> {
@@ -470,26 +451,6 @@ bind = CTRL ALT, comma, exec, /usr/bin/jisuno ctl settings
         assert_eq!(
             tilde_path(Path::new("/home/u/x"), None),
             PathBuf::from("/home/u/x")
-        );
-    }
-
-    #[test]
-    fn popover_escape_bind_strings() {
-        assert_eq!(
-            popover_escape_bind_argv(Path::new(EXE)),
-            vec![
-                "keyword".to_string(),
-                "bind".to_string(),
-                ",Escape,exec,/usr/bin/jisuno ctl cancel".to_string(),
-            ]
-        );
-        assert_eq!(
-            escape_unbind_argv(),
-            vec![
-                "keyword".to_string(),
-                "unbind".to_string(),
-                ",Escape".to_string()
-            ]
         );
     }
 

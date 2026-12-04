@@ -16,7 +16,10 @@ ndarray = { workspace = true }
 ort = { workspace = true }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
+rustfft = { workspace = true }
 rustls-pemfile = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 ureq = { workspace = true }
 webpki-roots = { workspace = true }
