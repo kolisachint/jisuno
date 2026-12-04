@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import platform
+import shutil
 import time
 from pathlib import Path
 
@@ -65,7 +66,7 @@ def onnx_io_specs(path: Path) -> dict:
         tt = v.type.tensor_type
         dims = []
         for d in tt.shape.dim:
-            dims.append(d.dim_param if d.dim_param else int(d.dim_value))
+            dims.append("dynamic" if d.dim_param else int(d.dim_value))
         return {"name": v.name, "dtype": onnx.TensorProto.DataType.Name(tt.elem_type), "shape": dims}
 
     return {"inputs": [spec(v) for v in m.graph.input], "outputs": [spec(v) for v in m.graph.output]}
@@ -197,19 +198,28 @@ def export_encoder(model, right: int, path: Path) -> dict:
 def export_decoder(model, path: Path) -> None:
     dj = RNNTDecoderJoint(model.decoder, model.joint)
     t0 = time.time()
-    dj.export(str(path), onnx_opset_version=ONNX_OPSET, do_constant_folding=True, check_trace=False)
+    export_to_file(
+        lambda tmp_graph: dj.export(str(tmp_graph), onnx_opset_version=ONNX_OPSET,
+                                    do_constant_folding=True, check_trace=False),
+        path,
+        external=False,  # ~35 MB, keep it a single file
+    )
     print(f"  decoder_joint: exported in {time.time() - t0:.0f}s -> {path.name}", flush=True)
 
 
 def quantize(src: Path, dst: Path, per_channel: bool) -> None:
     t0 = time.time()
-    quantize_dynamic(
-        model_input=str(src),
-        model_output=str(dst),
-        weight_type=QuantType.QInt8,
-        op_types_to_quantize=["MatMul", "Gemm"],
-        per_channel=per_channel,
-        use_external_data_format=True,
+    export_to_file(
+        lambda tmp_graph: quantize_dynamic(
+            model_input=str(src),
+            model_output=str(tmp_graph),
+            weight_type=QuantType.QInt8,
+            op_types_to_quantize=["MatMul", "Gemm"],
+            per_channel=per_channel,
+            use_external_data_format=True,
+        ),
+        dst,
+        external=dst.name.startswith("encoder"),
     )
     print(f"  quantized {src.name} -> int8 in {time.time() - t0:.0f}s", flush=True)
 

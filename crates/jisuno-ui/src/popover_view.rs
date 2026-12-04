@@ -1,5 +1,5 @@
 //! The menu bar popover view (macOS and Linux): renders a [`PopoverModel`] at the
-//! sizes in `app-ui.md` §§1/4. System fonts (SF Pro / SF Mono), like the HUD.
+//! sizes in `app-ui.md` §§1/4. System fonts (see `tokens::ui_font`), like the HUD.
 //!
 //! The view emits [`PopoverIntent`]s through the callback; the host performs
 //! them and feeds updated models back.
@@ -14,7 +14,7 @@ use crate::popover_model::{ModelState, PermissionPane, PopoverIntent, PopoverMod
 /// host can update its state (`entity.update(cx, …)`) and perform the
 /// file/OS side of the intent.
 pub type PopoverEmit = Rc<dyn Fn(PopoverIntent, &mut gpui::Window, &mut gpui::App)>;
-use crate::tokens::{mono_font, ui_font};
+use crate::tokens::ui_font;
 use crate::tokens::{
     Theme, BODY, CAPTION, CONTROL_MIN_H, MICRO, POPOVER_PAD, POPOVER_ROW_H, POPOVER_W,
     RADIUS_CONTROL, RADIUS_WINDOW,

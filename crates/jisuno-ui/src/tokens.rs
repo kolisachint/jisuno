@@ -24,83 +24,111 @@ pub struct Palette {
     pub warning: u32,
 }
 
-/// Quiet light (`theme.json` `quiet-light`).
+/// Jisuno light (`theme.json` `jisuno-light`): a cool, faintly violet
+/// neutral set so the violet accent reads as part of the surface (§1.1).
 pub const QUIET_LIGHT: Palette = Palette {
     bg: 0xffffff,
-    panel: 0xffffff,
-    ground: 0xeff0f1,
-    code_bg: 0xfbfbfb,
-    popover: 0xfafafa,
-    border: 0xeaebeb,
-    text: 0x1f2225,
-    soft: 0x686a6c,
-    selected: 0xd8e7fd,
-    chip: 0xf6f6f7,
-    chip_line: 0xe2e3e3,
-    caution: 0xc93a3a,
-    ok: 0x2a7b4d,
-    warning: 0x9e5f09,
+    panel: 0xfbfaff,
+    ground: 0xf3f1f9,
+    code_bg: 0xf8f7fc,
+    popover: 0xfdfcff,
+    border: 0xe6e2f0,
+    text: 0x1c1a26,
+    soft: 0x625d73,
+    selected: 0xece6fd,
+    chip: 0xf4f2fa,
+    chip_line: 0xe0dcec,
+    caution: 0xc4314b,
+    ok: 0x1f7a4a,
+    warning: 0x9a5b00,
 };
 
-/// Quiet dark (`theme.json` `quiet-dark`).
+/// Jisuno dark (`theme.json` `jisuno-dark`, the default): deep violet-black
+/// glass, as in the v4 mock (§1.1).
 pub const QUIET_DARK: Palette = Palette {
-    bg: 0x1c1c1e,
-    panel: 0x2c2c2e,
-    ground: 0x141517,
-    code_bg: 0x232325,
-    popover: 0x2a2a2c,
-    border: 0x38393b,
-    text: 0xe6e6e6,
-    soft: 0x959596,
-    selected: 0x243654,
-    chip: 0x262628,
-    chip_line: 0x3a3b3e,
-    caution: 0xff7b72,
-    ok: 0x58c48a,
-    warning: 0xe0a23c,
+    bg: 0x15131f,
+    panel: 0x1d1a2b,
+    ground: 0x0f0d18,
+    code_bg: 0x1a1726,
+    popover: 0x1b1828,
+    border: 0x2d2940,
+    text: 0xece9f5,
+    soft: 0x9b96ad,
+    selected: 0x2e2550,
+    chip: 0x241f35,
+    chip_line: 0x3a3452,
+    caution: 0xff7b8a,
+    ok: 0x4ade80,
+    warning: 0xfbbf24,
 };
 
 /// The selected sidebar pill is the text at 7.2 % (Quiet rule, §1.1).
 pub const PILL_ALPHA: f32 = 0.072;
 
-/// Jisuno's two accent fills, the same in both palettes (§1.1).
-pub const DICTATE_FILL: u32 = 0x3a85f7;
-pub const COMMAND_FILL: u32 = 0xe39b17;
+/// Jisuno's two accent fills, the same in both palettes (§1.1): violet for
+/// dictation, cyan for commands.
+pub const DICTATE_FILL: u32 = 0x8b5cf6;
+pub const COMMAND_FILL: u32 = 0x06b6d4;
 
 /// Dictate text/glyph colours: `legible` at 4.5:1 from the fill (§1.1).
-pub const DICTATE_TEXT_LIGHT: u32 = 0x095ad7;
-pub const DICTATE_TEXT_DARK: u32 = 0x7faffa;
+pub const DICTATE_TEXT_LIGHT: u32 = 0x6d28d9;
+pub const DICTATE_TEXT_DARK: u32 = 0xc4b5fd;
 /// Command text/glyph colours: `legible` at 4.5:1 from the fill (§1.1).
-pub const COMMAND_TEXT_LIGHT: u32 = 0x865c0e;
-pub const COMMAND_TEXT_DARK: u32 = 0xe8a01c;
+pub const COMMAND_TEXT_LIGHT: u32 = 0x0e7490;
+pub const COMMAND_TEXT_DARK: u32 = 0x67e8f9;
 
 /// Primary button label: white on light, near-black on dark (§1.1).
 pub const BUTTON_LABEL_LIGHT: u32 = 0xffffff;
-pub const BUTTON_LABEL_DARK: u32 = 0x1c1c1e;
+pub const BUTTON_LABEL_DARK: u32 = 0x15131f;
 
-/// The HUD island is always dark, whatever the palette (§1.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The HUD pill is always dark glass, whatever the palette (§3). One
+/// colour per state: listening (dictate violet / command cyan), paused
+/// (amber), processing (blue), done (green), error (red).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudTokens {
+    /// Pill fill, drawn at `bg_alpha` over the desktop.
     pub bg: u32,
+    pub bg_alpha: f32,
+    /// 1 px rim, white at `rim_alpha`.
+    pub rim_alpha: f32,
     pub text: u32,
     pub soft: u32,
     pub chip: u32,
     pub dictate: u32,
+    /// Deep end of the dictate orb gradient.
+    pub dictate_deep: u32,
     pub command: u32,
+    pub command_deep: u32,
+    pub paused: u32,
+    pub processing: u32,
     pub ok: u32,
     pub err: u32,
+    /// Glow around the pill in the state colour, at this alpha.
+    pub glow_alpha: f32,
 }
 
 pub const HUD_TOKENS: HudTokens = HudTokens {
-    bg: 0x0b0b0c,
-    text: 0xf2f2f3,
-    soft: 0x8b8d91,
-    chip: 0x26272b,
-    dictate: 0x7faffa,
-    command: 0xe8a01c,
-    ok: 0x58c48a,
-    err: 0xff7b72,
+    bg: 0x141122,
+    bg_alpha: 0.94,
+    rim_alpha: 0.09,
+    text: 0xf5f3ff,
+    soft: 0x9e98b5,
+    chip: 0x26213a,
+    dictate: 0xa78bfa,
+    dictate_deep: 0x7c3aed,
+    command: 0x22d3ee,
+    command_deep: 0x0891b2,
+    paused: 0xfbbf24,
+    processing: 0x60a5fa,
+    ok: 0x4ade80,
+    err: 0xf87171,
+    glow_alpha: 0.35,
 };
+
+/// Confidence bands for the HUD badge and low-confidence words (§3.4):
+/// high >= 0.90, medium >= 0.70, low below.
+pub const CONFIDENCE_HIGH: f32 = 0.90;
+pub const CONFIDENCE_MEDIUM: f32 = 0.70;
 
 /// The UI family for view text: SF Pro on macOS (the system face, by name),
 /// Inter elsewhere (fontconfig resolves it; installed as `fonts-inter`).

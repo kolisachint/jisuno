@@ -94,7 +94,7 @@ const V2_FILES: &[FileSpec] = &[
         hf_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/main/encoder-model.int8.onnx",
         mirror_name: "parakeet-v2-encoder.int8.onnx",
         local_name: "encoder.int8.onnx",
-        sha256: "3e0581fda6ab843888b51e56d5ee78b6d5bc3237ec113af1f732d1d5286aa155",
+        sha256: "3e0581fda6ab843888b51e56d7ee78b6d5bc3237ec113af1f732d1d5286aa155",
         size: 652_184_014,
     },
     FileSpec {
