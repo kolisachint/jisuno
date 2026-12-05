@@ -43,6 +43,7 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
 | `model` | string | `parakeet-tdt-0.6b-v3-int8` | `parakeet-tdt-0.6b-v3-int8` (multilingual) or `parakeet-tdt-0.6b-v2-int8` (English only). See [Models](models.md). |
+| `model_latency_ms` | integer or null | `null` | Streaming latency for `nemotron-speech-streaming-en-0.6b-int8`: `80`, `160`, `560` or `1120` ms. Lower shows words sooner; higher is more accurate. `null` uses the model default (560). Ignored by Parakeet. Changing it restarts the model in the running app. |
 | `model_load` | enum | `on_demand` | `on_demand` loads when you start speaking. `at_login` loads at login. |
 | `unload_after_idle_min` | integer, 0 or more | `10` | Minutes without use before the model unloads. `0` means never. |
 | `input_device` | string | `system` | `system` for the system input, or the exact name of a device. If the device is not connected, Jisuno uses the system input and shows a HUD note. Pick it in Settings → Audio. |
