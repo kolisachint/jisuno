@@ -12,8 +12,9 @@
 use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, Platform, When};
 use jisuno_logic::voice_control::{CommandDef, Config, WindowDef};
 
-/// The `source` line the Linux Keybindings pane shows in samples.
-const HYPRLAND_SOURCE_SAMPLE: &str = "source = ~/.config/hypr/jisuno.conf";
+/// The bindings-file path the Linux Keybindings pane shows in samples
+/// (`~` for `$HOME`). Bare — the view adds `source = ` on stock Hyprland.
+const HYPRLAND_PATH_SAMPLE: &str = "~/.config/hypr/jisuno.conf";
 
 /// The eight Settings panes (§5), in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -930,9 +931,13 @@ pub struct SettingsModel {
     /// Linux: the bindings file exists (`jisuno.conf`, or `shortcuts.lua`
     /// on Omarchy).
     pub hyprland_conf_written: bool,
-    /// Linux: the `source = …` line for `hyprland.conf`, or the
-    /// `shortcuts.lua` path Omarchy loads itself.
+    /// Linux: the bindings-file path, `~` for `$HOME`
+    /// (`hypr/jisuno.conf`, or `jisuno/shortcuts.lua` on Omarchy). Bare —
+    /// the view adds `source = ` on stock Hyprland, and Copy copies the
+    /// shown string.
     pub hyprland_source: String,
+    /// Linux: the caption under the bindings row.
+    pub hyprland_source_detail: String,
     /// Linux: the Omarchy lua layout is in use (binds live in `shortcuts.lua`).
     pub hyprland_omarchy: bool,
 }
@@ -978,6 +983,17 @@ impl SettingsModel {
                 when: binding.when,
                 hold: binding.hold,
             });
+        }
+    }
+
+    /// The Linux mono row, also the Copy target: the `source = …` line on
+    /// stock Hyprland, the bare path on Omarchy (it loads itself —
+    /// nothing to paste, and no suffix to leak into the clipboard).
+    pub fn hyprland_source_display(&self) -> String {
+        if self.hyprland_omarchy {
+            self.hyprland_source.clone()
+        } else {
+            format!("source = {}", self.hyprland_source)
         }
     }
 
@@ -1053,7 +1069,9 @@ impl SettingsModel {
             files: file_rows("~/.config/jisuno", &[]),
             platform: Platform::MacOs,
             hyprland_conf_written: false,
-            hyprland_source: HYPRLAND_SOURCE_SAMPLE.into(),
+            hyprland_source: HYPRLAND_PATH_SAMPLE.into(),
+            hyprland_source_detail: "Add this line to hyprland.conf. Jisuno does not edit it."
+                .into(),
             hyprland_omarchy: false,
         }
     }
@@ -1064,6 +1082,20 @@ impl SettingsModel {
         Self {
             platform: Platform::Linux,
             hyprland_conf_written: true,
+            ..Self::sample()
+        }
+    }
+
+    /// The Linux sample on Omarchy: the binds live in `shortcuts.lua`, so
+    /// the row shows the bare path with the Omarchy caption.
+    pub fn sample_linux_omarchy() -> Self {
+        Self {
+            platform: Platform::Linux,
+            hyprland_conf_written: true,
+            hyprland_source: "~/.config/jisuno/shortcuts.lua".into(),
+            hyprland_source_detail:
+                "Omarchy loads this file when jisuno is the default dictation backend.".into(),
+            hyprland_omarchy: true,
             ..Self::sample()
         }
     }
@@ -1098,9 +1130,9 @@ pub enum SettingsIntent {
         key: String,
         value: serde_json::Value,
     },
-    /// Linux: write `~/.config/hypr/jisuno.conf` (the `setup hyprland` generator).
+    /// Linux: write the bindings file (`jisuno.conf`, or `shortcuts.lua` on Omarchy).
     WriteHyprlandConfig,
-    /// Copy text to the clipboard (Linux: the `source = …` line).
+    /// Copy text to the clipboard (Linux: the bindings line).
     CopyText(String),
     /// The key cell was clicked: enter recording mode for this command.
     StartRecording {
@@ -1455,6 +1487,35 @@ mod tests {
             .iter()
             .all(|row| row.measured_display() == "not measured"));
         assert_eq!(perf_pass(&perf[0]), None);
+    }
+
+    #[test]
+    fn omarchy_settings_row_shows_the_bare_path() {
+        // Blocker regression: the `(loads automatically; …)` suffix used
+        // to ride along into the clipboard. The Settings Copy target on
+        // Omarchy is the bare `shortcuts.lua` path.
+        let model = SettingsModel::sample_linux_omarchy();
+        assert!(model.hyprland_omarchy);
+        assert_eq!(model.hyprland_source, "~/.config/jisuno/shortcuts.lua");
+        assert_eq!(
+            model.hyprland_source_display(),
+            "~/.config/jisuno/shortcuts.lua"
+        );
+        assert!(!model.hyprland_source_display().contains('('));
+        assert_eq!(
+            model.hyprland_source_detail,
+            "Omarchy loads this file when jisuno is the default dictation backend."
+        );
+        let stock = SettingsModel::sample();
+        assert!(!stock.hyprland_omarchy);
+        assert_eq!(
+            stock.hyprland_source_display(),
+            "source = ~/.config/hypr/jisuno.conf"
+        );
+        assert_eq!(
+            stock.hyprland_source_detail,
+            "Add this line to hyprland.conf. Jisuno does not edit it."
+        );
     }
 
     #[test]

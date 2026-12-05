@@ -250,24 +250,27 @@ fn permission_row(
                 .child(badge("Allowed", Tone::Ok, theme)),
         )
     } else {
-        prow(
-            theme,
-            Some(emit_tap(on_intent, PopoverIntent::OpenPermissionPane(pane))),
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .w_full()
-                .min_h(px(ROW_MIN_H))
-                .child(name)
-                .child(badge("Not allowed", Tone::Warning, theme))
-                .child(
-                    div()
-                        .text_size(px(BODY.size))
-                        .text_color(rgb(theme.palette.soft))
-                        .child("›"),
-                ),
-        )
+        // No System Settings deep link on Linux: the row is inert (no tap,
+        // no chevron), only the badge answers it.
+        let link = pane.settings_link(Platform::current());
+        let tap = link.map(|_| emit_tap(on_intent, PopoverIntent::OpenPermissionPane(pane)));
+        let mut content = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .min_h(px(ROW_MIN_H))
+            .child(name)
+            .child(badge("Not allowed", Tone::Warning, theme));
+        if link.is_some() {
+            content = content.child(
+                div()
+                    .text_size(px(BODY.size))
+                    .text_color(rgb(theme.palette.soft))
+                    .child("›"),
+            );
+        }
+        prow(theme, tap, content)
     }
 }
 

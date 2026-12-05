@@ -648,12 +648,11 @@ impl AppState {
             .collect();
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
         let platform = Platform::current();
-        let (hyprland_conf_written, hyprland_source, hyprland_omarchy) =
-            if platform == Platform::Linux {
-                hyprland_conf_facts()
-            } else {
-                (false, String::new(), false)
-            };
+        let hyprland = if platform == Platform::Linux {
+            hyprland_conf_facts()
+        } else {
+            HyprlandConfFacts::default()
+        };
         SettingsModel {
             pane: keep
                 .map(|model| model.pane)
@@ -738,9 +737,10 @@ impl AppState {
             bench_running: self.bench_running,
             files: file_rows(&dir, &file_errors),
             platform,
-            hyprland_conf_written,
-            hyprland_source,
-            hyprland_omarchy,
+            hyprland_conf_written: hyprland.written,
+            hyprland_source: hyprland.path.clone(),
+            hyprland_source_detail: hyprland.settings_detail().to_string(),
+            hyprland_omarchy: hyprland.omarchy,
         }
     }
 
@@ -1392,23 +1392,59 @@ impl AppState {
 /// Linux Welcome steps from the live checks. `allowed` is the
 /// `perm_granted` triple: microphone, text insertion, hotkeys.
 fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
-    let (conf_written, source_line, omarchy) = hyprland_conf_facts();
+    let facts = hyprland_conf_facts();
     LinuxSteps {
         microphone: allowed[0],
         text_insertion: allowed[1],
         hotkeys: allowed[2],
         hyprland: std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
-        conf_written,
-        source_line,
-        omarchy,
+        conf_written: facts.written,
+        source_line: facts.path.clone(),
+        source_detail: facts.welcome_detail().to_string(),
+        omarchy: facts.omarchy,
     }
 }
 
-/// Linux: whether the bindings file exists, the line that enables it, and
-/// whether the Omarchy layout is in use. The line is `source = …` for
-/// `hyprland.conf`, or the `shortcuts.lua` path Omarchy loads itself
-/// (`~` for `$HOME`). Empty line when no path can be resolved.
-fn hyprland_conf_facts() -> (bool, String, bool) {
+/// Linux Hyprland facts feeding the Welcome Hotkeys step and the Settings
+/// Keybindings pane: whether the bindings file exists, its path (`~` for
+/// `$HOME`), and whether the Omarchy lua layout is in use. The path is
+/// bare — the views add `source = ` on stock Hyprland; the old Omarchy
+/// `(loads automatically; …)` suffix leaked into the Copy button. Empty
+/// path when no path can be resolved.
+#[derive(Debug, Clone, Default)]
+struct HyprlandConfFacts {
+    written: bool,
+    path: String,
+    omarchy: bool,
+}
+
+impl HyprlandConfFacts {
+    /// The caption under the Welcome Hotkeys mono row.
+    fn welcome_detail(&self) -> &'static str {
+        if self.omarchy {
+            if self.written {
+                "Written. Reload Hyprland to pick up the binds."
+            } else {
+                "Write the config, then reload Hyprland."
+            }
+        } else if self.written {
+            "Written. Add this line to hyprland.conf, then reload Hyprland."
+        } else {
+            "Add this line to hyprland.conf after writing the config."
+        }
+    }
+
+    /// The caption under the Settings Keybindings mono row.
+    fn settings_detail(&self) -> &'static str {
+        if self.omarchy {
+            "Omarchy loads this file when jisuno is the default dictation backend."
+        } else {
+            "Add this line to hyprland.conf. Jisuno does not edit it."
+        }
+    }
+}
+
+fn hyprland_conf_facts() -> HyprlandConfFacts {
     use jisuno_logic::hyprland::BindTarget;
 
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -1416,21 +1452,28 @@ fn hyprland_conf_facts() -> (bool, String, bool) {
     match crate::cli::hyprland_bind_target() {
         BindTarget::Conf => {
             let Ok(path) = crate::cli::hyprland_conf_path() else {
-                return (false, String::new(), false);
+                return HyprlandConfFacts::default();
             };
             let shown = hyprland::tilde_path(&path, home.as_deref());
-            (path.exists(), hyprland::source_line(&shown), false)
+            HyprlandConfFacts {
+                written: path.exists(),
+                path: shown.display().to_string(),
+                omarchy: false,
+            }
         }
         BindTarget::ShortcutsLua => {
             let Some(path) = hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref()) else {
-                return (false, String::new(), true);
+                return HyprlandConfFacts {
+                    omarchy: true,
+                    ..HyprlandConfFacts::default()
+                };
             };
             let shown = hyprland::tilde_path(&path, home.as_deref());
-            (
-                path.exists(),
-                format!("{} (loads automatically; reload Hyprland)", shown.display()),
-                true,
-            )
+            HyprlandConfFacts {
+                written: path.exists(),
+                path: shown.display().to_string(),
+                omarchy: true,
+            }
         }
     }
 }

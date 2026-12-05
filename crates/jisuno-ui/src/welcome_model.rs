@@ -121,9 +121,14 @@ pub struct LinuxSteps {
     pub hyprland: bool,
     /// The bindings file exists (`jisuno.conf`, or `shortcuts.lua` on Omarchy).
     pub conf_written: bool,
-    /// The `source = …` line for `hyprland.conf`, `~` for `$HOME`; the
-    /// `shortcuts.lua` path Omarchy loads itself on Omarchy.
+    /// The bindings-file path, `~` for `$HOME`: `hypr/jisuno.conf` on
+    /// stock Hyprland, `jisuno/shortcuts.lua` on Omarchy. Bare — never a
+    /// `source = …` line or a parenthetical; the view adds `source = ` on
+    /// stock, and Copy copies exactly what the mono row shows.
     pub source_line: String,
+    /// The caption under the Hotkeys mono row: what to do with the line
+    /// (add it to `hyprland.conf`, or reload on Omarchy).
+    pub source_detail: String,
     /// The Omarchy lua layout is in use (binds live in `shortcuts.lua`).
     pub omarchy: bool,
 }
@@ -139,6 +144,18 @@ impl LinuxSteps {
     /// Every blocking step is done (`Start Jisuno` is enabled).
     pub fn all_done(&self) -> bool {
         self.microphone && self.text_insertion && self.hotkeys_done()
+    }
+
+    /// The Hotkeys mono row, also the Copy target: the `source = …` line
+    /// on stock Hyprland, the bare `shortcuts.lua` path on Omarchy (it
+    /// loads itself — nothing to paste, and no suffix to leak into the
+    /// clipboard).
+    pub fn source_display(&self) -> String {
+        if self.omarchy {
+            self.source_line.clone()
+        } else {
+            format!("source = {}", self.source_line)
+        }
     }
 }
 
@@ -248,8 +265,33 @@ impl WelcomeModel {
                 hotkeys: false,
                 hyprland: true,
                 conf_written: false,
-                source_line: "source = ~/.config/hypr/jisuno.conf".into(),
+                source_line: "~/.config/hypr/jisuno.conf".into(),
+                source_detail: "Add this line to hyprland.conf after writing the config.".into(),
                 omarchy: false,
+            },
+            files_written: true,
+            config_path: "~/.config/jisuno/".into(),
+            model_present: false,
+            download: None,
+        }
+    }
+
+    /// The Linux sample on Omarchy: the lua layout is in use, so the
+    /// Hotkeys row shows the bare `shortcuts.lua` path (no `source = …`,
+    /// no suffix) with the reload caption.
+    pub fn sample_linux_omarchy() -> Self {
+        Self {
+            platform: Platform::Linux,
+            allowed: [false; 3],
+            linux: LinuxSteps {
+                microphone: true,
+                text_insertion: true,
+                hotkeys: false,
+                hyprland: true,
+                conf_written: true,
+                source_line: "~/.config/jisuno/shortcuts.lua".into(),
+                source_detail: "Written. Reload Hyprland to pick up the binds.".into(),
+                omarchy: true,
             },
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
@@ -270,7 +312,9 @@ impl WelcomeModel {
                 hotkeys: false,
                 hyprland: true,
                 conf_written: true,
-                source_line: "source = ~/.config/hypr/jisuno.conf".into(),
+                source_line: "~/.config/hypr/jisuno.conf".into(),
+                source_detail: "Written. Add this line to hyprland.conf, then reload Hyprland."
+                    .into(),
                 omarchy: false,
             },
             files_written: true,
@@ -294,9 +338,9 @@ pub enum WelcomeIntent {
     DownloadModel,
     /// Close Welcome; the app moves to the menu bar.
     Start,
-    /// Copy text to the clipboard (Linux: the install line, the source line).
+    /// Copy text to the clipboard (Linux: the install line, the bindings line).
     CopyText(String),
-    /// Linux: write `~/.config/hypr/jisuno.conf` (the `setup hyprland` generator).
+    /// Linux: write the bindings file (`jisuno.conf`, or `shortcuts.lua` on Omarchy).
     WriteHyprlandConfig,
 }
 
@@ -407,6 +451,44 @@ mod tests {
     #[test]
     fn install_line_names_both_packages() {
         assert_eq!(TEXT_TOOLS_INSTALL, "sudo pacman -S wtype wl-clipboard");
+    }
+
+    #[test]
+    fn omarchy_copy_is_the_bare_path() {
+        // Blocker regression: the `(loads automatically; …)` suffix used
+        // to ride along into the clipboard. The Hotkeys Copy target on
+        // Omarchy is the bare `shortcuts.lua` path.
+        let model = WelcomeModel::sample_linux_omarchy();
+        assert!(model.linux.omarchy);
+        assert_eq!(model.linux.source_line, "~/.config/jisuno/shortcuts.lua");
+        assert_eq!(
+            model.linux.source_display(),
+            "~/.config/jisuno/shortcuts.lua"
+        );
+        assert!(!model.linux.source_display().contains('('));
+        assert_eq!(
+            model.linux.source_detail,
+            "Written. Reload Hyprland to pick up the binds."
+        );
+    }
+
+    #[test]
+    fn stock_source_row_keeps_the_source_line() {
+        let model = WelcomeModel::sample_linux();
+        assert!(!model.linux.omarchy);
+        assert_eq!(
+            model.linux.source_display(),
+            "source = ~/.config/hypr/jisuno.conf"
+        );
+        assert_eq!(
+            model.linux.source_detail,
+            "Add this line to hyprland.conf after writing the config."
+        );
+        let written = WelcomeModel::sample_linux_downloading();
+        assert_eq!(
+            written.linux.source_detail,
+            "Written. Add this line to hyprland.conf, then reload Hyprland."
+        );
     }
 
     #[test]
