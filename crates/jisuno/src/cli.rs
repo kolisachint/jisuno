@@ -525,7 +525,9 @@ pub(crate) fn hyprland_bind_target() -> BindTarget {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .is_some_and(|text| hyprland::conf_sources_jisuno(&text));
     let lua_exists = hypr_config_dir().is_some_and(|dir| dir.join("hyprland.lua").exists());
-    let omarchy_env = std::env::var_os("OMARCHY_PATH").is_some();
+    // An empty OMARCHY_PATH counts as unset, like the empty-filtering path
+    // helpers above.
+    let omarchy_env = std::env::var_os("OMARCHY_PATH").is_some_and(|v| !v.is_empty());
     hyprland::select_target(conf_sourced, lua_exists, omarchy_env)
 }
 
@@ -579,14 +581,28 @@ pub(crate) fn write_hyprland_config() -> anyhow::Result<(PathBuf, BindTarget)> {
             let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
             let path = hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref())
                 .context("neither HOME nor XDG_CONFIG_HOME is set")?;
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("creating {}", parent.display()))?;
-            }
+            // `write_atomic` creates parents (see `settings::write_atomic`).
             write_atomic(&path, &hyprland::generate_shortcuts_lua(&bindings, &exe)?)?;
             path
         }
     };
+    // Switching targets leaves the other file live (Hyprland still loads
+    // it), so warn instead of deleting what may hold the user's own binds.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    if let (Some(conf), Some(lua)) = (
+        hyprland_conf_path().ok(),
+        hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref()),
+    ) {
+        let other = target.other_path(&conf, &lua);
+        if other != path.as_path() && other.exists() {
+            eprintln!(
+                "warning: {} still exists and Hyprland loads it too.",
+                other.display()
+            );
+            eprintln!("  remove it to avoid double binds (it is never deleted for you).");
+        }
+    }
     Ok((path, target))
 }
 
