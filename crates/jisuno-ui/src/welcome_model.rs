@@ -119,10 +119,13 @@ pub struct LinuxSteps {
     pub hotkeys: bool,
     /// Hyprland is the running compositor.
     pub hyprland: bool,
-    /// `~/.config/hypr/jisuno.conf` exists.
+    /// The bindings file exists (`jisuno.conf`, or `shortcuts.lua` on Omarchy).
     pub conf_written: bool,
-    /// The `source = …` line for `hyprland.conf`, `~` for `$HOME`.
+    /// The `source = …` line for `hyprland.conf`, `~` for `$HOME`; the
+    /// `shortcuts.lua` path Omarchy loads itself on Omarchy.
     pub source_line: String,
+    /// The Omarchy lua layout is in use (binds live in `shortcuts.lua`).
+    pub omarchy: bool,
 }
 
 impl LinuxSteps {
@@ -246,6 +249,7 @@ impl WelcomeModel {
                 hyprland: true,
                 conf_written: false,
                 source_line: "source = ~/.config/hypr/jisuno.conf".into(),
+                omarchy: false,
             },
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
@@ -267,6 +271,7 @@ impl WelcomeModel {
                 hyprland: true,
                 conf_written: true,
                 source_line: "source = ~/.config/hypr/jisuno.conf".into(),
+                omarchy: false,
             },
             files_written: true,
             config_path: "~/.config/jisuno/".into(),

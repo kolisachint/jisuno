@@ -648,11 +648,12 @@ impl AppState {
             .collect();
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
         let platform = Platform::current();
-        let (hyprland_conf_written, hyprland_source) = if platform == Platform::Linux {
-            hyprland_conf_facts()
-        } else {
-            (false, String::new())
-        };
+        let (hyprland_conf_written, hyprland_source, hyprland_omarchy) =
+            if platform == Platform::Linux {
+                hyprland_conf_facts()
+            } else {
+                (false, String::new(), false)
+            };
         SettingsModel {
             pane: keep
                 .map(|model| model.pane)
@@ -739,6 +740,7 @@ impl AppState {
             platform,
             hyprland_conf_written,
             hyprland_source,
+            hyprland_omarchy,
         }
     }
 
@@ -979,12 +981,12 @@ impl AppState {
         }
     }
 
-    /// Linux: write `~/.config/hypr/jisuno.conf` with the `setup hyprland`
-    /// generator. The Welcome and Keybindings windows show the result on
-    /// their next refresh (the file exists).
+    /// Linux: write the bindings file with the `setup hyprland` generator
+    /// (`jisuno.conf`, or `shortcuts.lua` on Omarchy). The Welcome and
+    /// Keybindings windows show the result on their next refresh.
     fn write_hyprland_config_file(&self) {
         match crate::cli::write_hyprland_config() {
-            Ok(path) => self.log(&format!("wrote {}", path.display())),
+            Ok((path, _)) => self.log(&format!("wrote {}", path.display())),
             Err(e) => self.log(&format!("write hyprland config: {e:#}")),
         }
     }
@@ -1390,7 +1392,7 @@ impl AppState {
 /// Linux Welcome steps from the live checks. `allowed` is the
 /// `perm_granted` triple: microphone, text insertion, hotkeys.
 fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
-    let (conf_written, source_line) = hyprland_conf_facts();
+    let (conf_written, source_line, omarchy) = hyprland_conf_facts();
     LinuxSteps {
         microphone: allowed[0],
         text_insertion: allowed[1],
@@ -1398,18 +1400,39 @@ fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
         hyprland: std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
         conf_written,
         source_line,
+        omarchy,
     }
 }
 
-/// Linux: whether `~/.config/hypr/jisuno.conf` exists, and the `source = …`
-/// line for it (`~` for `$HOME`). Empty line when no path can be resolved.
-fn hyprland_conf_facts() -> (bool, String) {
-    let Ok(path) = crate::cli::hyprland_conf_path() else {
-        return (false, String::new());
-    };
+/// Linux: whether the bindings file exists, the line that enables it, and
+/// whether the Omarchy layout is in use. The line is `source = …` for
+/// `hyprland.conf`, or the `shortcuts.lua` path Omarchy loads itself
+/// (`~` for `$HOME`). Empty line when no path can be resolved.
+fn hyprland_conf_facts() -> (bool, String, bool) {
+    use jisuno_logic::hyprland::BindTarget;
+
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let shown = hyprland::tilde_path(&path, home.as_deref());
-    (path.exists(), hyprland::source_line(&shown))
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from);
+    match crate::cli::hyprland_bind_target() {
+        BindTarget::Conf => {
+            let Ok(path) = crate::cli::hyprland_conf_path() else {
+                return (false, String::new(), false);
+            };
+            let shown = hyprland::tilde_path(&path, home.as_deref());
+            (path.exists(), hyprland::source_line(&shown), false)
+        }
+        BindTarget::ShortcutsLua => {
+            let Some(path) = hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref()) else {
+                return (false, String::new(), true);
+            };
+            let shown = hyprland::tilde_path(&path, home.as_deref());
+            (
+                path.exists(),
+                format!("{} (loads automatically; reload Hyprland)", shown.display()),
+                true,
+            )
+        }
+    }
 }
 
 /// Parsed bench numbers for the Performance pane (§5.2). `None` fields

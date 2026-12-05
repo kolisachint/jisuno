@@ -5,6 +5,8 @@
 //! [`PopoverIntent`]s; the app agent hosts it, performs the intents (file and
 //! OS access) and feeds updated models back.
 
+use jisuno_logic::keybindings::Platform;
+
 /// Prefix of a Recent entry that is a voice command (not dictated text).
 /// Written by the app when the entry is pushed; read back for the popover
 /// row and its display text.
@@ -84,12 +86,21 @@ pub enum PermissionPane {
 }
 
 impl PermissionPane {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Microphone => "Microphone",
-            Self::Accessibility => "Accessibility",
-            Self::InputMonitoring => "Input Monitoring",
+    /// Row label on `platform`: macOS names the grants; Linux names what
+    /// each row answers for (microphone, text insertion, hotkeys), matching
+    /// `jisuno-platform::permissions` and the `--waybar` status.
+    pub fn name_on(self, platform: Platform) -> &'static str {
+        match (self, platform) {
+            (Self::Microphone, _) => "Microphone",
+            (Self::Accessibility, Platform::MacOs) => "Accessibility",
+            (Self::Accessibility, Platform::Linux) => "Text insertion",
+            (Self::InputMonitoring, Platform::MacOs) => "Input Monitoring",
+            (Self::InputMonitoring, Platform::Linux) => "Hotkeys",
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.name_on(Platform::current())
     }
 
     /// The System Settings deep link (§6). Unverified on macOS 27.3 (§12).
@@ -315,6 +326,32 @@ mod tests {
         assert_eq!(downloading.line().1, "Downloading 42%");
         assert_eq!(downloading.action_label(), "Downloading model…");
         assert!(!downloading.action_enabled());
+    }
+
+    #[test]
+    fn permission_row_labels_follow_the_platform() {
+        use jisuno_logic::keybindings::Platform;
+
+        assert_eq!(
+            PermissionPane::Microphone.name_on(Platform::Linux),
+            "Microphone"
+        );
+        assert_eq!(
+            PermissionPane::Accessibility.name_on(Platform::Linux),
+            "Text insertion"
+        );
+        assert_eq!(
+            PermissionPane::InputMonitoring.name_on(Platform::Linux),
+            "Hotkeys"
+        );
+        assert_eq!(
+            PermissionPane::Accessibility.name_on(Platform::MacOs),
+            "Accessibility"
+        );
+        assert_eq!(
+            PermissionPane::InputMonitoring.name_on(Platform::MacOs),
+            "Input Monitoring"
+        );
     }
 
     #[test]

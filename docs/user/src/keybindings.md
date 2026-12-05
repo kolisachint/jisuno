@@ -27,7 +27,7 @@ Esc and Return are not taken from other apps outside those two states.
 ## Linux
 
 On Linux the keys come from Hyprland, not from Jisuno. `jisuno setup hyprland` writes the binds from this file to
-`~/.config/hypr/jisuno.conf`. Right Alt and Right Super are the hold keys (`right_option`, `right_cmd` in the
+`~/.config/hypr/jisuno.conf` (or `~/.config/jisuno/shortcuts.lua` on Omarchy's lua layout). Right Alt and Right Super are the hold keys (`right_option`, `right_cmd` in the
 file). Esc and Return are bound only while a session is listening or confirming. Re-run `jisuno setup hyprland`
 after you change this file. Settings → Keybindings is read only on Linux. See [Linux](linux.md).
 

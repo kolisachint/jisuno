@@ -209,7 +209,13 @@ fn linux_steps(model: &WelcomeModel, theme: &Theme, on_intent: &WelcomeEmit) -> 
             write,
             theme,
         ));
-        let detail = if steps.conf_written {
+        let detail = if steps.omarchy {
+            if steps.conf_written {
+                "Written. Reload Hyprland to pick up the binds."
+            } else {
+                "Write the config, then reload Hyprland."
+            }
+        } else if steps.conf_written {
             "Written. Add this line to hyprland.conf, then reload Hyprland."
         } else {
             "Add this line to hyprland.conf after writing the config."

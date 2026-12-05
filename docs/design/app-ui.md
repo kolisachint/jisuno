@@ -221,11 +221,11 @@ Opens from the icon. Width 310 pt, padding 6, popover shadow, `popover` fill, `m
 |--|--|--|
 | Header | `Jisuno`; the model name `parakeet-tdt-0.6b-v3-int8`; state dot | none |
 | Model | `Warm · ~0.9 GB · unloads in 10 min`, or `Not loaded · loads on first use`, `Loading…`, `Not downloaded` | `Warm model` (shows `⌃⌥W`) / `Unload model` / `Download model` |
-| Permissions | `Microphone`, `Accessibility`, `Input Monitoring`, each `Allowed` (`ok`) or `Not allowed` (`warning`) | a row not allowed opens its System Settings pane (§6) |
+| Permissions | macOS: `Microphone`, `Accessibility`, `Input Monitoring`; Linux: `Microphone`, `Text insertion`, `Hotkeys`. Each `Allowed` (`ok`) or `Not allowed` (`warning`) | a row not allowed opens its System Settings pane (§6; on Linux the Welcome window carries the steps) |
 | Secure input | only while on: `Secure input on (<app>) · keys paused` (`caution`) | none |
 | Recent | last 5 results, memory only: text, tag `failed` / `not inserted` where set; `Nothing yet.` when empty | click copies the text (`Copied` toast) |
 | footer | caption `Recent is kept in memory until you quit` | none |
-| `Settings…` | `⌃⌥,` | opens Settings |
+| `Settings…` | `⌃⌥,` (macOS) / `Ctrl+Alt+,` (Linux) | opens Settings |
 | `Quit Jisuno` | `⌘Q` | quits |
 
 `unloads in N min` shows the `unload_after_idle_min` value; `0` shows `stays loaded`.

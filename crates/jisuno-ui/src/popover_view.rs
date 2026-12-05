@@ -19,6 +19,7 @@ use crate::tokens::{
     ui_font, Theme, BODY, CARD_RADIUS, CONTROL_MIN_H, POPOVER_ORB, POPOVER_PAD, POPOVER_W,
     RADIUS_CONTROL,
 };
+use jisuno_logic::keybindings::Platform;
 
 /// Host callback: receives the intent plus the GPUI window/app so the
 /// host can update its state (`entity.update(cx, …)`) and perform the
@@ -316,28 +317,48 @@ fn recent_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) 
     ))
 }
 
+/// A footer row: the label plus an optional key hint. Linux shows the
+/// Hyprland bind for Settings; Quit has no bind there, so no hint.
+fn footer_row(
+    label: &str,
+    hint: Option<&str>,
+    intent: PopoverIntent,
+    theme: &Theme,
+    on_intent: &PopoverEmit,
+) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .w_full()
+        .min_h(px(ROW_MIN_H))
+        .child(div().flex_1().child(body(label.to_string(), theme)));
+    if let Some(hint) = hint {
+        row = row.child(key_cap(hint, theme));
+    }
+    prow(theme, Some(emit_tap(on_intent, intent)), row)
+}
+
 fn footer(theme: &Theme, on_intent: &PopoverEmit) -> Div {
-    let settings = prow(
+    // The Settings bind is Ctrl+Alt+, on both platforms; only the label
+    // differs (the Linux UI has no ⌃ glyph). Quit is unbound on Linux.
+    let linux = Platform::current() == Platform::Linux;
+    card(
+        vec![
+            footer_row(
+                "Settings…",
+                Some(if linux { "Ctrl+Alt+," } else { "⌃⌥," }),
+                PopoverIntent::OpenSettings,
+                theme,
+                on_intent,
+            ),
+            footer_row(
+                "Quit Jisuno",
+                if linux { None } else { Some("⌘Q") },
+                PopoverIntent::Quit,
+                theme,
+                on_intent,
+            ),
+        ],
         theme,
-        Some(emit_tap(on_intent, PopoverIntent::OpenSettings)),
-        div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_h(px(ROW_MIN_H))
-            .child(div().flex_1().child(body("Settings…".to_string(), theme)))
-            .child(key_cap("⌃⌥,", theme)),
-    );
-    let quit = prow(
-        theme,
-        Some(emit_tap(on_intent, PopoverIntent::Quit)),
-        div()
-            .flex()
-            .items_center()
-            .w_full()
-            .min_h(px(ROW_MIN_H))
-            .child(div().flex_1().child(body("Quit Jisuno".to_string(), theme)))
-            .child(key_cap("⌘Q", theme)),
-    );
-    card(vec![settings, quit], theme)
+    )
 }

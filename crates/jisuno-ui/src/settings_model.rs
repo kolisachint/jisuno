@@ -927,10 +927,14 @@ pub struct SettingsModel {
     /// The platform the Keybindings pane is for. Linux (Hyprland) shows the
     /// table read-only with the Hyprland config write.
     pub platform: Platform,
-    /// Linux: `~/.config/hypr/jisuno.conf` exists.
+    /// Linux: the bindings file exists (`jisuno.conf`, or `shortcuts.lua`
+    /// on Omarchy).
     pub hyprland_conf_written: bool,
-    /// Linux: the `source = …` line for `hyprland.conf`.
+    /// Linux: the `source = …` line for `hyprland.conf`, or the
+    /// `shortcuts.lua` path Omarchy loads itself.
     pub hyprland_source: String,
+    /// Linux: the Omarchy lua layout is in use (binds live in `shortcuts.lua`).
+    pub hyprland_omarchy: bool,
 }
 
 impl SettingsModel {
@@ -1050,6 +1054,7 @@ impl SettingsModel {
             platform: Platform::MacOs,
             hyprland_conf_written: false,
             hyprland_source: HYPRLAND_SOURCE_SAMPLE.into(),
+            hyprland_omarchy: false,
         }
     }
 

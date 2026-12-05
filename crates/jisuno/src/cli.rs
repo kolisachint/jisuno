@@ -22,6 +22,7 @@ use clap::{Args, Parser, Subcommand};
 use jisuno_asr::setup::{self, Model};
 use jisuno_asr::{tls, transcribe};
 use jisuno_audio::{audio, mic};
+use jisuno_logic::hyprland::BindTarget;
 use jisuno_logic::protocol;
 use jisuno_logic::vad::{Vad, VadEvent};
 
@@ -82,8 +83,11 @@ struct SetupArgs {
 
 #[derive(Subcommand, Debug)]
 enum SetupCommand {
-    /// Write ~/.config/hypr/jisuno.conf from keybindings.json and print the
-    /// `source` line to add to hyprland.conf. Does not edit hyprland.conf.
+    /// Write the Hyprland binds from keybindings.json. Stock Hyprland: writes
+    /// ~/.config/hypr/jisuno.conf and prints the `source` line to add to
+    /// hyprland.conf. Omarchy (lua layout): writes ~/.config/jisuno/shortcuts.lua,
+    /// which Omarchy loads when jisuno is the default dictation backend.
+    /// Never edits the compositor config.
     Hyprland,
 }
 
@@ -440,18 +444,89 @@ fn run_ctl(args: CtlArgs) -> i32 {
     0
 }
 
-/// `jisuno setup hyprland`: generate `~/.config/hypr/jisuno.conf` from the
-/// user's keybindings.json (defaults when the file does not exist yet).
+/// `jisuno setup hyprland`: generate the binds from the user's
+/// keybindings.json (defaults when the file does not exist yet). Stock
+/// Hyprland gets `~/.config/hypr/jisuno.conf`; Omarchy's lua layout gets
+/// `~/.config/jisuno/shortcuts.lua` (see [`BindTarget`]).
 fn run_setup_hyprland() -> anyhow::Result<()> {
     use jisuno_logic::hyprland;
 
-    let path = write_hyprland_config()?;
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let shown = hyprland::tilde_path(&path, home.as_deref());
+    let (path, target) = write_hyprland_config()?;
     println!("wrote {}", path.display());
-    println!("add this line to hyprland.conf (it is not edited for you):");
-    println!("  {}", hyprland::source_line(&shown));
+    match target {
+        BindTarget::Conf => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let shown = hyprland::tilde_path(&path, home.as_deref());
+            println!("add this line to hyprland.conf (it is not edited for you):");
+            println!("  {}", hyprland::source_line(&shown));
+        }
+        BindTarget::ShortcutsLua => {
+            println!("Omarchy loads this file when jisuno is the default dictation backend.");
+            match default_dictation_backend().as_deref() {
+                Some("jisuno") => {
+                    println!("it is: reload Hyprland (`hyprctl reload`) to pick up the binds.")
+                }
+                Some(other) => println!(
+                    "`{other}` is selected now; the binds load once jisuno is selected, then reload Hyprland."
+                ),
+                None => println!(
+                    "reload Hyprland (`hyprctl reload`) once `omarchy-default-dictation` prints `jisuno`."
+                ),
+            }
+        }
+    }
     Ok(())
+}
+
+/// Best-effort read of Omarchy's selected dictation backend (`None` when the
+/// helper is missing or fails; never an error).
+fn default_dictation_backend() -> Option<String> {
+    let output = std::process::Command::new("omarchy-default-dictation")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let backend = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    if backend.is_empty() {
+        None
+    } else {
+        Some(backend)
+    }
+}
+
+/// The Hyprland config dir: `$XDG_CONFIG_HOME/hypr`, else `$HOME/.config/hypr`.
+fn hypr_config_dir() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match xdg.filter(|p| !p.as_os_str().is_empty()) {
+        Some(xdg) => Some(xdg.join("hypr")),
+        None => home
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|home| home.join(".config").join("hypr")),
+    }
+}
+
+/// Which bindings file `setup hyprland` writes here (see [`BindTarget`]).
+/// The sourced `.conf` wins; otherwise Omarchy's lua layout takes the
+/// backend `shortcuts.lua` Omarchy loads itself.
+pub(crate) fn hyprland_bind_target() -> BindTarget {
+    use jisuno_logic::hyprland;
+
+    // Sourced means hyprland.conf exists and wires the generated file in; a
+    // stray unsourced .conf must not pin the .conf output (it never loads).
+    let conf_sourced = hypr_config_dir()
+        .map(|dir| dir.join("hyprland.conf"))
+        .filter(|path| path.exists())
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|text| hyprland::conf_sources_jisuno(&text));
+    let lua_exists = hypr_config_dir().is_some_and(|dir| dir.join("hyprland.lua").exists());
+    let omarchy_env = std::env::var_os("OMARCHY_PATH").is_some();
+    hyprland::select_target(conf_sourced, lua_exists, omarchy_env)
 }
 
 /// Where the Hyprland bindings file lives: `$XDG_CONFIG_HOME/hypr/jisuno.conf`,
@@ -468,9 +543,9 @@ pub(crate) fn hyprland_conf_path() -> anyhow::Result<PathBuf> {
 
 /// Write the Hyprland bindings file from keybindings.json (defaults when the
 /// file does not exist yet). Shared by `setup hyprland` and the Linux app's
-/// Write Hyprland config button. Returns the path written. Never edits
-/// hyprland.conf.
-pub(crate) fn write_hyprland_config() -> anyhow::Result<PathBuf> {
+/// Write Hyprland config button. Returns the path written and which file it
+/// is ([`BindTarget`]). Never edits the compositor config.
+pub(crate) fn write_hyprland_config() -> anyhow::Result<(PathBuf, BindTarget)> {
     use anyhow::{anyhow, Context};
     use jisuno_logic::hyprland;
     use jisuno_logic::keybindings;
@@ -489,12 +564,30 @@ pub(crate) fn write_hyprland_config() -> anyhow::Result<PathBuf> {
         Err(e) => return Err(e).context("reading keybindings.json"),
     };
 
-    let path = hyprland_conf_path()?;
     // The binds run this binary by absolute path (Hyprland's exec has no
     // PATH guarantee for the session), so write the path that generated them.
     let exe = std::env::current_exe().context("finding the jisuno binary")?;
-    write_atomic(&path, &hyprland::generate(&bindings, &exe)?)?;
-    Ok(path)
+    let target = hyprland_bind_target();
+    let path = match target {
+        BindTarget::Conf => {
+            let path = hyprland_conf_path()?;
+            write_atomic(&path, &hyprland::generate(&bindings, &exe)?)?;
+            path
+        }
+        BindTarget::ShortcutsLua => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+            let path = hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref())
+                .context("neither HOME nor XDG_CONFIG_HOME is set")?;
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            write_atomic(&path, &hyprland::generate_shortcuts_lua(&bindings, &exe)?)?;
+            path
+        }
+    };
+    Ok((path, target))
 }
 
 fn run_models(args: ModelsArgs) -> anyhow::Result<()> {

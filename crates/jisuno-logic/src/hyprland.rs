@@ -3,11 +3,14 @@
 //! Wayland has no global key tap, so on Linux the compositor owns the keys.
 //! `jisuno setup hyprland` writes [`generate`]'s output to
 //! `~/.config/hypr/jisuno.conf`; the user adds `source = …` to `hyprland.conf`
-//! (Jisuno never edits that file). Each bind runs `jisuno ctl <action>`, a
-//! client that sends one line to the app's control socket.
+//! (Jisuno never edits that file). On Omarchy's lua layout (`hyprland.lua`,
+//! no `hyprland.conf`) it writes [`generate_shortcuts_lua`]'s output to
+//! `~/.config/jisuno/shortcuts.lua` instead, which Omarchy loads itself when
+//! jisuno is the default dictation backend. Each bind runs `jisuno ctl
+//! <action>`, a client that sends one line to the app's control socket.
 //!
 //! Bindings with a `when` (for example Esc while listening) are not written
-//! to the file. The app adds them at session start with [`session_bind_argv`]
+//! to either file. The app adds them at session start with [`session_bind_argv`]
 //! and removes them with [`session_unbind_argv`].
 
 use std::path::{Path, PathBuf};
@@ -281,6 +284,226 @@ pub fn conf_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<
     Some(base.join("hypr").join("jisuno.conf"))
 }
 
+/// The bindings file `setup hyprland` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindTarget {
+    /// Stock Hyprland: `~/.config/hypr/jisuno.conf`, sourced from `hyprland.conf`.
+    Conf,
+    /// Omarchy's lua layout: `~/.config/jisuno/shortcuts.lua`, which Omarchy
+    /// loads itself when jisuno is the default dictation backend.
+    ShortcutsLua,
+}
+
+/// Pick the bindings file for a Hyprland config dir. Stock Hyprland gets
+/// the sourced `.conf` whenever `hyprland.conf` wires it in
+/// (`conf_sourced`); Omarchy's lua layout (`hyprland.lua`, no `hyprland.conf`
+/// sourcing the file) gets the backend `shortcuts.lua` Omarchy loads
+/// itself. A stray unsourced `.conf` (written by an earlier `setup` run,
+/// never sourced) does not pin the `.conf` output. `omarchy_env` is whether
+/// `OMARCHY_PATH` is set, so an Omarchy session without the lua file on
+/// disk still counts.
+pub fn select_target(conf_sourced: bool, lua_exists: bool, omarchy_env: bool) -> BindTarget {
+    if conf_sourced {
+        BindTarget::Conf
+    } else if lua_exists || omarchy_env {
+        BindTarget::ShortcutsLua
+    } else {
+        BindTarget::Conf
+    }
+}
+
+/// Whether `hyprland.conf` sources the generated file: any non-comment line
+/// mentioning `jisuno.conf`. Pure over the file text for testability.
+pub fn conf_sources_jisuno(hyprland_conf_text: &str) -> bool {
+    hyprland_conf_text.lines().any(|line| {
+        let line = line.trim();
+        !line.starts_with('#') && line.contains("jisuno.conf")
+    })
+}
+
+/// Where `setup hyprland` writes on Omarchy: `$XDG_CONFIG_HOME/jisuno/shortcuts.lua`,
+/// else `$HOME/.config/jisuno/shortcuts.lua`. Empty values count as unset.
+pub fn shortcuts_lua_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    let base = match xdg_config_home.filter(|p| !p.as_os_str().is_empty()) {
+        Some(xdg) => xdg.to_path_buf(),
+        None => home.filter(|p| !p.as_os_str().is_empty())?.join(".config"),
+    };
+    Some(base.join("jisuno").join("shortcuts.lua"))
+}
+
+/// Double-quoted Lua string holding `value`. Rejects what a one-line Lua
+/// string literal cannot carry; mirrors [`exec_command`]'s validation.
+fn lua_quote(value: &str) -> Result<String> {
+    if value.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
+        bail!(
+            "value {value:?} cannot appear in generated Lua; install or run jisuno from a path without quotes, backslashes or line breaks"
+        );
+    }
+    Ok(format!("\"{value}\""))
+}
+
+/// `o.bind` key for a binding (`ALT + Alt_R`, `CTRL + ALT + W`): Omarchy
+/// modifiers joined with ` + ` and the xkb keysym, the spelling Omarchy's
+/// own dictation binds use (`default/hypr/bindings/dictation.lua`). Chords
+/// are upper-cased throughout: Omarchy ships `SPACE` and `R`, and Hyprland
+/// matches keysyms case-insensitively.
+fn omarchy_keys(binding: &Binding) -> String {
+    match &binding.key {
+        Key::Hold(side) => format!("{} + {}", hold_mod(*side), hold_keysym(*side)),
+        Key::Chord { modifiers, key } => {
+            let mut parts: Vec<String> =
+                modifiers.iter().map(|m| mod_name(*m).to_string()).collect();
+            parts.push(key_keysym(key).to_ascii_uppercase());
+            parts.join(" + ")
+        }
+    }
+}
+
+/// Compact key id for a binding (`ALT+ALT_R`): upper case, no spaces,
+/// canonical modifier order, key last. Matches the normalization backends
+/// use against `o.dictation_keys` (see Superwhisper's `shortcuts.lua`).
+fn omarchy_compact_id(binding: &Binding) -> String {
+    match &binding.key {
+        Key::Hold(side) => format!(
+            "{}+{}",
+            hold_mod(*side),
+            hold_keysym(*side).to_ascii_uppercase()
+        ),
+        Key::Chord { modifiers, key } => {
+            let mut mods: Vec<Modifier> = modifiers.clone();
+            mods.sort_by_key(|m| match m {
+                Modifier::Ctrl => 0,
+                Modifier::Opt => 1,
+                Modifier::Shift => 2,
+                Modifier::Cmd => 3,
+            });
+            let mut parts: Vec<String> = mods.iter().map(|m| mod_name(*m).to_string()).collect();
+            parts.push(key_keysym(key).to_ascii_uppercase());
+            parts.join("+")
+        }
+    }
+}
+
+/// The `o.bind` dispatcher for a press or release edge: the bare command,
+/// the way Omarchy's own dictation binds pass `omarchy-dictation toggle`.
+/// The binary path is single-quoted; the session has no `PATH` guarantee.
+/// Rejects what the Lua string cannot hold (see [`lua_quote`]).
+fn omarchy_command(exe: &Path, action: &str) -> Result<String> {
+    let exe = exe.display().to_string();
+    if exe.chars().any(|c| matches!(c, '"' | '\\' | '\n' | '\r')) {
+        bail!(
+            "the jisuno binary path {exe:?} cannot appear in generated Lua; install or run jisuno from a path without quotes, backslashes or line breaks"
+        );
+    }
+    Ok(format!("{} ctl {action}", shell_quote(&exe)))
+}
+
+/// Generate `~/.config/jisuno/shortcuts.lua` from `bindings` for Omarchy.
+/// `exe` is the absolute path of the `jisuno` binary the binds run. Fails
+/// when `exe` cannot go into a bind (see [`omarchy_command`]).
+///
+/// Each global binding becomes an `o.bind` (chords) or `o.bind_hold`
+/// (holds), the same calls Omarchy's own dictation binds use. A hold first
+/// takes over Omarchy's dictation key when it owns that key, so press and
+/// release both reach the app instead of firing the previous backend too.
+/// Bindings with a `when` stay runtime-only (see [`session_bind_argv`]).
+pub fn generate_shortcuts_lua(bindings: &Keybindings, exe: &Path) -> Result<String> {
+    let mut out = String::new();
+    out.push_str(
+        "-- Generated by `jisuno setup hyprland` from keybindings.json. Overwritten on each run.\n",
+    );
+    out.push_str("-- Omarchy loads this file when jisuno is the default dictation backend.\n");
+    out.push_str("if package.loaded[\"jisuno.shortcuts\"] then return end\n");
+    out.push_str("package.loaded[\"jisuno.shortcuts\"] = true\n");
+    out.push_str(
+        "\n-- Normalize an Omarchy key spelling (upper case, no spaces, modifiers\n\
+         -- sorted, key last) to compare against `o.dictation_keys`.\n\
+         local function jisuno_chord_id(chord)\n\
+         \x20\x20local parts = {}\n\
+         \x20\x20for part in chord:gmatch(\"[^+]+\") do parts[#parts + 1] = part:gsub(\"%s\", \"\"):upper() end\n\
+         \x20\x20local key = table.remove(parts)\n\
+         \x20\x20table.sort(parts)\n\
+         \x20\x20parts[#parts + 1] = key\n\
+         \x20\x20return table.concat(parts, \"+\")\n\
+         end\n",
+    );
+
+    for binding in &bindings.bindings {
+        let label = binding.key.display_on(Platform::Linux);
+        if let Some(when) = binding.when {
+            out.push_str(&format!(
+                "\n-- {} ({label}, when {}) is added at runtime while the session is active\n",
+                binding.command.id(),
+                when.as_str(),
+            ));
+            continue;
+        }
+        out.push_str(&format!("\n-- {} ({label})\n", binding.command.id()));
+        if let Some(lines) = shortcuts_lua_lines(binding, exe)? {
+            out.push_str(&lines);
+        } else {
+            out.push_str(&format!(
+                "-- skipped: {} has no hands-free action on a chord; hold it instead\n",
+                binding.command.id()
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The `o.bind` / `o.bind_hold` lines for one sessionless binding, or `None`
+/// when the command cannot run from a press or release edge (mirrors the
+/// `.conf` generator's skips).
+fn shortcuts_lua_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
+    if binding.hold && !matches!(binding.key, Key::Hold(_)) {
+        return Ok(None);
+    }
+    // Dictate and command need a hold: a chord press would leave the mic open.
+    if !binding.hold && matches!(binding.command, Command::Dictate | Command::VoiceCommand) {
+        return Ok(None);
+    }
+    let Some(press) = ctl_action(binding.command, Edge::Press) else {
+        return Ok(None);
+    };
+    let press_cmd = lua_quote(&omarchy_command(exe, press)?)?;
+    let mut out = String::new();
+    if binding.hold {
+        let id = omarchy_compact_id(binding);
+        out.push_str("-- Take over Omarchy's dictation key when it owns this one,\n");
+        out.push_str("-- so press and release reach the app instead of firing both.\n");
+        out.push_str("if type(o) == \"table\" and type(o.dictation_keys) == \"table\" then\n");
+        out.push_str("  for keys in pairs(o.dictation_keys) do\n");
+        out.push_str(&format!(
+            "    if jisuno_chord_id(keys) == \"{id}\" then hl.unbind(keys) o.dictation_keys[keys] = nil end\n"
+        ));
+        out.push_str("  end\nend\n");
+        if let Some(release) = ctl_action(binding.command, Edge::Release) {
+            let release_cmd = lua_quote(&omarchy_command(exe, release)?)?;
+            out.push_str(&format!(
+                "o.bind_hold(\"{}\", \"{}\", {press_cmd}, \"{} (release)\", {release_cmd}, {{ ignore_mods = true }})\n",
+                omarchy_keys(binding),
+                binding.command.id(),
+                binding.command.id(),
+            ));
+        } else {
+            // No release action: a press-only bind, mirroring the `.conf`
+            // output's lone `bind`.
+            out.push_str(&format!(
+                "o.bind(\"{}\", \"{}\", {press_cmd})\n",
+                omarchy_keys(binding),
+                binding.command.id(),
+            ));
+        }
+    } else {
+        out.push_str(&format!(
+            "o.bind(\"{}\", \"{}\", {press_cmd})\n",
+            omarchy_keys(binding),
+            binding.command.id(),
+        ));
+    }
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,5 +747,95 @@ bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
             source_line(Path::new("/home/u/.config/hypr/jisuno.conf")),
             "source = /home/u/.config/hypr/jisuno.conf"
         );
+    }
+
+    #[test]
+    fn omarchy_target_selection() {
+        // A sourced .conf always wins, even on Omarchy.
+        assert_eq!(select_target(true, true, true), BindTarget::Conf);
+        assert_eq!(select_target(true, false, false), BindTarget::Conf);
+        // Omarchy's lua layout (stray unsourced .conf, if any) takes shortcuts.lua.
+        assert_eq!(select_target(false, true, false), BindTarget::ShortcutsLua);
+        // OMARCHY_PATH counts without the lua file (e.g. an XDG-moved dir).
+        assert_eq!(select_target(false, false, true), BindTarget::ShortcutsLua);
+        // Stock Hyprland without the source line yet still takes the .conf.
+        assert_eq!(select_target(false, false, false), BindTarget::Conf);
+    }
+
+    #[test]
+    fn conf_source_detection_ignores_comments() {
+        assert!(conf_sources_jisuno("source = ~/.config/hypr/jisuno.conf\n"));
+        assert!(!conf_sources_jisuno(
+            "# source = ~/.config/hypr/jisuno.conf\n"
+        ));
+        assert!(!conf_sources_jisuno(""));
+        assert!(!conf_sources_jisuno("bind = SUPER, Q, exec, kitty\n"));
+    }
+
+    #[test]
+    fn shortcuts_lua_paths() {
+        let xdg = Path::new("/x");
+        let home = Path::new("/h");
+        assert_eq!(
+            shortcuts_lua_path(Some(xdg), Some(home)),
+            Some(PathBuf::from("/x/jisuno/shortcuts.lua"))
+        );
+        assert_eq!(
+            shortcuts_lua_path(None, Some(home)),
+            Some(PathBuf::from("/h/.config/jisuno/shortcuts.lua"))
+        );
+        assert_eq!(
+            shortcuts_lua_path(Some(Path::new("")), Some(home)),
+            Some(PathBuf::from("/h/.config/jisuno/shortcuts.lua"))
+        );
+        assert_eq!(
+            shortcuts_lua_path(None, Some(Path::new(""))),
+            None,
+            "empty HOME counts as unset"
+        );
+        assert_eq!(shortcuts_lua_path(None, None), None);
+    }
+
+    fn lua_bindings() -> Keybindings {
+        // A hold (dictate), a chord (warm) and a runtime-only pause.
+        let text = r#"{"bindings": [
+            {"key": "right_option", "hold": true, "command": "voice.dictate"},
+            {"key": "ctrl+option+w", "command": "model.warm"},
+            {"key": "ctrl+option+p", "command": "voice.pause", "when": "listening"}
+        ]}"#;
+        keybindings::parse(text).expect("valid")
+    }
+
+    #[test]
+    fn shortcuts_lua_holds_chords_and_session_comments() {
+        let exe = Path::new("/home/u/.local/bin/jisuno");
+        let text = generate_shortcuts_lua(&lua_bindings(), exe).expect("valid");
+        // Single-fire guard and the backend contract.
+        assert!(text.contains("package.loaded[\"jisuno.shortcuts\"]"));
+        assert!(text.contains("default dictation backend"));
+        // A hold takes over Omarchy's dictation key, then binds press/release.
+        assert!(text.contains("o.dictation_keys"));
+        assert!(text.contains(
+            "o.bind_hold(\"ALT + Alt_R\", \"voice.dictate\", \"'/home/u/.local/bin/jisuno' ctl dictate-start\", \"voice.dictate (release)\", \"'/home/u/.local/bin/jisuno' ctl dictate-stop\", { ignore_mods = true })"
+        ));
+        assert!(text.contains("ALT+ALT_R"));
+        // A chord is one press bind.
+        assert!(text.contains(
+            "o.bind(\"CTRL + ALT + W\", \"model.warm\", \"'/home/u/.local/bin/jisuno' ctl warm\")"
+        ));
+        // Runtime-only binds stay comments.
+        assert!(text.contains("voice.pause (Ctrl+Alt+P, when listening) is added at runtime"));
+    }
+
+    #[test]
+    fn shortcuts_lua_rejects_bad_exe_paths() {
+        let bindings = lua_bindings();
+        for bad in ["/opt/a\"b/jisuno", "/opt/a\\b/jisuno", "/opt/a\nb/jisuno"] {
+            let error = generate_shortcuts_lua(&bindings, Path::new(bad)).unwrap_err();
+            assert!(
+                error.to_string().contains("generated Lua"),
+                "{bad:?}: {error}"
+            );
+        }
     }
 }

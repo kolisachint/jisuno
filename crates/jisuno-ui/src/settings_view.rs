@@ -781,10 +781,11 @@ fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
 
 /// Linux Keybindings: the config write and the source line for `hyprland.conf`.
 fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Vec<Div> {
-    let status = if model.hyprland_conf_written {
-        "Written to ~/.config/hypr/jisuno.conf"
-    } else {
-        "Not written yet"
+    let status = match (model.hyprland_omarchy, model.hyprland_conf_written) {
+        (true, true) => "Written to ~/.config/jisuno/shortcuts.lua",
+        (true, false) => "Not written yet",
+        (false, true) => "Written to ~/.config/hypr/jisuno.conf",
+        (false, false) => "Not written yet",
     };
     let write = button(
         "Write Hyprland config",
@@ -811,7 +812,11 @@ fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit)
                     .min_w(px(0.0))
                     .child(mono(source.clone(), theme))
                     .child(caption(
-                        "Add this line to hyprland.conf. Jisuno does not edit it.",
+                        if model.hyprland_omarchy {
+                            "Omarchy loads this file when jisuno is the default dictation backend."
+                        } else {
+                            "Add this line to hyprland.conf. Jisuno does not edit it."
+                        },
                         theme,
                     )),
             )
