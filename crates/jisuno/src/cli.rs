@@ -587,8 +587,8 @@ pub(crate) fn write_hyprland_config() -> anyhow::Result<(PathBuf, BindTarget)> {
             path
         }
     };
-    // Switching targets leaves the other file live (Hyprland still loads
-    // it), so warn instead of deleting what may hold the user's own binds.
+    // Switching targets leaves the other file behind. Never delete it (it may
+    // hold the user's own binds): warn when it can still load, note otherwise.
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     if let (Some(conf), Some(lua)) = (
@@ -597,11 +597,23 @@ pub(crate) fn write_hyprland_config() -> anyhow::Result<(PathBuf, BindTarget)> {
     ) {
         let other = target.other_path(&conf, &lua);
         if other != path.as_path() && other.exists() {
-            eprintln!(
-                "warning: {} still exists and Hyprland loads it too.",
-                other.display()
-            );
-            eprintln!("  remove it to avoid double binds (it is never deleted for you).");
+            match target {
+                // A sourced `.conf` would have won, so this one is unused.
+                BindTarget::ShortcutsLua => {
+                    eprintln!(
+                        "note: {} is no longer used (nothing sources it).",
+                        other.display()
+                    );
+                    eprintln!("  remove it when convenient (it is never deleted for you).");
+                }
+                BindTarget::Conf => {
+                    eprintln!(
+                        "warning: {} still exists and Hyprland loads it too.",
+                        other.display()
+                    );
+                    eprintln!("  remove it to avoid double binds (it is never deleted for you).");
+                }
+            }
         }
     }
     Ok((path, target))
