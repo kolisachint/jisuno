@@ -18,9 +18,29 @@ Hyprland-only (see [Linux (Omarchy / Hyprland)](#linux-omarchy--hyprland)).
 **Menu bar app (macOS 13 or later):**
 
 - Download the Jisuno zip from [Releases](../../releases), unzip it, and move `Jisuno.app` to `/Applications`.
+  The zip is universal (Apple silicon and Intel).
 - There is no Homebrew tap yet. The cask file (`jisuno.rb`) is attached to signed releases; install from the zip.
 
-**Command line only:**
+**Linux app (Hyprland, x86_64 and aarch64, e.g. Omarchy on Asahi or Apple silicon):**
+
+Each release attaches `jisuno-app-<version>-<target>.tar.gz` for `x86_64-unknown-linux-gnu` and
+`aarch64-unknown-linux-gnu`. Extract it, put `jisuno` on `PATH`, then write the binds:
+
+```bash
+tar -xzf jisuno-app-<version>-<target>.tar.gz
+install -m755 jisuno ~/.local/bin/
+jisuno setup hyprland        # then add the printed source line to hyprland.conf
+jisuno app                   # or turn on Launch at login in Settings
+```
+
+On Arch (Omarchy) the runtime libraries and tools are:
+`pacman -S alsa-lib libxkbcommon wayland vulkan-icd-loader fontconfig freetype2 dbus wtype wl-clipboard`.
+See [Linux (Omarchy / Hyprland)](#linux-omarchy--hyprland).
+
+**Command line only (macOS and Linux):**
+
+Each release also attaches `jisuno-<version>-<target>.tar.gz` for the CLI alone, for `aarch64-apple-darwin`,
+`x86_64-apple-darwin`, `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`. Or from crates.io:
 
 ```bash
 cargo install jisuno        # from crates.io; no menu bar app, no Linux app
@@ -116,7 +136,10 @@ from Hyprland, not from a global key tap, so the binds are written to a Hyprland
 - `ydotool` is a fallback for typing when `wtype` is missing.
 - Mic capture needs ALSA at build time: `libasound2-dev`.
 
-**Build** (x86_64 or aarch64). The app needs the GPUI Linux dependencies:
+**Prebuilt:** each release attaches `jisuno-app-<version>-<target>.tar.gz` for x86_64 and aarch64 (see
+[Install](#install)). Extract it and put `jisuno` on `PATH`; the runtime libraries are listed there.
+
+**Source build** (x86_64 or aarch64). The app needs the GPUI Linux dependencies:
 
 ```bash
 sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \

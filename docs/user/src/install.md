@@ -6,7 +6,7 @@ started from Hyprland (Omarchy). See [Linux](linux.md). The `jisuno` command-lin
 ## GitHub release
 
 1. Open the releases page: <https://github.com/kolisachint/jisuno/releases>.
-2. Download the Jisuno zip from the latest release.
+2. Download the Jisuno zip from the latest release. It is universal (Apple silicon and Intel).
 3. Unzip it and move `Jisuno.app` to `/Applications`.
 4. Open Jisuno. Release builds are signed and notarized when the release has its signing keys. An unsigned
    build is blocked by Gatekeeper. If macOS blocks a build, open **System Settings → Privacy & Security**
@@ -18,7 +18,9 @@ There is no Homebrew tap yet. Signed releases attach the cask file (`jisuno.rb`)
 
 ## Command-line tool only
 
-The `jisuno` CLI is on crates.io. It does not include the menu bar app.
+The `jisuno` CLI is on crates.io. It does not include the menu bar app. Prebuilt CLI tarballs
+(`jisuno-<version>-<target>.tar.gz`, macOS and Linux, Apple silicon and x86_64) are on the
+[Releases](https://github.com/kolisachint/jisuno/releases) page.
 
 ```sh
 cargo install jisuno

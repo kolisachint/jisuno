@@ -1,7 +1,8 @@
 # Linux (Omarchy / Hyprland)
 
 Jisuno runs on Linux as an app started from Hyprland. It targets Hyprland on Wayland; Omarchy is Hyprland,
-so the steps below apply there. Other compositors are not supported. Both x86_64 and aarch64 build.
+so the steps below apply there. Other compositors are not supported. Prebuilt binaries are released for both
+x86_64 and aarch64 (for example Omarchy on Asahi or Apple silicon).
 
 Differences from macOS:
 
@@ -27,9 +28,27 @@ Fonts: the Linux UI uses Inter, and key caps use JetBrains Mono. Install `fonts-
 `fonts-jetbrains-mono` (or the equivalent) for the intended look. Without them the text still renders in
 the fallback font.
 
-## 2. Build
+## 2. Install
 
-The app needs the GPUI Linux dependencies at build time:
+**Prebuilt (recommended).** Each release attaches `jisuno-app-<version>-<target>.tar.gz` for
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, with a `.sha256` file. Extract it and put `jisuno`
+on `PATH`:
+
+```sh
+tar -xzf jisuno-app-<version>-<target>.tar.gz
+install -m755 jisuno ~/.local/bin/
+jisuno app      # start the app, or turn on Launch at login (section 7)
+```
+
+On Arch (Omarchy) the runtime libraries are:
+
+```sh
+sudo pacman -S alsa-lib libxkbcommon wayland vulkan-icd-loader fontconfig freetype2 dbus wtype wl-clipboard
+```
+
+`wtype` and `wl-clipboard` are the text insertion tools from section 1.
+
+**From source.** The app needs the GPUI Linux dependencies at build time:
 
 ```sh
 sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
@@ -40,7 +59,8 @@ git clone https://github.com/kolisachint/jisuno && cd jisuno
 cargo install --path crates/jisuno --features app
 ```
 
-`cargo install jisuno` from crates.io builds the CLI only, without the app.
+`cargo install jisuno` from crates.io builds the CLI only, without the app. The CLI tarballs on the release
+page (`jisuno-<version>-<target>.tar.gz`) are also CLI only.
 
 ## 3. Models
 
