@@ -2,13 +2,13 @@
 //!
 //! The island itself is always dark (§1.1); the two rows show it on the light
 //! and dark grounds so the owner can eyeball each state. Auto-advances every
-//! 1.4 s; click advances now. macOS only: GPUI is macOS-only in `jisuno-ui`.
+//! 1.4 s; click advances now. macOS and Linux.
 //!
 //! ```sh
 //! cargo run -p jisuno-ui --example hud_gallery
 //! ```
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod gallery {
     use std::time::Duration;
 
@@ -130,8 +130,10 @@ mod gallery {
                 |_, cx| {
                     cx.new(|cx| {
                         let first = all_samples()[0].1.clone();
-                        let top = cx.new(|_| HudView::new(first.clone()));
-                        let bottom = cx.new(|_| HudView::new(first));
+                        let keys =
+                            KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
+                        let top = cx.new(|_| HudView::new(first.clone(), keys.clone(), None));
+                        let bottom = cx.new(|_| HudView::new(first, keys, None));
                         let mut gallery = Gallery {
                             index: 0,
                             top,
@@ -148,12 +150,12 @@ mod gallery {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     gallery::run();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("hud_gallery needs macOS: GPUI is macOS-only in jisuno-ui.");
 }
