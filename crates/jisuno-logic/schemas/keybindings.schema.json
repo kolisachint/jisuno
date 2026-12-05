@@ -39,8 +39,8 @@
         },
         "command": {
           "type": "string",
-          "description": "Bindable commands: voice.dictate (hold to dictate; release inserts the text), voice.command (hold to speak a command phrase; release runs it), voice.cancel (cancel the current utterance or pending confirm), voice.confirm (run the pending confirmed command), voice.hands_free_toggle (start/stop hands-free dictation), model.warm (load the model ahead of time), model.unload (unload the model now; no default key), jisuno.settings (open Settings), jisuno.menu (open the menu bar popover; no default key).",
-          "enum": ["voice.dictate", "voice.command", "voice.cancel", "voice.confirm", "voice.hands_free_toggle", "model.warm", "model.unload", "jisuno.settings", "jisuno.menu"]
+          "description": "Bindable commands: voice.dictate (hold to dictate; release inserts the text), voice.command (hold to speak a command phrase; release runs it), voice.cancel (cancel the current utterance or pending confirm), voice.confirm (run the pending confirmed command), voice.hands_free_toggle (start/stop hands-free dictation), voice.pause (pause/resume hands-free dictation; when listening only), model.warm (load the model ahead of time), model.unload (unload the model now; no default key), jisuno.settings (open Settings), jisuno.menu (open the menu bar popover; no default key).",
+          "enum": ["voice.dictate", "voice.command", "voice.cancel", "voice.confirm", "voice.hands_free_toggle", "voice.pause", "model.warm", "model.unload", "jisuno.settings", "jisuno.menu"]
         }
       },
       "required": ["key", "command"]

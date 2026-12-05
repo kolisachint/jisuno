@@ -7,6 +7,11 @@
 //! returns `Err("jisuno-platform: macOS only")` elsewhere, like the rest of
 //! the crate.
 //!
+//! On Linux (Hyprland) the steps that have a Hyprland equivalent run through
+//! `hyprctl` and `wtype`: `app.open`, `window.focus`, `window.tile`,
+//! `workspace.open`/`close`, `keys.send`, `shell.run`, `wait`. `ax.*` returns
+//! `"<step> is not available on Linux"`.
+//!
 //! Failure reasons are the exact strings from `docs/design/voice-control.md`
 //! §4 (`app not installed: Foo`, `no window "terminal"`,
 //! `tile failed: no permission`, `AX element not found: AXButton "Send"`,
@@ -85,7 +90,7 @@ impl Actions for MacActions {
                 let defs = workspaces
                     .get(workspace)
                     .ok_or_else(|| format!("no window \"{workspace}\""))?;
-                workspace::open_workspace(defs)
+                workspace::open_workspace(workspace, defs)
             }
             ResolvedStep::WorkspaceClose { workspace } => {
                 let defs = workspaces
@@ -157,7 +162,7 @@ pub(crate) fn resolve_window(
 
 /// Expand a leading `~` or `~/...` against `home`. Pure: unit-tested on all
 /// OSes; live callers pass `HOME`.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) fn expand_tilde(path: &str, home: &str) -> String {
     if path == "~" {
         return home.to_string();
@@ -172,7 +177,7 @@ pub(crate) fn expand_tilde(path: &str, home: &str) -> String {
 }
 
 /// Live `~` expansion against `$HOME` (empty when unset).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn expand_tilde_live(path: &str) -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     expand_tilde(path, &home)
@@ -296,7 +301,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[test]
     fn stubs_on_other_oses() {
         let resolved = resolve_window("terminal", &BTreeMap::new());

@@ -4,12 +4,12 @@
 
 | Crate | Responsibility | Depends on (internal) | Builds on |
 |---|---|---|---|
-| `jisuno` | Binary. CLI subcommands, the menu bar app (feature `app`), the hidden `asr-worker` entry, the control socket server. | `jisuno-asr`, `jisuno-audio`, `jisuno-logic`; with `app`: `jisuno-platform`, `jisuno-ui` | macOS (app); any (CLI) |
+| `jisuno` | Binary. CLI subcommands (including `ctl` and `setup hyprland`), the app (feature `app`, macOS and Linux), the hidden `asr-worker` entry, the control socket server. | `jisuno-asr`, `jisuno-audio`, `jisuno-logic`; with `app`: `jisuno-platform`, `jisuno-ui` | macOS and Linux (app); any (CLI) |
 | `jisuno-logic` | Pure logic: hold state machine, keybindings, settings and voice-command types and validation, matcher, runner, VAD, stdout protocol. | none | all, tested on Linux |
 | `jisuno-audio` | Mono downmix, anti-aliased resample to 16 kHz, streaming resampler, WAV load, mic capture (`cpal`, feature `mic`), start/stop/cancel tones. | none | all (`mic` needs ALSA on Linux) |
-| `jisuno-asr` | `Transcriber` trait and Parakeet ONNX decode, pause-split streaming, model registry, resumable downloads, TLS trust, helper process (`worker/`). | `jisuno-logic` | all |
-| `jisuno-platform` | macOS glue: event tap (`keys`), text insert, frontmost app, permissions, Secure Input, status item, login item, HUD placement, voice-command actions (`actions/`). Stubs on other OSes. | `jisuno-logic` | macOS |
-| `jisuno-ui` | GPUI views and view models: HUD, popover, Settings, Welcome, theme tokens. | `jisuno-logic` | macOS (GPUI) |
+| `jisuno-asr` | `AsrSession` trait (one interface for both model families: `transcribe/mod.rs`). Parakeet ONNX decode with pause-split streaming (`parakeet.rs`). Nemotron cache-aware streaming (`nemotron/`: streaming mel, chunker, RNNT decode). Model registry, resumable downloads, TLS trust, helper process (`worker/`). | `jisuno-logic` | all |
+| `jisuno-platform` | macOS glue: event tap (`keys`), text insert, frontmost app, permissions, Secure Input, status item, login item, HUD placement, voice-command actions (`actions/`). Linux (Hyprland) backends: `hyprctl.rs` (JSON queries and binds), `linux_status.rs` (Waybar status file and signal), Linux insert (`wtype`, `wl-clipboard`). Other OSes are stubs. | `jisuno-logic` | macOS, Linux (Hyprland) |
+| `jisuno-ui` | GPUI views and view models: HUD (`hud_*`, pill), popover, Settings (`settings_*`, shared `components.rs`), Welcome, theme tokens (`tokens.rs`). Layer-shell HUD window on Linux (`hud_layer.rs`). | `jisuno-logic` | macOS and Linux (GPUI) |
 | `jisuno-bench` | Latency, memory and WER harness. Binary `jisuno-bench`, `publish = false`. Shipped inside `Jisuno.app`. | `jisuno-asr`, `jisuno-audio` (no `mic`) | all |
 
 The file-level layout of each crate is in [`AGENTS.md`](../../../AGENTS.md) (repo map) and in the
@@ -143,7 +143,7 @@ Why a helper process: unloading exits the child, so the OS returns all model mem
 The app streams while the key is held. `jisuno-asr/src/transcribe/parakeet.rs` (`StreamConfig`) cuts the
 audio:
 
-- A pause of 0.2 s, after at least 1.0 s of speech since the last cut, cuts the audio. The cut is in the
+- A pause of 0.5 s, after at least 1.0 s of speech since the last cut, cuts the audio. The cut is in the
   middle of the pause.
 - After 8 s without a cut, the audio is cut at the lowest-energy 20 ms frame of the last 2 s.
 - Energy gate: 20 ms frames, speech above 0.02 RMS, silence below 0.01 RMS.

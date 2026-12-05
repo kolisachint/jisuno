@@ -13,7 +13,7 @@
 //! `JISUNO_GALLERY_VIEW` is `popover`, `settings`, `welcome` or unset (all
 //! three windows). `JISUNO_GALLERY_PANE` selects the initial Settings pane.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod gallery {
     use std::rc::Rc;
 
@@ -328,6 +328,7 @@ mod gallery {
                 }
                 WelcomeIntent::OpenPermissionPane(_) => {}
                 WelcomeIntent::Start => {}
+                WelcomeIntent::CopyText(_) | WelcomeIntent::WriteHyprlandConfig => {}
             }
             cx.notify();
         }
@@ -467,12 +468,12 @@ mod gallery {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     gallery::run();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("windows_gallery needs macOS: GPUI is macOS-only in jisuno-ui.");
 }

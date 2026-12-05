@@ -8,6 +8,8 @@ use std::io::{Read, Write};
 
 use anyhow::{anyhow, Context};
 
+use crate::transcribe::Hypothesis;
+
 /// Maximum payload bytes per frame. Anything larger is a bug, not audio.
 pub const MAX_FRAME: u32 = 64 * 1024 * 1024;
 
@@ -156,6 +158,71 @@ pub fn decode_id_text(payload: &[u8]) -> anyhow::Result<(u64, String)> {
     Ok((id, text))
 }
 
+/// Read `N` bytes at `at`, or fail on a truncated payload.
+fn read_array<const N: usize>(payload: &[u8], at: usize) -> anyhow::Result<[u8; N]> {
+    payload
+        .get(at..at + N)
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| anyhow!("hypothesis payload truncated at byte {at}"))
+}
+
+/// Encode `id + confidence + word confidences + utf8 text` (FINAL / PARTIAL
+/// from a [`Hypothesis`]). Layout, all little-endian:
+///
+/// | bytes | field                                   |
+/// |-------|-----------------------------------------|
+/// | 0..8  | `id` u64                                |
+/// | 8..12 | `confidence` f32 (NaN = no confidence)  |
+/// | 12..16| `n` u32, the number of word confidences |
+/// | 16..  | `n` × f32 word confidences              |
+/// | ..    | UTF-8 text, to the end of the payload   |
+pub fn encode_hypothesis(id: u64, hyp: &Hypothesis) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + 4 * hyp.word_confidence.len() + hyp.text.len());
+    out.extend_from_slice(&id.to_le_bytes());
+    out.extend_from_slice(&hyp.confidence.unwrap_or(f32::NAN).to_le_bytes());
+    out.extend_from_slice(&(hyp.word_confidence.len() as u32).to_le_bytes());
+    for p in &hyp.word_confidence {
+        out.extend_from_slice(&p.to_le_bytes());
+    }
+    out.extend_from_slice(hyp.text.as_bytes());
+    out
+}
+
+/// Decode a payload written by [`encode_hypothesis`]. Truncated or
+/// inconsistent lengths and non-UTF-8 text are errors.
+pub fn decode_hypothesis(payload: &[u8]) -> anyhow::Result<(u64, Hypothesis)> {
+    let id = u64::from_le_bytes(read_array::<8>(payload, 0)?);
+    let confidence = f32::from_le_bytes(read_array::<4>(payload, 8)?);
+    let n = u32::from_le_bytes(read_array::<4>(payload, 12)?) as usize;
+    let words_end = n
+        .checked_mul(4)
+        .and_then(|b| b.checked_add(16))
+        .ok_or_else(|| anyhow!("hypothesis word count {n} overflows"))?;
+    if payload.len() < words_end {
+        return Err(anyhow!(
+            "hypothesis payload of {} bytes holds fewer than {n} word confidences",
+            payload.len()
+        ));
+    }
+    let word_confidence = payload[16..words_end]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    let text = std::str::from_utf8(&payload[words_end..])
+        .context("hypothesis text is not utf8")?
+        .to_string();
+    Ok((
+        id,
+        Hypothesis {
+            text,
+            confidence: (!confidence.is_nan()).then_some(confidence),
+            word_confidence,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +326,62 @@ mod tests {
             decode_id_text(&encode_id_text(3, "hi")).unwrap(),
             (3, "hi".to_string())
         );
+    }
+
+    fn hyp(text: &str, confidence: Option<f32>, word_confidence: &[f32]) -> Hypothesis {
+        Hypothesis {
+            text: text.to_string(),
+            confidence,
+            word_confidence: word_confidence.to_vec(),
+        }
+    }
+
+    #[test]
+    fn hypothesis_round_trips() {
+        let cases = [
+            hyp("hello world", Some(0.25), &[0.5, 0.125]),
+            // No confidence (NaN on the wire) and no words.
+            hyp("", None, &[]),
+            hyp("Shivan O’Connor — 42", Some(1.0), &[1.0, 0.0, 0.333_333]),
+            // Confidence present, word list empty.
+            hyp("x", Some(0.0), &[]),
+        ];
+        for case in cases {
+            let payload = encode_hypothesis(77, &case);
+            let (id, back) = decode_hypothesis(&payload).expect("round trip");
+            assert_eq!(id, 77);
+            assert_eq!(back, case);
+        }
+    }
+
+    #[test]
+    fn hypothesis_layout_is_fixed() {
+        let payload = encode_hypothesis(1, &hyp("ab", Some(0.5), &[0.25]));
+        // id, confidence, n, one word confidence, then the text bytes.
+        assert_eq!(&payload[..8], &1u64.to_le_bytes());
+        assert_eq!(&payload[8..12], &0.5f32.to_le_bytes());
+        assert_eq!(&payload[12..16], &1u32.to_le_bytes());
+        assert_eq!(&payload[16..20], &0.25f32.to_le_bytes());
+        assert_eq!(&payload[20..], b"ab");
+        let none = encode_hypothesis(1, &hyp("", None, &[]));
+        assert!(f32::from_le_bytes(none[8..12].try_into().expect("4 bytes")).is_nan());
+    }
+
+    #[test]
+    fn malformed_hypotheses_are_rejected() {
+        // Shorter than the fixed 16-byte header.
+        assert!(decode_hypothesis(&[0u8; 15]).is_err());
+        // Claims two word confidences but carries one.
+        let mut short = encode_hypothesis(1, &hyp("a b", Some(0.5), &[0.5, 0.5]));
+        short.truncate(16 + 4);
+        assert!(decode_hypothesis(&short).is_err());
+        // A word count whose byte size overflows.
+        let mut huge = vec![0u8; 16];
+        huge[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode_hypothesis(&huge).is_err());
+        // Non-UTF-8 text after a valid header.
+        let mut bad = encode_hypothesis(1, &hyp("", None, &[]));
+        bad.extend_from_slice(&[0xff, 0xfe]);
+        assert!(decode_hypothesis(&bad).is_err());
     }
 }

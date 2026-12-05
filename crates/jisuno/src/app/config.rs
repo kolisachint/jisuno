@@ -21,7 +21,7 @@ use jisuno_platform::{
 };
 use jisuno_ui::hud_model::HudState as UiHud;
 
-use super::model::{model_id, ModelState};
+use super::model::{model_ref, ModelState};
 use super::state::{AppState, SECURE_POLL_MS};
 use super::tap_config_for;
 
@@ -42,6 +42,33 @@ static TAP_WELCOME_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Retry cadence while the event tap is down.
 pub(crate) const TAP_RETRY: Duration = Duration::from_secs(2);
+
+/// Linux only: how long the last Input Monitoring answer is reused. The
+/// check shells out to `hyprctl binds -j` (2 s timeout), and the secure poll
+/// runs every second on the UI thread.
+const INPUT_MONITORING_LINUX_EVERY: Duration = Duration::from_secs(10);
+
+/// Linux only: the last Input Monitoring check and its answer.
+static INPUT_MONITORING_CACHE: Mutex<Option<(Instant, PermissionState)>> = Mutex::new(None);
+
+/// Input Monitoring state for the secure poll. macOS asks the system every
+/// time, unchanged. Linux reuses the answer for `INPUT_MONITORING_LINUX_EVERY`.
+fn input_monitoring_polled() -> PermissionState {
+    if !cfg!(target_os = "linux") {
+        return permissions::input_monitoring();
+    }
+    let mut cache = INPUT_MONITORING_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((at, state)) = *cache {
+        if at.elapsed() < INPUT_MONITORING_LINUX_EVERY {
+            return state;
+        }
+    }
+    let state = permissions::input_monitoring();
+    *cache = Some((Instant::now(), state));
+    state
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TapDown {
@@ -148,11 +175,15 @@ static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// `~/Library/Logs/Jisuno` under `home`. Pure: unit-tested below.
 fn log_dir(home: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(target_os = "linux") {
+        return home.join(".local").join("state").join("jisuno");
+    }
     home.join("Library").join("Logs").join("Jisuno")
 }
 
 /// Launched without a terminal (Finder, `open`, login item): send stderr to
-/// `~/Library/Logs/Jisuno/jisuno.log`, appending. A log over 5 MB moves to
+/// `~/Library/Logs/Jisuno/jisuno.log` (`~/.local/state/jisuno/jisuno.log` on
+/// Linux), appending. A log over 5 MB moves to
 /// `jisuno.log.1` first. A terminal keeps stderr as it is. Best effort: a
 /// failure here leaves stderr where it was.
 pub(crate) fn redirect_stderr_to_log() {
@@ -307,7 +338,7 @@ impl AppState {
                     self.apply_timing(limit_s);
                 }
             }
-            let new_model = model_id(&fresh);
+            let new_model = model_ref(&fresh);
             if new_model != self.model_name {
                 self.model_name.clone_from(&new_model);
                 match model_switch_action(&self.model_state, !self.can_unload()) {
@@ -552,7 +583,7 @@ impl AppState {
         self.perm_granted = [
             self.mic_satisfied || permissions::microphone() == PermissionState::Granted,
             permissions::accessibility() == PermissionState::Granted,
-            permissions::input_monitoring() == PermissionState::Granted && !tap_is_down(),
+            input_monitoring_polled() == PermissionState::Granted && !tap_is_down(),
         ];
         self.model_present = self.model_files_present();
         let on = secure_input::is_secure_input_enabled();
@@ -569,8 +600,14 @@ impl AppState {
     /// Start the event tap with the current bindings and capture mode, then
     /// replace the old one. The old tap stays up when the new one fails.
     pub(crate) fn start_tap(&mut self) -> Result<()> {
+        if cfg!(target_os = "linux") {
+            // Wayland has no global tap: hotkeys are Hyprland binds that reach
+            // the socket, so there is never a tap to (re)start or retry.
+            return Ok(());
+        }
         let machine_w = Arc::clone(&self.machine);
         let tap_capture_w = Arc::clone(&self.tap_capture);
+        let pause_chords = super::pause_chords_for(&self.bindings);
         let should_capture: ShouldCapture = Arc::new(move |captured: Captured| {
             if tap_capture_w.load(Ordering::SeqCst) {
                 return true;
@@ -579,7 +616,9 @@ impl AppState {
             match captured {
                 Captured::Escape => machine.captures(CapturedKey::Escape),
                 Captured::Return => machine.captures(CapturedKey::Return),
-                Captured::Chord(_) => true,
+                Captured::Chord(key) => {
+                    !pause_chords.contains(&key) || machine.captures(CapturedKey::Pause)
+                }
             }
         });
         let (tap, rx) = KeyTap::start(
@@ -681,11 +720,14 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn log_dir_is_under_library_logs() {
-        assert_eq!(
-            super::log_dir(std::path::Path::new("/Users/x")),
-            std::path::PathBuf::from("/Users/x/Library/Logs/Jisuno")
-        );
+    fn log_dir_is_under_platform_log_home() {
+        let home = std::path::Path::new("/home/x");
+        let expected = if cfg!(target_os = "linux") {
+            "/home/x/.local/state/jisuno"
+        } else {
+            "/home/x/Library/Logs/Jisuno"
+        };
+        assert_eq!(super::log_dir(home), std::path::PathBuf::from(expected));
     }
 
     /// The tap retry waits the full interval, then is due at and after it.

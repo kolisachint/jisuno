@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use jisuno_asr::transcribe::{StreamConfig, StreamingTranscriber};
+use jisuno_asr::transcribe::{load_session, AsrSession, LoadOptions};
 
 fn fixtures_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("JISUNO_FIXTURES") {
@@ -83,12 +83,12 @@ fn wer(reference: &str, hypothesis: &str) -> f64 {
 }
 
 /// Feed `pcm` in 100 ms pushes (no sleeping) and return the transcript.
-fn stream_all(session: &mut dyn StreamingTranscriber, pcm: &[f32]) -> anyhow::Result<String> {
-    session.reset();
+fn stream_all(session: &mut dyn AsrSession, pcm: &[f32]) -> anyhow::Result<String> {
+    session.begin();
     for chunk in pcm.chunks(1600) {
         session.push(chunk)?;
     }
-    session.finish()
+    Ok(session.finish()?.text)
 }
 
 #[test]
@@ -108,20 +108,18 @@ fn streaming_matches_full_clip_within_guard() {
         eprintln!("no fixture pairs in {}; skipping", dir.display());
         return;
     }
-    let mut full_t = jisuno_asr::transcribe::load(model).expect("load full transcriber");
+    let mut full_t = load_session(model, &LoadOptions::default()).expect("load full session");
     let mut stream_t =
-        jisuno_asr::transcribe::load_streaming_with_config(model, StreamConfig::default())
-            .expect("load streaming session");
+        load_session(model, &LoadOptions::default()).expect("load streaming session");
     let mut full_sum = 0.0;
     let mut stream_sum = 0.0;
     for (stem, wav) in &pairs {
         let reference = std::fs::read_to_string(wav.with_extension("txt")).expect("read ref");
         let pcm = jisuno_audio::audio::load_wav_16k_mono(wav).expect("load wav");
-        let mut parts = Vec::new();
-        full_t
-            .transcribe(&pcm, &mut |s: &str| parts.push(s.to_string()))
-            .expect("full decode");
-        let full_hyp = parts.join(" ").trim().to_string();
+        let full_hyp = full_t
+            .transcribe(&pcm, &mut |_: &str| {})
+            .expect("full decode")
+            .text;
         let stream_hyp = stream_all(&mut *stream_t, &pcm).expect("streaming decode");
         let (wf, ws) = (wer(&reference, &full_hyp), wer(&reference, &stream_hyp));
         full_sum += wf;
@@ -163,9 +161,7 @@ fn streaming_is_deterministic_across_runs() {
         return;
     };
     let pcm = jisuno_audio::audio::load_wav_16k_mono(&wav).expect("load wav");
-    let mut session =
-        jisuno_asr::transcribe::load_streaming_with_config(model, StreamConfig::default())
-            .expect("load streaming session");
+    let mut session = load_session(model, &LoadOptions::default()).expect("load streaming session");
     let mut first: Option<String> = None;
     for i in 0..10 {
         let text = stream_all(&mut *session, &pcm).expect("streaming decode");
@@ -185,13 +181,11 @@ fn streaming_handles_edge_inputs() {
         eprintln!("model not installed; skipping streaming edge-case test");
         return;
     }
-    let mut session =
-        jisuno_asr::transcribe::load_streaming_with_config(model, StreamConfig::default())
-            .expect("load streaming session");
+    let mut session = load_session(model, &LoadOptions::default()).expect("load streaming session");
     // Empty input: empty transcript, no hang.
     session.push(&[]).expect("empty push");
     assert_eq!(session.partial(), None);
-    assert_eq!(session.finish().expect("empty finish"), "");
+    assert_eq!(session.finish().expect("empty finish").text, "");
     // Shorter than any pause: whole-clip path at finish, no hang.
     let pcm = vec![0.3; 8000];
     session.push(&pcm).expect("push");
@@ -224,9 +218,7 @@ fn quiet_short_utterance_decodes_at_finish() {
     };
     let loud = jisuno_audio::audio::load_wav_16k_mono(&wav).expect("load wav");
     let short: Vec<f32> = loud.iter().take(24_000).copied().collect();
-    let mut session =
-        jisuno_asr::transcribe::load_streaming_with_config(model, StreamConfig::default())
-            .expect("load streaming session");
+    let mut session = load_session(model, &LoadOptions::default()).expect("load streaming session");
     let full = stream_all(&mut *session, &short).expect("full-level decode");
     // Quiet copy: 1.5 s of speech at RMS 0.0125 (frames above the 0.01
     // floor), then 1.0 s of digital silence. The whole-tail RMS is about

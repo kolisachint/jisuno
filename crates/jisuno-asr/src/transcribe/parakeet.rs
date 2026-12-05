@@ -28,7 +28,8 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::{Tensor, TensorRef};
 
-use super::{StreamingTranscriber, Transcriber};
+use super::confidence::{fold_word_min, token_ln_prob, word_confidence, LnSum};
+use super::{AsrSession, Hypothesis, ModelInfo};
 
 // --- Preprocessor (nemo128.onnx) I/O ---
 const PRE_WAVE_IN: &str = "waveforms";
@@ -71,7 +72,9 @@ const FRAME_SAMPLES: usize = 320;
 /// Subword marker prefix that denotes the start of a new word (U+2581).
 const WORD_PREFIX: char = '▁';
 
-pub struct ParakeetTranscriber {
+/// The ONNX sessions and vocabulary: one full-clip decoder. Owned by the
+/// decode thread of [`ParakeetSession`]; not exposed outside this module.
+struct ParakeetTranscriber {
     preprocessor: Session,
     encoder: Session,
     decoder_joint: Session,
@@ -79,7 +82,7 @@ pub struct ParakeetTranscriber {
 }
 
 impl ParakeetTranscriber {
-    pub fn load(dir: &Path) -> anyhow::Result<Self> {
+    fn load(dir: &Path) -> anyhow::Result<Self> {
         let preprocessor = build_session(&dir.join("nemo128.onnx"))?;
         let encoder = build_session(&dir.join("encoder.int8.onnx"))?;
         let decoder_joint = build_session(&dir.join("decoder_joint.int8.onnx"))?;
@@ -183,13 +186,17 @@ struct DecoderState {
     frame: usize,
     /// Non-blank symbols emitted at `frame` without advancing.
     symbols_at_frame: usize,
-    /// Words whose boundary has been hit.
-    words: Vec<String>,
+    /// Words whose boundary has been hit, with their min token probability.
+    words: Vec<(String, f32)>,
     /// Encoder frame index at which each word in `words` was flushed
     /// (boundary detected here; parallel to `words`).
     ends: Vec<usize>,
     /// In-progress word.
     cur: String,
+    /// Min token probability over the in-progress word's tokens.
+    cur_min: Option<f32>,
+    /// `ln p` of every emitted token (confidence accumulator).
+    ln: LnSum,
 }
 
 impl ParakeetTranscriber {
@@ -207,6 +214,8 @@ impl ParakeetTranscriber {
             words: Vec::new(),
             ends: Vec::new(),
             cur: String::new(),
+            cur_min: None,
+            ln: LnSum::default(),
         }
     }
 
@@ -250,6 +259,12 @@ impl ParakeetTranscriber {
             let duration = argmax(&logits[token_classes..]);
 
             if token != blank {
+                // Confidence: softmax over the token classes only, computed
+                // for emitted tokens alone (blank frames cost nothing extra).
+                let ln_p = token_ln_prob(&logits[..token_classes], token);
+                st.ln.push(ln_p);
+                let p = ln_p.exp() as f32;
+                let prev_min = st.cur_min.unwrap_or(1.0);
                 // Buffer flushed words locally: the closure must not borrow
                 // `st` while `st.cur` is borrowed as the emit target.
                 let mut flushed = Vec::new();
@@ -258,11 +273,14 @@ impl ParakeetTranscriber {
                     &mut st.cur,
                     &mut |w: &str| flushed.push(w.to_string()),
                 );
-                // Each flushed word ends where its boundary was detected.
-                for _ in 0..flushed.len() {
+                let fresh = !flushed.is_empty();
+                // Each flushed word ends where its boundary was detected and
+                // carries the min over the tokens it was built from.
+                for w in flushed {
+                    st.words.push((w, prev_min));
                     st.ends.push(st.frame);
                 }
-                st.words.extend(flushed);
+                st.cur_min = fold_word_min(st.cur_min, p, fresh);
                 st.label = token as i32;
                 st.state1 = next1;
                 st.state2 = next2;
@@ -285,14 +303,98 @@ impl ParakeetTranscriber {
     }
 }
 
-impl Transcriber for ParakeetTranscriber {
+/// One decoded span (a full clip or one pause-bounded segment) before it is
+/// reported as a [`Hypothesis`]. Kept whole so segments can be joined.
+#[derive(Debug, Clone, Default)]
+struct Segment {
+    /// Space-joined words, trimmed.
+    text: String,
+    /// Aligned with `text.split_whitespace()`.
+    word_confidence: Vec<f32>,
+    ln: LnSum,
+}
+
+impl Segment {
+    fn from_words(words: &[(String, f32)], ln: LnSum) -> Self {
+        let text = words
+            .iter()
+            .map(|(w, _)| w.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Self {
+            text: text.trim().to_string(),
+            word_confidence: word_confidence(words),
+            ln,
+        }
+    }
+
+    fn into_hypothesis(self) -> Hypothesis {
+        Hypothesis {
+            confidence: self.ln.confidence(),
+            text: self.text,
+            word_confidence: self.word_confidence,
+        }
+    }
+}
+
+/// Most words two adjacent segments can share at their join.
+const MAX_OVERLAP_WORDS: usize = 2;
+
+/// How many leading words of `next` repeat the trailing words of `prev`.
+///
+/// Segments are padded by `pad_secs` on both sides, so a word that straddles
+/// a forced cut is decoded in both neighbours ("forth forth"). The largest
+/// overlap of at most [`MAX_OVERLAP_WORDS`] words wins. Comparison ignores
+/// letter case. A genuine repeat across a cut ("that that") is dropped too:
+/// the cut cannot tell the two apart, and the padding overlap is the likelier
+/// cause.
+fn overlap_words(prev: &[&str], next: &[&str]) -> usize {
+    let max = MAX_OVERLAP_WORDS.min(prev.len()).min(next.len());
+    (1..=max)
+        .rev()
+        .find(|&k| {
+            prev[prev.len() - k..]
+                .iter()
+                .zip(&next[..k])
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+        })
+        .unwrap_or(0)
+}
+
+/// Join pause-bounded segments: overlapping words dropped (see
+/// [`overlap_words`]), text through [`join_segments`], word confidences
+/// concatenated in step with the words kept, token sums merged.
+fn join_span(segments: &[Segment]) -> Segment {
+    let mut texts: Vec<String> = Vec::with_capacity(segments.len());
+    let mut out_words: Vec<&str> = Vec::new();
+    let mut word_conf = Vec::new();
+    let mut ln = LnSum::default();
+    for s in segments {
+        ln.merge(s.ln);
+        let words: Vec<&str> = s.text.split_whitespace().collect();
+        let skip = overlap_words(&out_words, &words);
+        texts.push(words[skip..].join(" "));
+        out_words.extend_from_slice(&words[skip..]);
+        word_conf.extend_from_slice(&s.word_confidence[skip.min(s.word_confidence.len())..]);
+    }
+    Segment {
+        text: join_segments(&texts),
+        word_confidence: word_conf,
+        ln,
+    }
+}
+
+impl ParakeetTranscriber {
     /// Byte-faithful port of the reference streaming loop, via
-    /// [`ParakeetTranscriber::decode_range`]. `on_segment` receives each
-    /// decoded word as its boundary (a space piece or the final flush) is
-    /// hit.
-    fn transcribe(&mut self, pcm: &[f32], on_segment: &mut dyn FnMut(&str)) -> anyhow::Result<()> {
+    /// [`ParakeetTranscriber::decode_range`]. `on_word` receives each decoded
+    /// word as its boundary (a space piece or the final flush) is hit.
+    fn transcribe_segment(
+        &mut self,
+        pcm: &[f32],
+        on_word: &mut dyn FnMut(&str),
+    ) -> anyhow::Result<Segment> {
         if pcm.is_empty() {
-            return Ok(());
+            return Ok(Segment::default());
         }
         let profile = profiling();
         let t0 = std::time::Instant::now();
@@ -304,11 +406,12 @@ impl Transcriber for ParakeetTranscriber {
         let mut st = self.fresh_decoder_state();
         let steps = self.decode_range(&enc, &mut st)?;
 
-        for word in &st.words {
-            on_segment(word);
-        }
+        let mut words = std::mem::take(&mut st.words);
         if !st.cur.is_empty() {
-            on_segment(&st.cur);
+            words.push((std::mem::take(&mut st.cur), st.cur_min.unwrap_or(1.0)));
+        }
+        for (word, _) in &words {
+            on_word(word);
         }
         if profile {
             let secs = pcm.len() as f64 / 16_000.0;
@@ -320,7 +423,7 @@ impl Transcriber for ParakeetTranscriber {
                 t2.elapsed().as_secs_f64() * 1000.0,
             );
         }
-        Ok(())
+        Ok(Segment::from_words(&words, st.ln))
     }
 }
 
@@ -387,7 +490,10 @@ pub struct StreamConfig {
 impl Default for StreamConfig {
     fn default() -> Self {
         Self {
-            pause_secs: 0.2,
+            // 0.2 s cut inside phrases: natural read speech has 0.1-0.3 s
+            // inter-word dips, and a segment ending mid-phrase decodes empty
+            // (see PERF.md). 0.5 s only cuts at sentence-length gaps.
+            pause_secs: 0.5,
             min_speech_secs: 1.0,
             max_segment_secs: 8.0,
             pad_secs: 0.1,
@@ -655,20 +761,21 @@ fn decapitalize_first(s: &mut String) {
 
 /// Work item for the decode thread.
 enum StreamReq {
-    /// Decode a pause-bounded segment; report its text when done.
+    /// Decode a pause-bounded segment; report it when done.
     Segment { gen: u64, audio: Vec<f32> },
-    /// Decode the trailing audio, then reply with the full transcript.
+    /// Decode the trailing audio, then reply (the tail is reported over
+    /// `done_tx` before the reply, so the caller drains it after `recv`).
     Finish {
         gen: u64,
         tail: Vec<f32>,
-        reply: Sender<String>,
+        reply: Sender<()>,
     },
-    /// Full-clip decode on the same sessions (helper TRANSCRIBE path).
-    /// Bypasses the segment list so streaming state is untouched; this is
-    /// what shares the one loaded model between streaming and one-shot.
+    /// Full-clip decode on the same sessions (one-shot path). Bypasses the
+    /// segment list so streaming state is untouched; this is what shares the
+    /// one loaded model between streaming and one-shot.
     Full {
         audio: Vec<f32>,
-        reply: Sender<String>,
+        events: Sender<FullEvent>,
     },
     /// Drop buffered segments (generation change).
     Reset { gen: u64 },
@@ -676,32 +783,35 @@ enum StreamReq {
     Stop,
 }
 
-/// Decode whole audio to a single trimmed string. Segments are natural
-/// utterances, so this matches full-clip decode of the same samples.
-fn decode_text(t: &mut ParakeetTranscriber, pcm: &[f32]) -> String {
-    if pcm.is_empty() {
-        return String::new();
-    }
-    let mut parts = Vec::new();
-    match t.transcribe(pcm, &mut |s: &str| parts.push(s.to_string())) {
-        Ok(()) => parts.join(" ").trim().to_string(),
+/// Progress of a [`StreamReq::Full`] decode: words as they decode, then the
+/// final span (or the decode error).
+enum FullEvent {
+    Word(String),
+    Done(anyhow::Result<Segment>),
+}
+
+/// Decode one segment for the streaming path. Segments are natural
+/// utterances, so this matches full-clip decode of the same samples. A
+/// failed decode is logged and yields an empty span.
+fn decode_segment(t: &mut ParakeetTranscriber, pcm: &[f32]) -> Segment {
+    match t.transcribe_segment(pcm, &mut |_: &str| {}) {
+        Ok(seg) => seg,
         Err(e) => {
             eprintln!("[jisuno-asr] streaming segment decode failed: {e:#}");
-            String::new()
+            Segment::default()
         }
     }
 }
 
 /// Decode loop owning the sessions. Segments decode with a fresh predictor
-/// state each, in queue order; completed texts go back over `done_tx`
+/// state each, in queue order; completed spans go back over `done_tx`
 /// tagged with their generation. Stale generations are dropped by the
 /// session.
 fn stream_worker(
     mut t: ParakeetTranscriber,
     req_rx: Receiver<StreamReq>,
-    done_tx: Sender<(u64, String)>,
+    done_tx: Sender<(u64, Segment)>,
 ) {
-    let mut segments: Vec<String> = Vec::new();
     let mut gen = 0u64;
     for req in req_rx {
         match req {
@@ -709,9 +819,8 @@ fn stream_worker(
                 if g != gen {
                     continue;
                 }
-                let text = decode_text(&mut t, &audio);
-                segments.push(text.clone());
-                if done_tx.send((g, text)).is_err() {
+                let seg = decode_segment(&mut t, &audio);
+                if done_tx.send((g, seg)).is_err() {
                     break;
                 }
             }
@@ -721,69 +830,74 @@ fn stream_worker(
                 reply,
             } => {
                 if g != gen {
-                    let _ = reply.send(String::new());
+                    let _ = reply.send(());
                     continue;
                 }
                 if !tail.is_empty() {
-                    let text = decode_text(&mut t, &tail);
-                    segments.push(text.clone());
-                    // The reply carries the whole transcript; still report
-                    // the tail over `done_tx` so the session's segment list
-                    // stays in sync with the worker's.
-                    if done_tx.send((g, text)).is_err() {
-                        let _ = reply.send(String::new());
+                    let seg = decode_segment(&mut t, &tail);
+                    // Report the tail over `done_tx` so the session's segment
+                    // list stays in sync with the worker's.
+                    if done_tx.send((g, seg)).is_err() {
+                        let _ = reply.send(());
                         break;
                     }
                 }
-                let _ = reply.send(join_segments(&segments));
+                let _ = reply.send(());
             }
-            StreamReq::Full { audio, reply } => {
-                let text = decode_text(&mut t, &audio);
-                let _ = reply.send(text);
+            StreamReq::Full { audio, events } => {
+                let result = t.transcribe_segment(&audio, &mut |w: &str| {
+                    let _ = events.send(FullEvent::Word(w.to_string()));
+                });
+                let _ = events.send(FullEvent::Done(result));
             }
             StreamReq::Reset { gen: g } => {
                 gen = g;
-                segments.clear();
             }
             StreamReq::Stop => break,
         }
     }
 }
 
-/// Incremental Parakeet session: while audio arrives it cuts pause-bounded
-/// segments and decodes them on a background worker thread, so `push` only
-/// buffers audio and runs the energy gate. `finish` decodes just the tail
-/// since the last cut and joins everything. One model stays in memory,
-/// owned by the worker. See [`StreamConfig`] and [`StreamingTranscriber`].
-pub struct ParakeetStreamingSession {
+/// Parakeet session: while audio arrives it cuts pause-bounded segments and
+/// decodes them on a background worker thread, so `push` only buffers audio
+/// and runs the energy gate. `finish` decodes just the tail since the last
+/// cut and joins everything. One model stays in memory, owned by the worker.
+/// Full-clip `transcribe` runs on the same worker. See [`StreamConfig`].
+pub struct ParakeetSession {
+    info: &'static ModelInfo,
     plan: StreamPlan,
     splitter: PauseSplitter,
-    /// All audio since the last `reset` (2 min dictation cap bounds this at
+    /// All audio since the last `begin` (2 min dictation cap bounds this at
     /// ~7.7 MB of f32).
     audio: Vec<f32>,
     /// Start sample of the segment currently being accumulated.
     seg_start: usize,
-    /// Finished segment texts, in order (drained from the worker).
-    finished: Vec<String>,
-    done_rx: Receiver<(u64, String)>,
+    /// Finished segments, in order (drained from the worker).
+    finished: Vec<Segment>,
+    done_rx: Receiver<(u64, Segment)>,
     req_tx: Option<Sender<StreamReq>>,
     worker: Option<std::thread::JoinHandle<()>>,
     gen: u64,
 }
 
-impl ParakeetStreamingSession {
-    /// Load the model from `dir` (same files as [`ParakeetTranscriber`])
-    /// with the given pause-split config, and start the decode thread.
-    pub fn load(dir: &Path, config: StreamConfig) -> anyhow::Result<Self> {
+impl ParakeetSession {
+    /// Load the model from `dir` (the Parakeet files) with the given
+    /// pause-split config, and start the decode thread.
+    pub fn load(
+        info: &'static ModelInfo,
+        dir: &Path,
+        config: StreamConfig,
+    ) -> anyhow::Result<Self> {
         let plan = config.resolve()?;
         let inner = ParakeetTranscriber::load(dir)?;
         let (req_tx, req_rx) = std::sync::mpsc::channel::<StreamReq>();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<(u64, String)>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<(u64, Segment)>();
         let worker = std::thread::Builder::new()
             .name("jisuno-stream-decode".to_string())
             .spawn(move || stream_worker(inner, req_rx, done_tx))
             .context("spawning streaming decode thread")?;
         Ok(Self {
+            info,
             plan,
             splitter: PauseSplitter::new(plan),
             audio: Vec::new(),
@@ -803,37 +917,18 @@ impl ParakeetStreamingSession {
         }
     }
 
-    /// Full-clip decode of `pcm` on the worker's sessions (same model as
-    /// the streaming path — one copy in memory). Does not touch the
-    /// segment list, so it is safe between utterances.
-    pub fn transcribe_full(&mut self, pcm: &[f32]) -> anyhow::Result<String> {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        self.send(StreamReq::Full {
-            audio: pcm.to_vec(),
-            reply: tx,
-        })?;
-        rx.recv().context("streaming decode thread gone")
-    }
-
-    /// [`StreamingTranscriber::partial`] plus a drain, so a PARTIAL arriving
-    /// between pushes still reports newly finished segments.
-    pub fn partial_drained(&mut self) -> Option<String> {
-        self.drain_done();
-        self.partial()
-    }
-
-    /// Move newly completed segment texts into `finished`, dropping stale
-    /// generations left behind by `reset`.
+    /// Move newly completed segments into `finished`, dropping stale
+    /// generations left behind by `begin`.
     fn drain_done(&mut self) {
-        while let Ok((g, text)) = self.done_rx.try_recv() {
+        while let Ok((g, seg)) = self.done_rx.try_recv() {
             if g == self.gen {
-                self.finished.push(text);
+                self.finished.push(seg);
             }
         }
     }
 }
 
-impl Drop for ParakeetStreamingSession {
+impl Drop for ParakeetSession {
     fn drop(&mut self) {
         if let Some(tx) = self.req_tx.take() {
             let _ = tx.send(StreamReq::Stop);
@@ -844,7 +939,21 @@ impl Drop for ParakeetStreamingSession {
     }
 }
 
-impl StreamingTranscriber for ParakeetStreamingSession {
+impl AsrSession for ParakeetSession {
+    fn info(&self) -> &'static ModelInfo {
+        self.info
+    }
+
+    fn begin(&mut self) {
+        self.gen += 1;
+        let _ = self.send(StreamReq::Reset { gen: self.gen });
+        self.audio.clear();
+        self.splitter.reset();
+        self.seg_start = 0;
+        self.finished.clear();
+        self.drain_done();
+    }
+
     fn push(&mut self, pcm_16k: &[f32]) -> anyhow::Result<()> {
         if pcm_16k.is_empty() {
             return Ok(());
@@ -864,18 +973,20 @@ impl StreamingTranscriber for ParakeetStreamingSession {
         Ok(())
     }
 
-    fn partial(&self) -> Option<String> {
-        let text = join_segments(&self.finished);
-        if text.is_empty() {
+    fn partial(&mut self) -> Option<Hypothesis> {
+        // Drain first, so a PARTIAL between pushes still sees finished segments.
+        self.drain_done();
+        let span = join_span(&self.finished);
+        if span.text.is_empty() {
             None
         } else {
-            Some(text)
+            Some(span.into_hypothesis())
         }
     }
 
-    fn finish(&mut self) -> anyhow::Result<String> {
+    fn finish(&mut self) -> anyhow::Result<Hypothesis> {
         if self.audio.is_empty() {
-            return Ok(String::new());
+            return Ok(Hypothesis::default());
         }
         self.drain_done();
         // Tail since the last cut; skip the encode when it holds no speech.
@@ -885,30 +996,40 @@ impl StreamingTranscriber for ParakeetStreamingSession {
         } else {
             Vec::new()
         };
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
         self.send(StreamReq::Finish {
             gen: self.gen,
             tail: send_tail,
             reply: tx,
         })?;
-        // The reply carries the whole transcript; drain again so `finished`
-        // (and a later `partial`) stays in sync with the worker's list,
-        // including the tail text the worker reported over `done_tx` first.
-        let _ = rx.recv().context("streaming decode thread gone")?;
+        // The worker reports the tail over `done_tx` before it replies; drain
+        // after the reply so `finished` holds the whole transcript.
+        rx.recv().context("streaming decode thread gone")?;
         self.drain_done();
         self.seg_start = self.audio.len();
         self.splitter.mark_cut();
-        Ok(join_segments(&self.finished))
+        Ok(join_span(&self.finished).into_hypothesis())
     }
 
-    fn reset(&mut self) {
-        self.gen += 1;
-        let _ = self.send(StreamReq::Reset { gen: self.gen });
-        self.audio.clear();
-        self.splitter.reset();
-        self.seg_start = 0;
-        self.finished.clear();
-        self.drain_done();
+    fn transcribe(
+        &mut self,
+        pcm: &[f32],
+        on_segment: &mut dyn FnMut(&str),
+    ) -> anyhow::Result<Hypothesis> {
+        // Full-clip decode on the worker's sessions (same model as the
+        // streaming path, one copy in memory). Does not touch the segment
+        // list, so it is safe between utterances.
+        let (tx, rx) = std::sync::mpsc::channel::<FullEvent>();
+        self.send(StreamReq::Full {
+            audio: pcm.to_vec(),
+            events: tx,
+        })?;
+        loop {
+            match rx.recv().context("streaming decode thread gone")? {
+                FullEvent::Word(word) => on_segment(&word),
+                FullEvent::Done(span) => return Ok(span?.into_hypothesis()),
+            }
+        }
     }
 }
 
@@ -1010,7 +1131,7 @@ mod tests {
     fn stream_config_resolves_to_whole_frames() {
         let plan = StreamConfig::default().resolve().expect("defaults resolve");
         assert_eq!(plan.frame, 320);
-        assert_eq!(plan.pause_frames, 10);
+        assert_eq!(plan.pause_frames, 25);
         assert_eq!(plan.min_speech_frames, 50);
         assert_eq!(plan.max_segment_frames, 400);
         assert_eq!(plan.search_frames, 100);
@@ -1107,10 +1228,20 @@ mod tests {
     fn splitter_cuts_at_middle_of_pause() {
         let mut s = default_splitter();
         // 1.5 s speech, 0.5 s pause, 1.5 s speech. The pause spans frames
-        // 75..100 (10-frame pause = 0.2 s); the run hits 10 silent frames at
-        // frame 85, so the cut lands at frame 80 + half a frame.
+        // 75..100 (25-frame pause = 0.5 s); the run hits 25 silent frames at
+        // frame 99, so the cut lands at frame 87 + half a frame.
         let pcm = concat(&[loud(1.5), quiet(0.5), loud(1.5)]);
-        assert_eq!(feed_all(&mut s, &pcm), vec![25760]);
+        assert_eq!(feed_all(&mut s, &pcm), vec![28000]);
+    }
+
+    #[test]
+    fn splitter_ignores_short_dip_inside_phrase() {
+        let mut s = default_splitter();
+        // A 0.3 s dip between words (15 silent frames) is not a pause. The
+        // old 0.2 s threshold cut here, mid-phrase, and the truncated
+        // segment decoded to nothing.
+        let pcm = concat(&[loud(1.5), quiet(0.3), loud(1.5)]);
+        assert!(feed_all(&mut s, &pcm).is_empty());
     }
 
     #[test]
@@ -1119,7 +1250,7 @@ mod tests {
         // 0.5 s of speech is not enough to cut (needs 1.0 s): the first
         // pause passes silently, and the cut lands in the trailing pause.
         let pcm = concat(&[loud(0.5), quiet(0.5), loud(1.5), quiet(0.5)]);
-        assert_eq!(feed_all(&mut s, &pcm), vec![41760]);
+        assert_eq!(feed_all(&mut s, &pcm), vec![44000]);
     }
 
     #[test]
@@ -1128,8 +1259,8 @@ mod tests {
         // The 0.4 s mid-level stretch (RMS 0.015, between the 0.01/0.02
         // thresholds) must not break the speech run: without hysteresis it
         // would count as 20 silent frames and cut here.
-        let pcm = concat(&[loud(1.5), mid_level(0.4), loud(1.5), quiet(0.4)]);
-        assert_eq!(feed_all(&mut s, &pcm), vec![56160]);
+        let pcm = concat(&[loud(1.5), mid_level(0.4), loud(1.5), quiet(0.5)]);
+        assert_eq!(feed_all(&mut s, &pcm), vec![58400]);
     }
 
     #[test]
@@ -1165,7 +1296,7 @@ mod tests {
     fn splitter_cuts_each_pause() {
         let mut s = default_splitter();
         let pcm = concat(&[loud(2.0), quiet(0.5), loud(2.0), quiet(0.5), loud(2.0)]);
-        assert_eq!(feed_all(&mut s, &pcm), vec![33760, 73760]);
+        assert_eq!(feed_all(&mut s, &pcm), vec![36000, 76000]);
     }
 
     #[test]
@@ -1233,5 +1364,119 @@ mod tests {
         let mut s = "".to_string();
         decapitalize_first(&mut s);
         assert_eq!(s, "".to_string());
+    }
+
+    #[test]
+    fn segment_text_and_word_confidence_align() {
+        let words = vec![("Hello".to_string(), 0.9), ("world".to_string(), 0.5)];
+        let mut ln = LnSum::default();
+        ln.push(0.9f64.ln());
+        ln.push(0.5f64.ln());
+        let seg = Segment::from_words(&words, ln);
+        assert_eq!(seg.text, "Hello world");
+        assert_eq!(seg.word_confidence, vec![0.9, 0.5]);
+        let hyp = seg.into_hypothesis();
+        assert_eq!(
+            hyp.word_confidence.len(),
+            hyp.text.split_whitespace().count()
+        );
+        let c = hyp.confidence.expect("tokens emitted");
+        assert!((c - (0.45f32).sqrt()).abs() < 1e-6, "{c}");
+    }
+
+    #[test]
+    fn empty_segment_has_no_confidence() {
+        let seg = Segment::from_words(&[], LnSum::default());
+        assert_eq!(seg.text, "");
+        let hyp = seg.into_hypothesis();
+        assert_eq!(hyp.confidence, None);
+        assert!(hyp.word_confidence.is_empty());
+    }
+
+    #[test]
+    fn overlap_is_the_longest_repeat_of_at_most_two_words() {
+        let prev = ["went", "forth"];
+        assert_eq!(overlap_words(&prev, &["forth", "the"]), 1);
+        assert_eq!(
+            overlap_words(&prev, &["Forth", "the"]),
+            1,
+            "case-insensitive"
+        );
+        assert_eq!(overlap_words(&prev, &["went", "forth", "the"]), 2);
+        assert_eq!(overlap_words(&prev, &["the", "end"]), 0);
+        // Only the last two words of `prev` can overlap: a three-word repeat
+        // is left alone, the two-word one at the seam is dropped.
+        assert_eq!(overlap_words(&["a", "b", "c"], &["b", "c", "d"]), 2);
+        assert_eq!(overlap_words(&["a", "b", "c"], &["a", "b", "c", "d"]), 0);
+        assert_eq!(overlap_words(&[], &["x"]), 0);
+        assert_eq!(overlap_words(&["x"], &[]), 0);
+    }
+
+    #[test]
+    fn join_drops_the_pad_overlap_at_a_forced_cut() {
+        // A word straddling the cut is decoded by both neighbours.
+        let a = Segment::from_words(
+            &[
+                ("we".to_string(), 0.9),
+                ("went".to_string(), 0.8),
+                ("forth".to_string(), 0.7),
+            ],
+            LnSum::default(),
+        );
+        let b = Segment::from_words(
+            &[
+                ("forth".to_string(), 0.5),
+                ("the".to_string(), 0.6),
+                ("end".to_string(), 0.4),
+            ],
+            LnSum::default(),
+        );
+        let joined = join_span(&[a, b]);
+        assert_eq!(joined.text, "we went forth the end");
+        // Confidences follow the kept words: the dropped copy's 0.5 is gone.
+        assert_eq!(joined.word_confidence, vec![0.9, 0.8, 0.7, 0.6, 0.4]);
+    }
+
+    #[test]
+    fn join_keeps_a_repeat_that_is_not_at_the_seam() {
+        let a = Segment::from_words(&[("very".to_string(), 0.9)], LnSum::default());
+        let b = Segment::from_words(
+            &[("big".to_string(), 0.9), ("very".to_string(), 0.9)],
+            LnSum::default(),
+        );
+        assert_eq!(join_span(&[a, b]).text, "very big very");
+    }
+
+    #[test]
+    fn joined_segments_match_joined_text_and_sum_tokens() {
+        let a = Segment::from_words(
+            &[("Please".to_string(), 0.8), ("schedule".to_string(), 0.6)],
+            {
+                let mut ln = LnSum::default();
+                ln.push(0.8f64.ln());
+                ln.push(0.6f64.ln());
+                ln
+            },
+        );
+        let b = Segment::from_words(&[("A".to_string(), 0.4)], {
+            let mut ln = LnSum::default();
+            ln.push(0.4f64.ln());
+            ln
+        });
+        let empty = Segment::default();
+        let joined = join_span(&[a, empty, b]);
+        // Continuation "A" is decapitalized, as in join_segments.
+        assert_eq!(joined.text, "Please schedule a");
+        assert_eq!(joined.word_confidence, vec![0.8, 0.6, 0.4]);
+        assert_eq!(
+            joined.word_confidence.len(),
+            joined.text.split_whitespace().count()
+        );
+        // Three tokens: exp((ln .8 + ln .6 + ln .4) / 3).
+        let c = joined.into_hypothesis().confidence.expect("tokens");
+        assert!(
+            (c - (0.8f32 * 0.6 * 0.4).powf(1.0 / 3.0)).abs() < 1e-5,
+            "{c}"
+        );
     }
 }

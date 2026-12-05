@@ -82,6 +82,16 @@ impl Modifier {
         }
     }
 
+    /// Linux (Hyprland) label, joined with `+` in display strings.
+    fn linux_name(self) -> &'static str {
+        match self {
+            Self::Ctrl => "Ctrl",
+            Self::Opt => "Alt",
+            Self::Shift => "Shift",
+            Self::Cmd => "Super",
+        }
+    }
+
     fn file_name(self) -> &'static str {
         match self {
             Self::Ctrl => "ctrl",
@@ -139,6 +149,37 @@ impl HoldSide {
             Self::RightCmd => "Right ⌘",
         }
     }
+
+    fn linux_display(self) -> &'static str {
+        match self {
+            Self::RightCtrl => "Right Ctrl",
+            Self::RightOption => "Right Alt",
+            Self::RightShift => "Right Shift",
+            Self::RightCmd => "Right Super",
+        }
+    }
+}
+
+/// Which platform's key labels to render. Pure selection: both forms are
+/// built on every OS; [`Platform::current`] picks the one for the running build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    /// Glyphs: `⌃⌥W`, `Right ⌥`.
+    MacOs,
+    /// Words: `Ctrl+Alt+W`, `Right Alt`, `Super` (Hyprland on Wayland; Inter
+    /// has no U+2303, so the glyphs are not used there).
+    Linux,
+}
+
+impl Platform {
+    /// The platform of this build.
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::Linux
+        }
+    }
 }
 
 /// A parsed key: either a hold modifier or a modifier chord plus one key.
@@ -169,17 +210,30 @@ impl Key {
         self.file()
     }
 
-    /// Display form per the §6 table (`⌃⌥W`, `Right ⌥`, `Space`, `Esc`, `⌃⌥,`).
+    /// Display form for the running platform (see [`Key::display_on`]).
     pub fn display(&self) -> String {
-        match self {
-            Self::Hold(side) => side.display().to_string(),
-            Self::Chord { modifiers, key } => {
+        self.display_on(Platform::current())
+    }
+
+    /// Display form for `platform`. macOS: the §6 table (`⌃⌥W`, `Right ⌥`,
+    /// `Space`, `Esc`, `⌃⌥,`). Linux: `Ctrl+Alt+W`, `Right Alt`, `Esc`.
+    pub fn display_on(&self, platform: Platform) -> String {
+        match (self, platform) {
+            (Self::Hold(side), Platform::MacOs) => side.display().to_string(),
+            (Self::Hold(side), Platform::Linux) => side.linux_display().to_string(),
+            (Self::Chord { modifiers, key }, Platform::MacOs) => {
                 let mut out = String::new();
                 for m in modifiers {
                     out.push_str(m.glyph());
                 }
                 out.push_str(&key_token_display(key));
                 out
+            }
+            (Self::Chord { modifiers, key }, Platform::Linux) => {
+                let mut parts: Vec<&str> = modifiers.iter().map(|m| m.linux_name()).collect();
+                let name = key_token_display_linux(key);
+                parts.push(&name);
+                parts.join("+")
             }
         }
     }
@@ -266,6 +320,19 @@ fn key_token_display(token: &str) -> String {
     }
 }
 
+/// Linux spelling of a key token: letters and F-keys upper-cased, words as
+/// printed on keycaps.
+fn key_token_display_linux(token: &str) -> String {
+    match token {
+        "space" => "Space".to_string(),
+        "escape" => "Esc".to_string(),
+        "return" => "Return".to_string(),
+        "tab" => "Tab".to_string(),
+        "delete" => "Delete".to_string(),
+        _ => token.to_uppercase(),
+    }
+}
+
 /// Context a binding lives in; absent means global.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -304,6 +371,8 @@ pub enum Command {
     Confirm,
     #[serde(rename = "voice.hands_free_toggle")]
     HandsFreeToggle,
+    #[serde(rename = "voice.pause")]
+    Pause,
     #[serde(rename = "model.warm")]
     Warm,
     #[serde(rename = "model.unload")]
@@ -328,6 +397,7 @@ impl Command {
             Self::Cancel => "voice.cancel",
             Self::Confirm => "voice.confirm",
             Self::HandsFreeToggle => "voice.hands_free_toggle",
+            Self::Pause => "voice.pause",
             Self::Warm => "model.warm",
             Self::Unload => "model.unload",
             Self::Settings => "jisuno.settings",
@@ -342,6 +412,7 @@ impl Command {
             "voice.cancel" => Some(Self::Cancel),
             "voice.confirm" => Some(Self::Confirm),
             "voice.hands_free_toggle" => Some(Self::HandsFreeToggle),
+            "voice.pause" => Some(Self::Pause),
             "model.warm" => Some(Self::Warm),
             "model.unload" => Some(Self::Unload),
             "jisuno.settings" => Some(Self::Settings),
@@ -932,7 +1003,7 @@ mod tests {
     #[test]
     fn defaults_match_section_3_table() {
         let bindings = defaults();
-        assert_eq!(bindings.bindings.len(), 8);
+        assert_eq!(bindings.bindings.len(), 9);
         let rows = [
             (
                 Key::Hold(HoldSide::RightOption),
@@ -990,6 +1061,15 @@ mod tests {
                 false,
                 Some(When::Confirming),
                 Command::Confirm,
+            ),
+            (
+                Key::Chord {
+                    modifiers: vec![Modifier::Ctrl, Modifier::Opt],
+                    key: "p".into(),
+                },
+                false,
+                Some(When::Listening),
+                Command::Pause,
             ),
             (
                 Key::Chord {
@@ -1278,7 +1358,11 @@ mod tests {
         ];
         for (file, display) in cases {
             let key = parse_key(file).expect("display case must parse");
-            assert_eq!(key.display(), display, "display of {file}");
+            assert_eq!(
+                key.display_on(Platform::MacOs),
+                display,
+                "display of {file}"
+            );
         }
     }
 
@@ -1527,5 +1611,74 @@ mod tests {
         assert_eq!(diagnostics.len(), 1, "unexpected: {diagnostics:?}");
         assert_eq!(diagnostics[0].line, 0);
         assert!(diagnostics[0].is_error());
+    }
+
+    #[test]
+    fn voice_pause_default_is_listening_only() {
+        let bindings = defaults();
+        let key = Key::parse("ctrl+option+p").expect("valid key");
+        assert_eq!(
+            bindings.lookup(&key, Some(When::Listening)),
+            Some(Command::Pause)
+        );
+        // Not bound outside a context, so ⌃⌥P reaches apps when idle.
+        assert_eq!(bindings.lookup(&key, None), None);
+        assert_eq!(bindings.lookup(&key, Some(When::Confirming)), None);
+        assert_eq!(Command::Pause.id(), "voice.pause");
+        assert_eq!(Command::from_id("voice.pause"), Some(Command::Pause));
+    }
+
+    #[test]
+    fn voice_pause_parses_with_listening_context() {
+        let text = single_binding("ctrl+option+p", false, Some("listening"), "voice.pause");
+        let (parsed, warnings) = parse_with_warnings(&text).expect("valid");
+        assert!(warnings.is_empty());
+        assert_eq!(parsed.bindings[0].command, Command::Pause);
+        assert_eq!(parsed.bindings[0].when, Some(When::Listening));
+    }
+
+    #[test]
+    fn voice_pause_global_is_allowed_but_not_default() {
+        // A user may bind it globally; the parser does not reject it.
+        let text = single_binding("ctrl+option+p", false, None, "voice.pause");
+        assert!(parse(&text).is_ok());
+    }
+
+    #[test]
+    fn voice_pause_display_form() {
+        let key = Key::parse("ctrl+option+p").expect("valid key");
+        assert_eq!(key.display_on(Platform::MacOs), "⌃⌥P");
+        assert_eq!(key.display_on(Platform::Linux), "Ctrl+Alt+P");
+    }
+
+    #[test]
+    fn linux_display_labels() {
+        let cases = [
+            ("right_option", "Right Alt"),
+            ("right_cmd", "Right Super"),
+            ("right_ctrl", "Right Ctrl"),
+            ("right_shift", "Right Shift"),
+            ("ctrl+option+space", "Ctrl+Alt+Space"),
+            ("ctrl+option+,", "Ctrl+Alt+,"),
+            ("cmd+escape", "Super+Esc"),
+            ("shift+return", "Shift+Return"),
+            ("ctrl+f5", "Ctrl+F5"),
+        ];
+        for (file, display) in cases {
+            let key = Key::parse(file).expect("valid key");
+            assert_eq!(key.display_on(Platform::Linux), display, "linux {file}");
+        }
+    }
+
+    #[test]
+    fn platform_current_matches_build_target() {
+        let expected = if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else {
+            Platform::Linux
+        };
+        assert_eq!(Platform::current(), expected);
+        let key = Key::parse("ctrl+option+p").expect("valid key");
+        assert_eq!(key.display(), key.display_on(Platform::current()));
     }
 }

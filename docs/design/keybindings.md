@@ -35,6 +35,7 @@ Matches `jisuno.md` §8 exactly.
 | `voice.cancel` | Esc | `escape` | no | `listening` | Cancel the current utterance; nothing inserted |
 | `voice.cancel` | Esc | `escape` | no | `confirming` | Cancel the pending command; nothing runs |
 | `voice.confirm` | Return | `return` | no | `confirming` | Run the pending command shown in the confirm prompt |
+| `voice.pause` | ⌃⌥P | `ctrl+option+p` | no | `listening` | Pause/resume a hands-free session (§4) |
 | `jisuno.settings` | ⌃⌥, | `ctrl+option+,` | no | global | Open Settings |
 
 `model.unload` and `jisuno.menu` have no default key (§10).
@@ -47,6 +48,7 @@ Matches `jisuno.md` §8 exactly.
 - **Key-up ends and transcribes.** Releasing the hold key stops recording and transcribes.
 - **Minimum hold: 150 ms (design value).** A release before 150 ms is a tap: the mic closes, the audio is discarded, a load started by this press is cancelled, no HUD, nothing transcribed.
 - **Hands-free toggle.** ⌃⌥Space starts hands-free dictation without holding. It ends when silence lasts `hands_free_silence_ms` (default 500, from `settings.json`) or when the toggle is pressed again. Esc cancels it; nothing is inserted.
+- **Pause (`voice.pause`).** ⌃⌥P pauses a hands-free session and pressing it again resumes. While paused, audio is not sent to the ASR session, the dictation clock (§4 cap) stops, and silence does not end the session. Toggle ends the session and transcribes what was captured before the pause; Esc cancels it. Pause during a hold, in confirm, or when idle does nothing. The HUD shows the Paused state with Pause/Resume and Stop controls.
 - **Cap: 2 min.** `dictation_limit_s` (default 120) caps dictation and hands-free alike. The HUD shows a countdown for the last 15 s before the cap (`0:15 left`, at 1:45 with the default); at the cap Jisuno stops and transcribes, as if released.
 - **Esc and Return capture.** Esc is captured only in `listening`/`confirming` contexts; Return only in `confirming`. Everywhere else both pass through to the app untouched.
 
@@ -57,7 +59,7 @@ Matches `jisuno.md` §8 exactly.
 | When | Meaning | Keys live |
 |---|---|---|
 | global (absent) | Anywhere, whenever Jisuno is running and Secure Input is off | Both hold keys, `model.warm`, `voice.hands_free_toggle`, `jisuno.settings`, and any user rebound global |
-| `listening` | A hold utterance or hands-free session is recording | `voice.cancel` (Esc). Esc cancels; nothing inserted |
+| `listening` | A hold utterance or hands-free session is recording | `voice.cancel` (Esc), `voice.pause` (⌃⌥P, hands-free only). Esc cancels; nothing inserted |
 | `confirming` | A command with `confirm: true` is showing its HUD prompt (`Run "…" · Return to run · Esc to cancel`; Esc or 6 s cancels) | `voice.confirm` (Return runs), `voice.cancel` (Esc cancels) |
 
 Esc in `confirming` cancels the pending command. Return outside `confirming` is never taken.
@@ -142,6 +144,7 @@ Every bindable command id with a one-line description.
 | `voice.cancel` | Cancel the current utterance or pending confirm |
 | `voice.confirm` | Run the pending confirmed command |
 | `voice.hands_free_toggle` | Start/stop hands-free dictation |
+| `voice.pause` | Pause/resume hands-free dictation (default ⌃⌥P, `listening` only) |
 | `model.warm` | Load the model ahead of time |
 | `model.unload` | Unload the model now (no default key) |
 | `jisuno.settings` | Open Settings |
@@ -151,4 +154,5 @@ Every bindable command id with a one-line description.
 
 - **2026-11-26, v1.** Right ⌥ (dictate) / Right ⌥+⇧ (command) held as the first default pair; ⌃⌥Space hands-free; Esc cancel; ⌃⌥, Settings.
 - **2026-11-26, v2.** Right ⌘ replaces ⌥+⇧ for command: dictate = hold Right ⌥, command = hold Right ⌘. ⌃⌥W warms the model.
+- **2026-12-04, pause.** `voice.pause` (⌃⌥P, `listening`): pause/resume a hands-free session; the dictation clock stops while paused.
 - **2026-11-26, round 4.** First hold key wins (the other hold key during a hold is ignored). `keybindings.json` becomes an object with `$schema` and `bindings`. Return confirm in `confirming`. 150 ms minimum hold; 2 min cap.

@@ -11,7 +11,7 @@
 use jisuno_logic::runner::Runtime;
 
 /// Installed themes (`{theme}`). The app ships exactly these two.
-pub const THEMES: [&str; 2] = ["quiet-light", "quiet-dark"];
+pub const THEMES: [&str; 2] = ["jisuno-light", "jisuno-dark"];
 
 /// Build the matcher's host values from live inventory.
 pub fn build_runtime(running: Vec<String>, installed: Vec<String>) -> Runtime {
@@ -63,7 +63,7 @@ mod tests {
         assert_eq!(runtime.windows, vec!["Safari".to_string()]);
         assert_eq!(
             runtime.themes,
-            vec!["quiet-light".to_string(), "quiet-dark".to_string()]
+            vec!["jisuno-light".to_string(), "jisuno-dark".to_string()]
         );
         assert_eq!(
             runtime.apps,

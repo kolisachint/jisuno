@@ -39,6 +39,17 @@ pub fn settings_url(pane: Pane) -> &'static str {
 
 /// Open the System Settings pane for `pane` so the user can grant it.
 pub fn open_settings_pane(pane: Pane) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let name = match pane {
+            Pane::Microphone => "Microphone",
+            Pane::Accessibility => "Text insertion",
+            Pane::InputMonitoring => "Hotkeys",
+        };
+        Err(anyhow::anyhow!(
+            "Linux has no System Settings pane for {name}: see the Welcome window for the steps"
+        ))
+    }
     #[cfg(target_os = "macos")]
     {
         let status = std::process::Command::new("open")
@@ -51,7 +62,7 @@ pub fn open_settings_pane(pane: Pane) -> anyhow::Result<()> {
             Err(anyhow::anyhow!("opening System Settings failed: {status}"))
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = pane;
         Err(anyhow::anyhow!("jisuno-platform: macOS only"))
@@ -60,11 +71,15 @@ pub fn open_settings_pane(pane: Pane) -> anyhow::Result<()> {
 
 /// Microphone record permission (`AVCaptureDevice audio`).
 pub fn microphone() -> PermissionState {
+    #[cfg(target_os = "linux")]
+    {
+        linux::microphone()
+    }
     #[cfg(target_os = "macos")]
     {
         macos::microphone_state()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         PermissionState::NotDetermined
     }
@@ -73,11 +88,16 @@ pub fn microphone() -> PermissionState {
 /// Show the microphone prompt if never asked, then report the outcome.
 /// Blocks until the user answers; returns the fresh state.
 pub fn request_microphone() -> anyhow::Result<PermissionState> {
+    #[cfg(target_os = "linux")]
+    {
+        // No prompt on Linux: the state is read from the audio devices.
+        Ok(linux::microphone())
+    }
     #[cfg(target_os = "macos")]
     {
         macos::request_microphone()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err(anyhow::anyhow!("jisuno-platform: macOS only"))
     }
@@ -85,6 +105,11 @@ pub fn request_microphone() -> anyhow::Result<PermissionState> {
 
 /// Accessibility trust (`AXIsProcessTrusted`).
 pub fn accessibility() -> PermissionState {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux has no Accessibility grant; the row answers for text insertion.
+        text_insertion()
+    }
     #[cfg(target_os = "macos")]
     {
         if macos::ax_trusted(false) {
@@ -96,7 +121,7 @@ pub fn accessibility() -> PermissionState {
             PermissionState::Denied
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         PermissionState::NotDetermined
     }
@@ -106,11 +131,15 @@ pub fn accessibility() -> PermissionState {
 /// Returns whether the process is trusted now (false until the user grants
 /// and relaunches attention to the dialog; re-check with [`accessibility`]).
 pub fn request_accessibility() -> anyhow::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(accessibility() == PermissionState::Granted)
+    }
     #[cfg(target_os = "macos")]
     {
         Ok(macos::ax_trusted(true))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err(anyhow::anyhow!("jisuno-platform: macOS only"))
     }
@@ -118,6 +147,11 @@ pub fn request_accessibility() -> anyhow::Result<bool> {
 
 /// Input Monitoring (`IOHIDCheckAccess(ListenEvent)`).
 pub fn input_monitoring() -> PermissionState {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux has no Input Monitoring grant; the row answers for the hotkeys.
+        hotkeys()
+    }
     #[cfg(target_os = "macos")]
     {
         match macos::hid_check_access() {
@@ -126,7 +160,7 @@ pub fn input_monitoring() -> PermissionState {
             _ => PermissionState::NotDetermined, // kIOHIDAccessTypeUnknown
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         PermissionState::NotDetermined
     }
@@ -136,13 +170,73 @@ pub fn input_monitoring() -> PermissionState {
 /// only lands after the user approves in Settings, so re-check with
 /// [`input_monitoring`] afterwards.
 pub fn request_input_monitoring() -> anyhow::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(input_monitoring() == PermissionState::Granted)
+    }
     #[cfg(target_os = "macos")]
     {
         Ok(macos::hid_request_access())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Err(anyhow::anyhow!("jisuno-platform: macOS only"))
+    }
+}
+
+/// Linux "Text insertion": `wtype` or `ydotool` on `PATH`. `NotDetermined`
+/// off Linux. Cfg-free signature so the UI can call it everywhere.
+pub fn text_insertion() -> PermissionState {
+    #[cfg(target_os = "linux")]
+    {
+        if crate::hyprctl::on_path("wtype") || crate::hyprctl::on_path("ydotool") {
+            PermissionState::Granted
+        } else {
+            PermissionState::Denied
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PermissionState::NotDetermined
+    }
+}
+
+/// Linux "Hotkeys": Hyprland has a `bind` that runs `jisuno ctl`
+/// (`hyprctl binds -j`). `NotDetermined` when Hyprland cannot be queried or
+/// off Linux.
+pub fn hotkeys() -> PermissionState {
+    #[cfg(target_os = "linux")]
+    {
+        match crate::hyprctl::binds() {
+            Ok(binds) if crate::hyprctl::binds_run_jisuno_ctl(&binds) => PermissionState::Granted,
+            Ok(_) => PermissionState::Denied,
+            Err(_) => PermissionState::NotDetermined,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PermissionState::NotDetermined
+    }
+}
+
+/// Pure: does an ALSA `/proc/asound/pcm` listing have a capture device?
+/// Lines look like `00-00: USB Audio : USB Audio : playback 1 : capture 1`.
+#[cfg(any(target_os = "linux", test))]
+fn pcm_has_capture(text: &str) -> bool {
+    text.lines().any(|line| line.contains(": capture"))
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{pcm_has_capture, PermissionState};
+
+    /// Granted when an ALSA capture device is listed (PipeWire and PulseAudio
+    /// expose their sources through ALSA too); denied otherwise.
+    pub(super) fn microphone() -> PermissionState {
+        match std::fs::read_to_string("/proc/asound/pcm") {
+            Ok(text) if pcm_has_capture(&text) => PermissionState::Granted,
+            _ => PermissionState::Denied,
+        }
     }
 }
 
@@ -285,7 +379,24 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn capture_device_is_read_from_the_alsa_listing() {
+        let listing = "00-00: USB Audio : USB Audio : playback 1 : capture 1\n\
+                       01-00: HDMI 0 : HDMI 0 : playback 1\n";
+        assert!(pcm_has_capture(listing));
+        assert!(!pcm_has_capture("01-00: HDMI 0 : HDMI 0 : playback 1\n"));
+        assert!(!pcm_has_capture(""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_rows_answer_from_the_text_and_hotkey_checks() {
+        assert_eq!(accessibility(), text_insertion());
+        assert_eq!(input_monitoring(), hotkeys());
+        assert!(open_settings_pane(Pane::Accessibility).is_err());
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     #[test]
     fn stubs_on_other_oses() {
         assert_eq!(microphone(), PermissionState::NotDetermined);

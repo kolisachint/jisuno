@@ -30,6 +30,11 @@ Press **⌃⌥Space** (Control, Option, Space) to start hands-free dictation wit
 
 - It ends after 500 ms of silence (`hands_free_silence_ms`), or when you press ⌃⌥Space again.
 - Press **Esc** to cancel. Nothing is inserted.
+- Press **⌃⌥P** (Control, Option, P) to pause. The HUD shows `Paused`. Audio is not sent to the
+  model while paused, and the dictation time limit stops. Press ⌃⌥P again to resume. Esc cancels, and
+  ⌃⌥Space ends the session and transcribes what was said before the pause. Pause works only in a
+  hands-free session. During a hold it does nothing.
+- The HUD has pause and stop buttons. Click them to use a hands-free session without the keyboard.
 
 ## Length limit
 
@@ -81,7 +86,8 @@ hold starts.
 ## Live partials
 
 With `partials` set to `true` (default), the HUD shows text once a phrase is finished. A phrase ends at a
-pause of about 0.2 s after at least 1 s of speech. Partial text therefore appears at pauses, not word by word.
+pause of about 0.5 s after at least 1 s of speech. Partial text therefore appears at pauses, not word by word.
+A shorter cut (0.2 s) split phrases mid-word and decoded them empty, so 0.5 s is the default.
 Speech with no pause for 8 s is cut anyway, so text still appears during a long burst. Partials need a warm
 model. The partial text is only a preview. Only the final text is inserted, when you release the key.
 Set `partials` to `false` in **Settings → General** to see only the level and the final result.
@@ -96,12 +102,17 @@ Dictations into the same app read as one text. Jisuno adds one space before a di
 
 ## HUD and sounds
 
+- The HUD is a dark pill. The orb on the left shows the state. Then a 13-bar level meter, the label
+  (`Dictate`, `Command`, `Paused`, `Processing…`, `Done`), and a confidence badge such as `98%` when the
+  model reports one. Live text appears in a second line under the pill as words are confirmed. Words the
+  model is unsure of are underlined. Set `hud_confidence` to `false` to hide the badge and the underline.
 - Where the HUD appears is set by `hud`: `notch` (default), `cursor` or `off`. Set it in **Settings →
-  General**.
-  - `notch`: hangs from the notch on a Mac that has one. On a Mac without a notch it sits under the menu
-    bar, centred.
+  General** (Overlay → Position).
+  - `notch`: hangs 8 points below the notch on a Mac that has one. On a Mac without a notch it sits under
+    the menu bar, centred.
   - `cursor`: 24 points below the mouse pointer, centred. It follows the pointer, not the text caret.
-  - The HUD does not take clicks. A click on the area under it reaches the window below.
+  - The HUD does not take clicks, except the pause and stop buttons of a hands-free session. A click
+    elsewhere on the area under it reaches the window below.
 - Short tones play on start, stop and cancel when `sounds` is `true` (default). Dictation and command
   mode use different tones.
 

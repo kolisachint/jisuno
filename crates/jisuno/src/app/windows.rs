@@ -13,17 +13,16 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::io::Write as _;
-use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Point, TitlebarOptions,
-    Window, WindowBounds, WindowOptions,
+    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Point,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
-use jisuno_logic::keybindings::{Command as KeyCommand, Key, Keybindings};
+use jisuno_logic::hyprland;
+use jisuno_logic::keybindings::{Command as KeyCommand, Key, Keybindings, Platform};
 use jisuno_logic::settings::{self, ConfigDir};
 use jisuno_platform::keys::KeyEvent;
 use jisuno_platform::permissions::{self, Pane as PlatformPane};
@@ -34,17 +33,17 @@ use jisuno_ui::popover_model::{
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
 use jisuno_ui::settings_model::{
     command_rows, feed_recorded_key, file_rows, performance_rows, AppearanceModel, AudioModel,
-    GeneralModel, KeybindingRow, ModelId, ModelPaneModel, Pane as SettingsPane, PerfRow,
-    RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
+    CardStatus, GeneralModel, KeybindingRow, LatencyModel, ModelFacts, ModelId, ModelPaneModel,
+    Pane as SettingsPane, PerfRow, RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
 };
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
-use jisuno_ui::tokens::{Theme, POPOVER_W};
+use jisuno_ui::tokens::{Theme, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W};
 use jisuno_ui::welcome_model::{
-    DownloadProgress, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
+    DownloadProgress, LinuxSteps, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
 };
 use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 
-use super::model::ModelState as AppModelState;
+use super::model::{latency_of, model_id_part, model_ref, ModelState as AppModelState};
 use super::state::AppState;
 
 /// Toast lifetime after `CopyRecent` (§4: `Copied`).
@@ -68,6 +67,10 @@ pub(crate) struct PopoverHandle {
 
 /// The GPUI view: a rendered [`PopoverModel`] plus the intent callback.
 pub(crate) struct PopoverRoot {
+    /// Linux: keyboard focus for the Esc handler (the layer surface is
+    /// on-demand keyboard). Unread on macOS.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    focus: FocusHandle,
     model: PopoverModel,
     theme: Theme,
     emit: PopoverEmit,
@@ -75,7 +78,22 @@ pub(crate) struct PopoverRoot {
 
 impl Render for PopoverRoot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        popover_view(&self.model, &self.theme, self.emit.clone())
+        let view = popover_view(&self.model, &self.theme, self.emit.clone());
+        #[cfg(target_os = "linux")]
+        let view = {
+            // Esc closes the popover: Wayland has no global key tap and
+            // the popover owns its keys while it has focus.
+            let emit = self.emit.clone();
+            gpui::div()
+                .track_focus(&self.focus)
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        emit(PopoverIntent::Dismiss, window, cx);
+                    }
+                })
+                .child(view)
+        };
+        view
     }
 }
 
@@ -267,16 +285,10 @@ impl AppState {
         let emit_open = emit.clone();
         let fingerprint = self.popover_fingerprint(cx);
         match cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: None,
-                focus: true,
-                show: true,
-                window_background: gpui::WindowBackgroundAppearance::Transparent,
-                ..Default::default()
-            },
+            popover_window_options(bounds, screen.usable_top),
             |_, cx| {
-                cx.new(|_| PopoverRoot {
+                cx.new(|cx| PopoverRoot {
+                    focus: cx.focus_handle(),
                     model: model_open,
                     theme: theme_open,
                     emit: emit_open,
@@ -284,6 +296,8 @@ impl AppState {
             },
         ) {
             Ok(handle) => {
+                #[cfg(target_os = "linux")]
+                let _ = handle.update(cx, |root, window, cx| window.focus(&root.focus, cx));
                 self.log(&format!("popover open ({:.0},{:.0})", x, y));
                 self.popover = Some(PopoverHandle {
                     window: handle.into(),
@@ -313,7 +327,9 @@ impl AppState {
         match intent {
             PopoverIntent::WarmModel => self.start_load(cx, "popover"),
             PopoverIntent::UnloadModel => self.unload_model("popover"),
-            PopoverIntent::DownloadModel => self.start_download(self.model_name.clone()),
+            PopoverIntent::DownloadModel => {
+                self.start_download(model_id_part(&self.model_name).to_string())
+            }
             PopoverIntent::CopyRecent(index) => {
                 let text = self
                     .popover_model()
@@ -337,6 +353,7 @@ impl AppState {
             }
             PopoverIntent::OpenSettings => self.open_settings(cx),
             PopoverIntent::Quit => self.quit_requested = true,
+            PopoverIntent::Dismiss => self.close_popover(cx, "escape"),
         }
     }
 
@@ -384,9 +401,29 @@ impl AppState {
     }
 }
 
+/// Copy text to the Wayland clipboard via `wl-copy` (it forks to serve the
+/// selection, so it runs quiet).
+#[cfg(target_os = "linux")]
+pub(crate) fn copy_to_clipboard(text: &str) {
+    use jisuno_platform::hyprctl;
+    let result = hyprctl::run_quiet(
+        "wl-copy",
+        &[],
+        Some(text.as_bytes()),
+        hyprctl::QUERY_TIMEOUT,
+    );
+    if let Err(e) = result {
+        eprintln!("jisuno app: wl-copy failed: {e:#}");
+    }
+}
+
 /// Copy text to the system clipboard via `pbcopy` (no lingering state). The
 /// child is reaped on a short-lived thread so it never lingers as a zombie.
+#[cfg(target_os = "macos")]
 pub(crate) fn copy_to_clipboard(text: &str) {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
     let mut child = match std::process::Command::new("pbcopy")
         .stdin(Stdio::piped())
         .spawn()
@@ -405,12 +442,40 @@ pub(crate) fn copy_to_clipboard(text: &str) {
     });
 }
 
-/// Window height for the model: base chrome plus one row per Recent entry.
+/// Window height for the model: base chrome plus one row per Recent entry
+/// (or the one `Nothing yet.` row), measured against `popover_view`.
+/// Window options for the popover at `bounds` (macOS: a transparent panel
+/// under the status item).
+#[cfg(target_os = "macos")]
+fn popover_window_options(bounds: Bounds<gpui::Pixels>, _screen_top: f64) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        window_background: gpui::WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+/// Window options for the popover on Linux: a layer-shell surface anchored
+/// top-right under the bar, keyboard on demand. Esc closes it through the
+/// Hyprland bind (see `wanted_session_binds`).
+#[cfg(target_os = "linux")]
+fn popover_window_options(bounds: Bounds<gpui::Pixels>, screen_top: f64) -> WindowOptions {
+    use jisuno_ui::hud_layer::{layer_window_options, popover_layer_options};
+    let layer = popover_layer_options(screen_top as f32 + 4.0, 8.0);
+    let height = bounds.size.height.to_f64() as f32;
+    let mut options = layer_window_options(layer, POPOVER_W, height);
+    options.focus = true;
+    options
+}
+
 fn popover_height(model: &PopoverModel) -> f32 {
-    let mut height = 360.0;
-    height += 26.0 * model.recent_rows().len() as f32;
+    let mut height = 469.0;
+    height += 33.0 * model.recent_rows().len().max(1) as f32;
     if model.secure_input_holder.is_some() {
-        height += 26.0;
+        height += 45.0;
     }
     if model.toast.is_some() {
         height += 30.0;
@@ -483,8 +548,8 @@ impl AppState {
         let model_open = model.clone();
         let emit_open = emit.clone();
         let screen = Self::display_metrics(cx);
-        let win_w = 800.0f32;
-        let win_h = 520.0f32;
+        let win_w = SETTINGS_WINDOW_W;
+        let win_h = SETTINGS_WINDOW_H;
         let win_bounds = Bounds {
             origin: Point {
                 x: px(((screen.width - f64::from(win_w)) / 2.0).max(0.0) as f32),
@@ -503,6 +568,7 @@ impl AppState {
                 }),
                 focus: true,
                 show: true,
+                app_id: Some("jisuno".into()),
                 ..Default::default()
             },
             |_, cx| {
@@ -537,14 +603,16 @@ impl AppState {
         let selected = match s.model {
             settings::Model::ParakeetV3Int8 => ModelId::V3,
             settings::Model::ParakeetV2Int8 => ModelId::V2,
+            settings::Model::NemotronStreamingEnInt8 => ModelId::NemotronStreamingInt8,
         };
         let selected_file_id = selected.file_id();
         let downloaded = jisuno_asr::setup::Model::parse(selected_file_id)
             .map(|m| m.is_ready())
             .unwrap_or(false);
+        let loaded_id = model_id_part(&self.model_name);
         let (warm, loading) = match self.model_state {
-            AppModelState::Warm => (self.model_name == selected_file_id, false),
-            AppModelState::Loading { .. } => (false, self.model_name == selected_file_id),
+            AppModelState::Warm => (loaded_id == selected_file_id, false),
+            AppModelState::Loading { .. } => (false, loaded_id == selected_file_id),
             _ => (false, false),
         };
         let download_percent = self
@@ -579,10 +647,17 @@ impl AppState {
             .into_iter()
             .collect();
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
+        let platform = Platform::current();
+        let (hyprland_conf_written, hyprland_source) = if platform == Platform::Linux {
+            hyprland_conf_facts()
+        } else {
+            (false, String::new())
+        };
         SettingsModel {
             pane: keep
                 .map(|model| model.pane)
                 .unwrap_or(SettingsPane::General),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             general: GeneralModel {
                 hud: match s.hud {
                     settings::Hud::Notch => "notch".into(),
@@ -591,6 +666,7 @@ impl AppState {
                 },
                 sounds: s.sounds,
                 partials: s.partials,
+                hud_confidence: s.hud_confidence,
                 insert: match s.insert {
                     settings::Insert::Paste => "paste".into(),
                     settings::Insert::Type => "type".into(),
@@ -623,6 +699,21 @@ impl AppState {
                     settings::ModelLoad::AtLogin => "at_login".into(),
                 },
                 unload_after_idle_min: s.unload_after_idle_min,
+                cards: ModelPaneModel::cards_for(selected, &model_facts(), |id| {
+                    let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
+                        .map(|m| m.is_ready())
+                        .unwrap_or(false);
+                    match (id == selected && warm, on_disk) {
+                        (true, _) => CardStatus::Loaded,
+                        (false, true) => CardStatus::Downloaded,
+                        (false, false) => CardStatus::NotDownloaded,
+                    }
+                }),
+                // The latency card shows for the cache-aware model, at the
+                // setting (or its default when null).
+                latency: latency_of(&model_ref(s))
+                    .map(LatencyModel::nemotron)
+                    .and_then(|latency| ModelPaneModel::latency_for(selected, latency)),
             },
             keybinding_rows: keep_binding_ui
                 .map(|model| model.keybinding_rows.clone())
@@ -645,6 +736,9 @@ impl AppState {
             perf: self.bench_perf_rows(),
             bench_running: self.bench_running,
             files: file_rows(&dir, &file_errors),
+            platform,
+            hyprland_conf_written,
+            hyprland_source,
         }
     }
 
@@ -714,8 +808,22 @@ impl AppState {
             SettingsIntent::RemoveModel(file_id) => self.remove_model(file_id),
             SettingsIntent::WarmModel => self.start_load(cx, "settings"),
             SettingsIntent::UnloadModel => self.unload_model("settings"),
+            SettingsIntent::SelectModel(id) => self.write_setting(
+                cx,
+                "settings",
+                "model",
+                serde_json::Value::String(id.file_id().to_string()),
+            ),
+            SettingsIntent::SetLatency(ms) => self.write_setting(
+                cx,
+                "settings",
+                "model_latency_ms",
+                serde_json::Value::from(ms),
+            ),
             SettingsIntent::TestMic => self.log("mic level meter comes later"),
             SettingsIntent::RunBench => self.run_bench(),
+            SettingsIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
+            SettingsIntent::CopyText(text) => copy_to_clipboard(&text),
         }
     }
 
@@ -871,6 +979,16 @@ impl AppState {
         }
     }
 
+    /// Linux: write `~/.config/hypr/jisuno.conf` with the `setup hyprland`
+    /// generator. The Welcome and Keybindings windows show the result on
+    /// their next refresh (the file exists).
+    fn write_hyprland_config_file(&self) {
+        match crate::cli::write_hyprland_config() {
+            Ok(path) => self.log(&format!("wrote {}", path.display())),
+            Err(e) => self.log(&format!("write hyprland config: {e:#}")),
+        }
+    }
+
     /// Write the Keybindings pane rows back to `keybindings.json`
     /// atomically; hot reload applies them.
     fn persist_keybindings(&mut self, cx: &mut App) {
@@ -957,6 +1075,29 @@ impl AppState {
 }
 
 /// Apply a shown conflict: the other command loses the key (Replace, §9).
+/// The Model pane's cards, from the registry in `Model::all()` order: the
+/// pinned download size and the licence badge of each model.
+fn model_facts() -> Vec<ModelFacts> {
+    jisuno_asr::setup::Model::all()
+        .into_iter()
+        .filter_map(|model| {
+            Some(ModelFacts {
+                id: ModelId::from_file_id(model.id())?,
+                size_bytes: model.total_size(),
+                licence: licence_badge(model.info().licence.name),
+            })
+        })
+        .collect()
+}
+
+/// The short licence badge for a registry licence name (`NVIDIA OML`, `CC-BY-4.0`).
+fn licence_badge(name: &str) -> String {
+    match name {
+        "NVIDIA Open Model License" => "NVIDIA OML".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn apply_pending_replace(model: &mut SettingsModel) {
     let (Some(recording), Some(pending)) =
         (model.recording.clone(), model.pending_conflict.clone())
@@ -1084,6 +1225,7 @@ impl AppState {
             return;
         }
         let model = self.welcome_model();
+        let win_h = model.window_height();
         let theme = self.ui_theme(cx);
         let sender = self.welcome_tx.clone();
         let emit: WelcomeEmit = std::rc::Rc::new(
@@ -1095,7 +1237,6 @@ impl AppState {
         let emit_open = emit.clone();
         let screen = Self::display_metrics(cx);
         let win_w = 540.0f32;
-        let win_h = 580.0f32;
         let win_bounds = Bounds {
             origin: Point {
                 x: px(((screen.width - f64::from(win_w)) / 2.0).max(0.0) as f32),
@@ -1114,6 +1255,7 @@ impl AppState {
                 }),
                 focus: true,
                 show: true,
+                app_id: Some("jisuno".into()),
                 ..Default::default()
             },
             |_, cx| {
@@ -1140,8 +1282,15 @@ impl AppState {
 
     /// Build the [`WelcomeModel`] from live state (§6).
     pub(crate) fn welcome_model(&self) -> WelcomeModel {
+        let platform = Platform::current();
         WelcomeModel {
+            platform,
             allowed: self.perm_granted,
+            linux: if platform == Platform::Linux {
+                linux_welcome_steps(self.perm_granted)
+            } else {
+                LinuxSteps::default()
+            },
             files_written: true,
             config_path: Self::config_display(),
             model_present: self.model_present,
@@ -1198,7 +1347,11 @@ impl AppState {
                     self.log(&format!("open settings pane: {e:#}"));
                 }
             }
-            WelcomeIntent::DownloadModel => self.start_download(self.model_name.clone()),
+            WelcomeIntent::DownloadModel => {
+                self.start_download(model_id_part(&self.model_name).to_string())
+            }
+            WelcomeIntent::CopyText(text) => copy_to_clipboard(&text),
+            WelcomeIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
             WelcomeIntent::Start => {
                 // Remove the window, not just the handle: a dropped
                 // handle leaks the live window (see close_popover).
@@ -1232,6 +1385,31 @@ impl AppState {
             }
         }
     }
+}
+
+/// Linux Welcome steps from the live checks. `allowed` is the
+/// `perm_granted` triple: microphone, text insertion, hotkeys.
+fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
+    let (conf_written, source_line) = hyprland_conf_facts();
+    LinuxSteps {
+        microphone: allowed[0],
+        text_insertion: allowed[1],
+        hotkeys: allowed[2],
+        hyprland: std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
+        conf_written,
+        source_line,
+    }
+}
+
+/// Linux: whether `~/.config/hypr/jisuno.conf` exists, and the `source = …`
+/// line for it (`~` for `$HOME`). Empty line when no path can be resolved.
+fn hyprland_conf_facts() -> (bool, String) {
+    let Ok(path) = crate::cli::hyprland_conf_path() else {
+        return (false, String::new());
+    };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let shown = hyprland::tilde_path(&path, home.as_deref());
+    (path.exists(), hyprland::source_line(&shown))
 }
 
 /// Parsed bench numbers for the Performance pane (§5.2). `None` fields
@@ -1369,7 +1547,7 @@ impl AppState {
         self.bench_running = true;
         self.bench_error = None;
         let tx = self.bench_tx.clone();
-        let model = self.model_name.clone();
+        let model = model_id_part(&self.model_name).to_string();
         std::thread::spawn(move || {
             let sibling = std::env::current_exe()
                 .ok()
@@ -1478,8 +1656,55 @@ fn set_json_key(
 
 #[cfg(test)]
 mod tests {
-    use super::set_json_key;
+    use super::{licence_badge, model_facts, set_json_key};
+    use jisuno_ui::settings_model::{ModelFacts, ModelId};
     use serde_json::json;
+
+    #[test]
+    fn model_cards_come_from_the_registry() {
+        let facts = model_facts();
+        let ids: Vec<ModelId> = facts.iter().map(|f| f.id).collect();
+        assert_eq!(ids, ModelId::ALL);
+        let nemotron = facts
+            .iter()
+            .find(|f| f.id == ModelId::NemotronStreamingInt8)
+            .unwrap();
+        assert_eq!(nemotron.licence, "NVIDIA OML");
+        assert_eq!(
+            nemotron.size_bytes,
+            jisuno_asr::setup::Model::NemotronStreamingEnInt8.total_size()
+        );
+        assert_eq!(ModelFacts::sample(ModelId::V3).licence, "CC-BY-4.0");
+    }
+
+    #[test]
+    fn licence_names_map_to_short_badges() {
+        assert_eq!(licence_badge("NVIDIA Open Model License"), "NVIDIA OML");
+        assert_eq!(licence_badge("CC-BY-4.0"), "CC-BY-4.0");
+    }
+
+    #[test]
+    fn settings_latency_options_match_the_registry() {
+        let streaming = jisuno_asr::setup::Model::NemotronStreamingEnInt8
+            .info()
+            .streaming;
+        let jisuno_asr::transcribe::Streaming::CacheAware {
+            latencies_ms,
+            default_ms,
+        } = streaming
+        else {
+            panic!("nemotron must be cache-aware");
+        };
+        assert_eq!(
+            latencies_ms,
+            jisuno_ui::settings_model::NEMOTRON_LATENCIES_MS
+        );
+        assert_eq!(default_ms, 560);
+        assert_eq!(
+            jisuno_logic::settings::MODEL_LATENCIES_MS,
+            jisuno_ui::settings_model::NEMOTRON_LATENCIES_MS
+        );
+    }
 
     #[test]
     fn sets_top_and_dotted_keys_creating_parents() {

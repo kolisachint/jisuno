@@ -11,6 +11,7 @@ format and key spelling are in [Config files](config-files.md).
 | `voice.command` | Right ⌘ | `right_cmd` | yes | global | Hold, say a phrase, release. Jisuno runs its steps. |
 | `model.warm` | ⌃⌥W | `ctrl+option+w` | no | global | Loads the model ahead of time. |
 | `voice.hands_free_toggle` | ⌃⌥Space | `ctrl+option+space` | no | global | Starts or stops hands-free dictation. |
+| `voice.pause` | ⌃⌥P | `ctrl+option+p` | no | `listening` | Pauses or resumes a hands-free session. |
 | `voice.cancel` | Esc | `escape` | no | listening | Cancels the current utterance. Nothing is inserted. |
 | `voice.cancel` | Esc | `escape` | no | confirming | Cancels the pending command. |
 | `voice.confirm` | Return | `return` | no | confirming | Runs the pending command. |
@@ -22,6 +23,13 @@ a key.
 "global" means the binding works anywhere while Jisuno runs. "listening" means it works only while
 Jisuno is recording. "confirming" means it works only while a command waits for your confirmation.
 Esc and Return are not taken from other apps outside those two states.
+
+## Linux
+
+On Linux the keys come from Hyprland, not from Jisuno. `jisuno setup hyprland` writes the binds from this file to
+`~/.config/hypr/jisuno.conf`. Right Alt and Right Super are the hold keys (`right_option`, `right_cmd` in the
+file). Esc and Return are bound only while a session is listening or confirming. Re-run `jisuno setup hyprland`
+after you change this file. Settings → Keybindings is read only on Linux. See [Linux](linux.md).
 
 ## Rules for hold keys
 
@@ -75,6 +83,7 @@ Warning: "cmd+s" is a common app shortcut (Save) · apps will stop getting it
 | `voice.cancel` | Cancels the current utterance or the pending confirmation. |
 | `voice.confirm` | Runs the pending confirmed command. |
 | `voice.hands_free_toggle` | Starts or stops hands-free dictation. |
+| `voice.pause` | Pauses or resumes hands-free dictation. The dictation time limit stops while paused. |
 | `model.warm` | Loads the model ahead of time. |
 | `model.unload` | Unloads the model now. No default key. |
 | `jisuno.settings` | Opens Settings. |

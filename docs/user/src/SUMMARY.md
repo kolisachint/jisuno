@@ -3,6 +3,7 @@
 [Introduction](introduction.md)
 
 - [Install](install.md)
+- [Linux (Omarchy / Hyprland)](linux.md)
 - [Permissions](permissions.md)
 - [Dictation](dictation.md)
 - [Voice commands](commands.md)

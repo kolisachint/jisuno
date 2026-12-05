@@ -34,13 +34,11 @@ fn threaded_decode_is_deterministic() {
         }
     };
     let pcm = jisuno_audio::audio::load_wav_16k_mono(&wav).expect("load fixture wav");
-    let mut t = jisuno_asr::transcribe::load(model).expect("load transcriber");
+    let mut t =
+        jisuno_asr::transcribe::load_session(model, &Default::default()).expect("load session");
     let mut first: Option<String> = None;
     for i in 0..10 {
-        let mut parts = Vec::new();
-        t.transcribe(&pcm, &mut |s: &str| parts.push(s.to_string()))
-            .expect("decode");
-        let text = parts.join(" ").trim().to_string();
+        let text = t.transcribe(&pcm, &mut |_: &str| {}).expect("decode").text;
         println!("run {i}: {text}");
         match &first {
             Some(want) => assert_eq!(&text, want, "run {i} differs: nondeterministic decode"),

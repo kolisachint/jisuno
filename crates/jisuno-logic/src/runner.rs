@@ -632,8 +632,8 @@ mod tests {
     {"id": "send", "say": ["send it"], "steps": [{"do": "ax.press", "app": "focused", "role": "AXButton", "name": "Send"}]},
     {"id": "clean", "say": ["clean build"], "confirm": true, "steps": [{"do": "shell.run", "cmd": "cargo clean"}]},
     // ^ shell.run requires "confirm": true, rejected otherwise.
-    {"id": "dark", "say": ["dark mode"], "steps": [{"do": "theme.set", "theme": "quiet-dark"}]},
-    {"id": "light", "say": ["light mode"], "steps": [{"do": "theme.set", "theme": "quiet-light"}]},
+    {"id": "dark", "say": ["dark mode"], "steps": [{"do": "theme.set", "theme": "jisuno-dark"}]},
+    {"id": "light", "say": ["light mode"], "steps": [{"do": "theme.set", "theme": "jisuno-light"}]},
     {"id": "reply", "say": ["reply"], "when": {"app": ["com.apple.mail"]},
      "steps": [{"do": "ax.press", "app": "focused", "role": "AXButton", "name": "Reply"}]},
     // ^ "when": only matches while Mail is frontmost. Filtering happens before matching.
@@ -694,7 +694,7 @@ mod tests {
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         let runtime = Runtime {
             windows: vec!["Mail".to_string(), "Finder".to_string()],
-            themes: vec!["quiet-dark".to_string(), "quiet-light".to_string()],
+            themes: vec!["jisuno-dark".to_string(), "jisuno-light".to_string()],
             apps: vec![
                 "Inkuno".to_string(),
                 "Zed".to_string(),
@@ -832,7 +832,7 @@ mod tests {
                 {"id": "menu", "say": ["open jisuno"],
                  "steps": [{"do": "jisuno.menu"}]},
                 {"id": "light", "say": ["light mode"],
-                 "steps": [{"do": "theme.set", "theme": "quiet-light"}]}
+                 "steps": [{"do": "theme.set", "theme": "jisuno-light"}]}
             ]
         }"#;
         let (config, _) = crate::voice_control::parse(json).expect("test config parses");
@@ -840,7 +840,7 @@ mod tests {
             &config,
             &Runtime {
                 windows: vec![],
-                themes: vec!["quiet-light".to_string()],
+                themes: vec!["jisuno-light".to_string()],
                 apps: vec![],
             },
         );

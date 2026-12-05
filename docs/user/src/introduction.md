@@ -1,17 +1,20 @@
 # Introduction
 
-Jisuno is a voice tool for macOS. It lives in the menu bar and is one key away.
+Jisuno is a voice tool for macOS and Linux (Hyprland on Wayland). On macOS it lives in the menu bar; on Linux
+it runs from Hyprland and shows its status in Waybar. It is one key away.
 
 - **Dictate.** Hold Right Option, speak, release. The text goes into the app that has focus.
 - **Command.** Hold Right Command, say a phrase such as "start working" or "focus terminal",
   release. Jisuno runs the steps you set for that phrase.
 
-A small HUD near the notch (or by the cursor, or off) shows the mode, the mic level, live
-partial text, model loading, and a one-line result. Short tones mark start, stop and cancel.
+A small HUD (the notch or the cursor on macOS, the top of the screen on Linux, or off) shows the mode, the mic
+level, live text, the confidence of recent words, model loading, and a one-line result. Short tones mark
+start, stop and cancel on macOS.
 
 ## Local and offline
 
-Speech recognition runs on your Mac with the Parakeet TDT 0.6B model (ONNX). Audio is not sent
+Speech recognition runs on your machine with the Parakeet TDT 0.6B model (ONNX), or optionally Nemotron
+Speech Streaming 0.6B. Audio is not sent
 anywhere. The model loads when you first need it and unloads after 10 minutes of no use by
 default. See [Models](models.md).
 
@@ -23,7 +26,7 @@ default. See [Models](models.md).
 
 ## Limits in version 1
 
-- macOS only.
+- macOS, and Linux on Hyprland only.
 - No wake word. The mic opens only while you hold a key or a hands-free session is running.
 - No spoken punctuation and no voice editing ("delete that"). The model's own punctuation and
   casing are used as they come.

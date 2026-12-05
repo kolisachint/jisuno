@@ -1,10 +1,12 @@
 //! Control socket server: one-line JSON over
-//! `~/Library/Application Support/jisuno/jisuno.sock`.
+//! `~/Library/Application Support/jisuno/jisuno.sock` (macOS) or
+//! `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` (Linux).
 //!
 //! The listener runs on its own thread with a [`SocketSnapshot`] refreshed by
 //! the tick; `warm`/`unload` travel back as [`HookRequest`] so the tick owns
-//! the model bookkeeping. One connection per thread; the socket is `0600`,
-//! removed on quit, and a stale file is replaced at startup.
+//! the model bookkeeping. Connections are served one at a time, in accept
+//! order, on the listener thread; the socket is `0600`, removed on quit, and
+//! a stale file is replaced at startup.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -15,10 +17,11 @@ use std::time::Duration;
 
 use crate::app::command::HookRequest;
 use crate::app::model::ModelState;
-use crate::ipc::{self, ClientError, Request, Response};
+use crate::ipc::{self, ClientError, HoldKey, Request, Response, Window};
+use jisuno_logic::hold::HoldKind;
 
-/// Read and write timeout per connection: a client that stalls cannot pin a
-/// thread for longer than this.
+/// Read and write timeout per connection: a client that stalls cannot hold
+/// up the listener for longer than this.
 const CONN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Longest request line accepted, in bytes (newline included). A longer line
@@ -29,7 +32,10 @@ const MAX_LINE: u64 = 4 * 1024;
 /// child RSS while the model is warm; `None` falls back to this process.
 #[derive(Debug, Clone)]
 pub(crate) struct SocketSnapshot {
+    /// The registry model id (`parakeet-tdt-0.6b-v3-int8`).
     pub(crate) model: String,
+    /// Streaming latency of a cache-aware model, in ms.
+    pub(crate) latency_ms: Option<u32>,
     pub(crate) state: String,
     pub(crate) rss_mb: Option<u64>,
     /// Recording or transcribing: unload is refused (the hold would lose its audio).
@@ -68,6 +74,7 @@ fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<Hoo
         Request::Status => (
             Response::status(
                 snapshot.model.clone(),
+                snapshot.latency_ms,
                 &snapshot.state,
                 snapshot.rss_mb.unwrap_or_else(process_rss_mb),
             ),
@@ -82,6 +89,24 @@ fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<Hoo
         }
         Request::Unload if snapshot.busy => (Response::err("busy"), None),
         Request::Unload => (Response::ok(), Some(HookRequest::UnloadModel)),
+        Request::Key { key, down } => {
+            let kind = match key {
+                HoldKey::Dictate => HoldKind::Dictate,
+                HoldKey::Command => HoldKind::Command,
+            };
+            (
+                Response::ok(),
+                Some(HookRequest::HoldKey { kind, down: *down }),
+            )
+        }
+        Request::Toggle => (Response::ok(), Some(HookRequest::Toggle)),
+        Request::Pause => (Response::ok(), Some(HookRequest::Pause)),
+        Request::Cancel => (Response::ok(), Some(HookRequest::Cancel)),
+        Request::Confirm => (Response::ok(), Some(HookRequest::Confirm)),
+        Request::Open { window } => {
+            let window: Window = *window;
+            (Response::ok(), Some(HookRequest::Open(window)))
+        }
     }
 }
 
@@ -157,12 +182,13 @@ pub(crate) fn start(
             let Ok(stream) = conn else {
                 break;
             };
-            let snapshot = snapshot.clone();
-            let hook_tx = hook_tx.clone();
-            std::thread::spawn(move || {
-                let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                handle(stream, &guard, &hook_tx);
-            });
+            // Handled inline, never on a thread per connection: hold edges
+            // (`dictate-start` then `dictate-stop`) must reach `hook_tx` in the
+            // order the clients sent them, or the mic can be left recording.
+            // `handle` bounds each connection by CONN_TIMEOUT, so a stalled
+            // client delays the queue for at most that long.
+            let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            handle(stream, &guard, &hook_tx);
         }
     });
     Ok(path)

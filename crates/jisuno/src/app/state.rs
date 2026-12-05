@@ -21,7 +21,7 @@ use jisuno_platform::{
     keys::{KeyEvent, KeyTap},
     status_item::{MenuAction, StatusItem},
 };
-use jisuno_ui::hud_model::HudState as UiHud;
+use jisuno_ui::hud_model::{HudIntent as UiIntent, HudState as UiHud};
 use jisuno_ui::tokens::ThemeJson;
 
 use super::command::{CommandDone, HookRequest};
@@ -88,7 +88,40 @@ pub(crate) struct ListeningUi {
     pub(crate) partial: Option<String>,
     /// H16: this hold shows the Bluetooth note (first hold on the device).
     pub(crate) bluetooth_note: bool,
+    /// When this utterance started (the hands-free clock, minus pauses).
+    pub(crate) started: Instant,
+    /// Hands-free pause in progress: since when. `None` while recording.
+    pub(crate) paused_since: Option<Instant>,
+    /// Paused time already behind us, in ms.
+    pub(crate) paused_ms: u64,
+    /// Utterance confidence and per-word confidence from the latest partial,
+    /// shown only when `settings.hud_confidence` is on.
+    pub(crate) confidence: Option<f32>,
+    pub(crate) word_confidence: Vec<f32>,
 }
+
+impl ListeningUi {
+    /// Recorded time so far, in ms: wall time since start minus paused time.
+    /// Frozen while paused.
+    pub(crate) fn elapsed_ms(&self, now: Instant) -> u64 {
+        let end = self.paused_since.unwrap_or(now);
+        let wall = end.saturating_duration_since(self.started).as_millis() as u64;
+        wall.saturating_sub(self.paused_ms)
+    }
+}
+
+/// A Linux session bind: the `hyprctl` argv that binds a `when` key while a
+/// session is up, and the argv that removes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionBind {
+    pub(crate) bind: Vec<String>,
+    pub(crate) unbind: Vec<String>,
+}
+
+/// Recent HUD level samples kept for the waveform (oldest first).
+pub(crate) const LEVEL_HISTORY: usize = 13;
+/// Gap between level history samples, in ms.
+pub(crate) const LEVEL_HISTORY_MS: u64 = 100;
 
 /// The last dictation insert that landed: target pid, when, and whether its
 /// text ended in whitespace. Feeds the join-space rule in `pipeline.rs`.
@@ -168,6 +201,22 @@ pub(crate) struct AppState {
     pub(crate) from_worker: mpsc::Receiver<FromWorker>,
     pub(crate) tap_rx: Option<mpsc::Receiver<KeyEvent>>,
     pub(crate) tap: Option<KeyTap>,
+    /// Keys the control socket injected (Linux hotkeys); drained with the tap.
+    pub(crate) injected_keys: VecDeque<KeyEvent>,
+    /// Hands-free pause: the mic keeps running but its audio is dropped.
+    pub(crate) capture_paused: bool,
+    /// Last `LEVEL_HISTORY` mic levels for the HUD waveform, oldest first.
+    pub(crate) level_history: VecDeque<f32>,
+    pub(crate) level_history_at: Instant,
+    /// HUD button presses, sent by the HUD callback and drained on the tick.
+    pub(crate) hud_intent_tx: mpsc::Sender<UiIntent>,
+    pub(crate) hud_intent_rx: mpsc::Receiver<UiIntent>,
+    /// `hyprctl` binds active for the current session (Linux).
+    pub(crate) session_binds: Vec<SessionBind>,
+    /// Whether the missing-`hyprctl` warning was already logged. Only read on
+    /// Linux; macOS keeps it for a cfg-free struct.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) hyprctl_warned: bool,
     pub(crate) menu_rx: mpsc::Receiver<MenuAction>,
     pub(crate) status: StatusItem,
     pub(crate) download: Option<ActiveDownload>,

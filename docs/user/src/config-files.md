@@ -43,17 +43,19 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
 | `model` | string | `parakeet-tdt-0.6b-v3-int8` | `parakeet-tdt-0.6b-v3-int8` (multilingual) or `parakeet-tdt-0.6b-v2-int8` (English only). See [Models](models.md). |
+| `model_latency_ms` | integer or null | `null` | Streaming latency for `nemotron-speech-streaming-en-0.6b-int8`: `80`, `160`, `560` or `1120` ms. Lower shows words sooner; higher is more accurate. `null` uses the model default (560). Ignored by Parakeet. Changing it restarts the model in the running app. |
 | `model_load` | enum | `on_demand` | `on_demand` loads when you start speaking. `at_login` loads at login. |
 | `unload_after_idle_min` | integer, 0 or more | `10` | Minutes without use before the model unloads. `0` means never. |
 | `input_device` | string | `system` | `system` for the system input, or the exact name of a device. If the device is not connected, Jisuno uses the system input and shows a HUD note. Pick it in Settings → Audio. |
 | `dictation_limit_s` | integer, 10 to 600 | `120` | Longest dictation in seconds, hands-free included. At the cap Jisuno transcribes as if released. |
 | `hands_free_silence_ms` | integer, 200 to 5000 | `500` | Silence in milliseconds that ends a hands-free session. |
 | `partials` | boolean | `true` | Show live partial text in the HUD while you speak. Also in Settings → General. |
+| `hud_confidence` | boolean | `true` | Show the confidence badge (for example `98%`) in the HUD. Words below the medium band are underlined in live text. Also in Settings → General. |
 | `insert` | enum | `paste` | `paste` (with clipboard save and restore) or `type` (key events). |
 | `insert_type_apps` | array of bundle IDs | `[]` | Apps that always get typed text instead of paste. |
 | `restore_clipboard` | boolean | `true` | Restore the clipboard after a paste. |
 | `sounds` | boolean | `true` | Short tones on start, stop and cancel. |
-| `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. |
+| `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. On Linux the HUD is a layer-shell overlay at the top of the focused monitor (see [Linux](linux.md)). |
 | `login_item` | boolean | `false` | Launch at login. `true` registers Jisuno as a login item (macOS 13 or later), `false` removes it. Also in Settings → General as **Launch at login**. Registers only from the bundled app (`Jisuno.app`), and the app must be signed. A development run logs a note and changes nothing. |
 
 ## keybindings.json
@@ -98,10 +100,10 @@ through `jisuno control`. See [Agents](agents.md).
 ```json
 {
   "$schema": "./schemas/theme.schema.json",
-  "name": "quiet-light",
+  "name": "jisuno-dark",
   "appearance": "system",
-  "accent_dictate": "#3a85f7",
-  "accent_command": "#e39b17",
+  "accent_dictate": "#8b5cf6",
+  "accent_command": "#06b6d4",
   "hud": {"style": "island", "show_latency": false}
 }
 ```
@@ -109,10 +111,10 @@ through `jisuno control`. See [Agents](agents.md).
 | Key | Type | Default | Values and meaning |
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
-| `name` | enum | `quiet-light` | `quiet-light` or `quiet-dark`. The palette, used when `appearance` is `fixed`. |
+| `name` | enum | `jisuno-dark` | `jisuno-dark` or `jisuno-light`. The palette, used when `appearance` is `fixed`. |
 | `appearance` | enum | `system` | `system` follows macOS light and dark. `fixed` always uses `name`. |
-| `accent_dictate` | string, `#rrggbb` | `#3a85f7` | Dictation accent, lowercase hex, for example `#3a85f7`. |
-| `accent_command` | string, `#rrggbb` | `#e39b17` | Command accent, lowercase hex, for example `#e39b17`. |
+| `accent_dictate` | string, `#rrggbb` | `#8b5cf6` | Dictation accent (violet), lowercase hex, for example `#8b5cf6`. |
+| `accent_command` | string, `#rrggbb` | `#06b6d4` | Command accent (cyan), lowercase hex, for example `#06b6d4`. |
 | `hud.style` | enum | `island` | HUD style. `island` is the only value. |
 | `hud.show_latency` | boolean | `false` | Show the time in milliseconds after the Inserted line. |
 
@@ -127,7 +129,7 @@ Flags override their variables. `transcribe` and `serve` also read the model and
 | Variable | Used by | Meaning |
 |---|---|---|
 | `JISUNO_CONFIG_DIR` | app, `control` | Config folder. Default `~/.config/jisuno`. |
-| `JISUNO_MODELS_DIR` | all | Model folder. Default `~/Library/Application Support/jisuno/models` on macOS. |
+| `JISUNO_MODELS_DIR` | all | Model folder. Default `~/Library/Application Support/jisuno/models` on macOS, `~/.local/share/jisuno/models` on Linux. |
 | `JISUNO_MODEL` | `transcribe`, `serve` | Model id. Default `parakeet-tdt-0.6b-v3-int8`. |
 | `JISUNO_SILENCE_MS` | `transcribe`, `serve` | Trailing silence before the capture ends, in ms. Default `600`. |
 | `JISUNO_PARTIAL_MS` | `serve` | Minimum gap between `PARTIAL` lines, in ms. Default `400`. `0` turns partials off. |

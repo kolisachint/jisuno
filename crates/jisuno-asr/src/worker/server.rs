@@ -2,8 +2,9 @@
 //! framed requests on stdin with framed replies on stdout, exit on UNLOAD.
 //!
 //! Decoding is single-threaded and sequential: one request at a time, so
-//! the ONNX sessions are never touched concurrently. PARTIAL re-decodes
-//! the audio-so-far; the parent throttles it with `--partial-ms`.
+//! the ONNX sessions are never touched concurrently. PARTIAL returns the
+//! finished segments so far (no re-decode); the parent throttles it with
+//! `--partial-ms`.
 
 use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -12,42 +13,49 @@ use std::time::Instant;
 use anyhow::{anyhow, Context};
 
 use super::frame::*;
-use crate::setup::Model;
-use crate::transcribe::{ParakeetStreamingSession, StreamConfig, StreamingTranscriber};
+use crate::setup::ModelRef;
+use crate::transcribe::{load_session, AsrSession, Hypothesis, LoadOptions, StreamConfig};
 
 /// Something that turns 16 kHz mono f32 PCM into text, streaming while the
 /// hold is down and full-clip for one-shots. The real backend owns one
-/// [`ParakeetStreamingSession`] — one model in memory, shared by the
-/// streaming utterance path and TRANSCRIBE (which runs a full-clip decode
-/// on the same worker sessions). Tests use [`FakeBackend`].
+/// [`AsrSession`] — one model in memory, shared by the streaming utterance
+/// path and TRANSCRIBE (which runs a full-clip decode on the same session).
+/// Tests use [`FakeBackend`].
 trait Backend {
     /// Start (or restart) utterance `id`, dropping any previous audio.
     fn begin(&mut self, id: u64);
     /// Append audio to `id`. Errors on unknown utterances.
     fn push(&mut self, id: u64, samples: &[f32]) -> anyhow::Result<()>;
-    /// Joined finished segments so far (no re-decode). Errors on unknown.
-    fn partial(&mut self, id: u64) -> anyhow::Result<String>;
-    /// Decode the tail and return the full transcript. Errors on unknown.
-    fn finish(&mut self, id: u64) -> anyhow::Result<String>;
+    /// Finished segments so far (no re-decode). Errors on unknown.
+    fn partial(&mut self, id: u64) -> anyhow::Result<Hypothesis>;
+    /// Decode the tail and return the full hypothesis. Errors on unknown.
+    fn finish(&mut self, id: u64) -> anyhow::Result<Hypothesis>;
     /// Drop `id` without decoding.
     fn cancel(&mut self, id: u64);
     /// Full-clip one-shot decode (TRANSCRIBE path).
-    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<String>;
+    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis>;
+    /// True while an utterance is live. A one-shot decode would reset the
+    /// shared session and wipe it, so TRANSCRIBE is refused meanwhile.
+    fn has_stream(&self) -> bool;
 }
 
-/// Parakeet backend: one streaming session serves both the utterance path
+/// Parakeet backend: one session serves both the utterance path
 /// (pause-split segments decoded on its background thread, `finish` only
-/// decodes the tail) and TRANSCRIBE (full-clip on the same sessions).
+/// decodes the tail) and TRANSCRIBE (full-clip on the same session).
 /// One capture at a time: `begin` resets the session for the new id.
 struct StreamingBackend {
-    inner: ParakeetStreamingSession,
+    session: Box<dyn AsrSession>,
     active: Option<u64>,
 }
 
 impl StreamingBackend {
-    fn load(dir: &std::path::Path) -> anyhow::Result<Self> {
+    fn load(model: &ModelRef) -> anyhow::Result<Self> {
+        let opts = LoadOptions {
+            latency_ms: model.latency_ms,
+            stream: StreamConfig::default(),
+        };
         Ok(Self {
-            inner: ParakeetStreamingSession::load(dir, StreamConfig::default())?,
+            session: load_session(model.model, &opts)?,
             active: None,
         })
     }
@@ -63,43 +71,47 @@ impl StreamingBackend {
 
 impl Backend for StreamingBackend {
     fn begin(&mut self, id: u64) {
-        self.inner.reset();
+        self.session.begin();
         self.active = Some(id);
     }
 
     fn push(&mut self, id: u64, samples: &[f32]) -> anyhow::Result<()> {
         self.check(id)?;
-        self.inner.push(samples)
+        self.session.push(samples)
     }
 
-    fn partial(&mut self, id: u64) -> anyhow::Result<String> {
+    fn partial(&mut self, id: u64) -> anyhow::Result<Hypothesis> {
         self.check(id)?;
-        Ok(self.inner.partial_drained().unwrap_or_default())
+        Ok(self.session.partial().unwrap_or_default())
     }
 
-    fn finish(&mut self, id: u64) -> anyhow::Result<String> {
+    fn finish(&mut self, id: u64) -> anyhow::Result<Hypothesis> {
         self.check(id)?;
-        let text = self.inner.finish()?;
-        self.inner.reset();
+        let hyp = self.session.finish()?;
+        self.session.begin();
         self.active = None;
-        Ok(text)
+        Ok(hyp)
     }
 
     fn cancel(&mut self, id: u64) {
         if self.active == Some(id) {
-            self.inner.reset();
+            self.session.begin();
             self.active = None;
         }
     }
 
-    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<String> {
-        self.inner.transcribe_full(pcm)
+    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis> {
+        self.session.transcribe(pcm, &mut |_: &str| {})
+    }
+
+    fn has_stream(&self) -> bool {
+        self.active.is_some()
     }
 }
 
 /// Test backend: text is the sample count. Deterministic, needs no model.
 /// Buffers per utterance like the real path; `partial` reports the buffered
-/// count (the real path reports joined finished segments instead).
+/// count (the real path reports finished segments instead).
 struct FakeBackend {
     buffers: HashMap<u64, Vec<f32>>,
 }
@@ -120,6 +132,14 @@ impl FakeBackend {
     }
 }
 
+/// Hypothesis with only text set (the fake has no token probabilities).
+fn text_only(text: String) -> Hypothesis {
+    Hypothesis {
+        text,
+        ..Default::default()
+    }
+}
+
 impl Backend for FakeBackend {
     fn begin(&mut self, id: u64) {
         self.buffers.insert(id, Vec::new());
@@ -135,14 +155,14 @@ impl Backend for FakeBackend {
         }
     }
 
-    fn partial(&mut self, id: u64) -> anyhow::Result<String> {
+    fn partial(&mut self, id: u64) -> anyhow::Result<Hypothesis> {
         self.check(id)?;
-        Ok(format!("samples={}", self.buffers[&id].len()))
+        Ok(text_only(format!("samples={}", self.buffers[&id].len())))
     }
 
-    fn finish(&mut self, id: u64) -> anyhow::Result<String> {
+    fn finish(&mut self, id: u64) -> anyhow::Result<Hypothesis> {
         match self.buffers.remove(&id) {
-            Some(buf) => Ok(format!("samples={}", buf.len())),
+            Some(buf) => Ok(text_only(format!("samples={}", buf.len()))),
             None => Err(anyhow!("unknown utterance {id}")),
         }
     }
@@ -151,8 +171,12 @@ impl Backend for FakeBackend {
         self.buffers.remove(&id);
     }
 
-    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<String> {
-        Ok(format!("samples={}", pcm.len()))
+    fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis> {
+        Ok(text_only(format!("samples={}", pcm.len())))
+    }
+
+    fn has_stream(&self) -> bool {
+        !self.buffers.is_empty()
     }
 }
 
@@ -249,6 +273,7 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
         };
         match msg {
             REQ_LOAD => {
+                // The payload is a ModelRef string: `id` or `id@<ms>`.
                 let id = std::str::from_utf8(&payload)
                     .context("LOAD model id is not utf8")?
                     .to_string();
@@ -298,7 +323,7 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
                 let id = decode_id(&payload)?;
                 match server.backend.as_mut() {
                     Some(b) => match b.finish(id) {
-                        Ok(text) => write_frame(output, REP_FINAL, &encode_id_text(id, &text))?,
+                        Ok(hyp) => write_frame(output, REP_FINAL, &encode_hypothesis(id, &hyp))?,
                         Err(e) => {
                             write_frame(output, REP_ERROR, &encode_id_text(id, &format!("{e:#}")))?
                         }
@@ -315,11 +340,11 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
                 }
             }
             REQ_PARTIAL => {
-                // Joined finished segments — no re-decode of the audio-so-far.
+                // Finished segments so far, no re-decode of the audio-so-far.
                 let id = decode_id(&payload)?;
                 match server.backend.as_mut() {
                     Some(b) => match b.partial(id) {
-                        Ok(text) => write_frame(output, REP_PARTIAL, &encode_id_text(id, &text))?,
+                        Ok(hyp) => write_frame(output, REP_PARTIAL, &encode_hypothesis(id, &hyp))?,
                         Err(e) => {
                             write_frame(output, REP_ERROR, &encode_id_text(id, &format!("{e:#}")))?
                         }
@@ -330,11 +355,20 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
                 }
             }
             REQ_TRANSCRIBE => {
-                // Full-clip one-shot on the same sessions as streaming.
+                // Full-clip one-shot on the same session as streaming.
                 let samples = decode_samples(&payload)?;
                 match server.backend.as_mut() {
+                    // Refused, not run: the one-shot would reset the live
+                    // utterance's session state. The utterance stays intact.
+                    Some(b) if b.has_stream() => {
+                        write_frame(
+                            output,
+                            REP_ERROR,
+                            &encode_id_text(0, "busy: a stream is active"),
+                        )?;
+                    }
                     Some(b) => match b.transcribe(&samples) {
-                        Ok(text) => write_frame(output, REP_FINAL, &encode_id_text(0, &text))?,
+                        Ok(hyp) => write_frame(output, REP_FINAL, &encode_hypothesis(0, &hyp))?,
                         Err(e) => {
                             write_frame(output, REP_ERROR, &encode_id_text(0, &format!("{e:#}")))?
                         }
@@ -363,12 +397,11 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
     }
 }
 
-fn load_real(id: &str) -> anyhow::Result<Box<dyn Backend>> {
-    let model = Model::parse(id)?;
-    let dir = model.dir()?;
-    // One model in memory: the streaming session owns the sessions, and
-    // TRANSCRIBE runs full-clip on those same sessions.
-    Ok(Box::new(StreamingBackend::load(&dir)?))
+fn load_real(spec: &str) -> anyhow::Result<Box<dyn Backend>> {
+    let model = ModelRef::parse(spec)?;
+    // One model in memory: the session owns the decoder, and TRANSCRIBE
+    // runs full-clip on that same session.
+    Ok(Box::new(StreamingBackend::load(&model)?))
 }
 
 #[cfg(test)]
@@ -424,18 +457,18 @@ mod tests {
         assert_eq!(replies[1].0, REP_LOADED);
         assert_eq!(replies[2].0, REP_PARTIAL);
         assert_eq!(
-            decode_id_text(&replies[2].1).unwrap(),
-            (1, "samples=320".into())
+            decode_hypothesis(&replies[2].1).unwrap(),
+            (1, text_only("samples=320".into()))
         );
         assert_eq!(replies[3].0, REP_FINAL);
         assert_eq!(
-            decode_id_text(&replies[3].1).unwrap(),
-            (1, "samples=320".into())
+            decode_hypothesis(&replies[3].1).unwrap(),
+            (1, text_only("samples=320".into()))
         );
         assert_eq!(replies[4].0, REP_FINAL);
         assert_eq!(
-            decode_id_text(&replies[4].1).unwrap(),
-            (0, "samples=320".into())
+            decode_hypothesis(&replies[4].1).unwrap(),
+            (0, text_only("samples=320".into()))
         );
         assert_eq!(replies[5].0, REP_PONG);
         assert_eq!(replies[6].0, REP_PONG); // UNLOAD ack
@@ -469,8 +502,8 @@ mod tests {
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0].0, REP_LOADED);
         assert_eq!(
-            decode_id_text(&replies[1].1).unwrap(),
-            (3, "samples=0".into())
+            decode_hypothesis(&replies[1].1).unwrap(),
+            (3, text_only("samples=0".into()))
         );
     }
 
@@ -496,18 +529,54 @@ mod tests {
         assert_eq!(replies[replies.len() - 1].0, REP_ERROR);
     }
 
+    /// TRANSCRIBE during a live utterance is refused and leaves it intact:
+    /// the later PUSH and FINISH still see utterance 1 (samples=320).
+    #[test]
+    fn transcribe_is_refused_while_a_stream_is_active() {
+        let pcm = vec![0.1f32; 160];
+        let replies = drive(
+            &[
+                req(REQ_LOAD, b"x".to_vec()),
+                req(REQ_BEGIN, encode_id(1)),
+                req(REQ_PUSH, encode_push(1, &pcm)),
+                req(REQ_TRANSCRIBE, encode_samples(&pcm)),
+                req(REQ_PUSH, encode_push(1, &pcm)),
+                req(REQ_FINISH, encode_id(1).to_vec()),
+                req(REQ_TRANSCRIBE, encode_samples(&pcm)),
+            ],
+            true,
+        );
+        // LOADED, ERROR (refused), FINAL for utterance 1, FINAL for the
+        // one-shot once the stream has ended.
+        assert_eq!(replies.len(), 4);
+        assert_eq!(replies[1].0, REP_ERROR);
+        let (id, text) = decode_id_text(&replies[1].1).unwrap();
+        assert_eq!(id, 0);
+        assert!(text.contains("busy"), "{text}");
+        assert_eq!(replies[2].0, REP_FINAL);
+        assert_eq!(
+            decode_hypothesis(&replies[2].1).unwrap(),
+            (1, text_only("samples=320".into()))
+        );
+        assert_eq!(replies[3].0, REP_FINAL);
+        assert_eq!(
+            decode_hypothesis(&replies[3].1).unwrap(),
+            (0, text_only("samples=160".into()))
+        );
+    }
+
     /// Serum helper coverage without stdio: backend + status JSON shapes.
     #[test]
     fn fake_backend_text_is_sample_count() {
         let mut b = FakeBackend::new();
-        assert_eq!(b.transcribe(&[0.0; 160]).unwrap(), "samples=160");
-        assert_eq!(b.transcribe(&[]).unwrap(), "samples=0");
+        assert_eq!(b.transcribe(&[0.0; 160]).unwrap().text, "samples=160");
+        assert_eq!(b.transcribe(&[]).unwrap().text, "samples=0");
         // Streaming path buffers per utterance; partial reports buffered.
         b.begin(1);
         b.push(1, &[0.0; 160]).unwrap();
-        assert_eq!(b.partial(1).unwrap(), "samples=160");
+        assert_eq!(b.partial(1).unwrap().text, "samples=160");
         b.push(1, &[0.0; 160]).unwrap();
-        assert_eq!(b.finish(1).unwrap(), "samples=320");
+        assert_eq!(b.finish(1).unwrap().text, "samples=320");
         assert!(b.partial(1).is_err());
         // Unknown ids and missing backend surface as errors, not panics.
         assert!(b.push(9, &[0.0]).is_err());
@@ -535,6 +604,6 @@ mod tests {
         assert!(s.backend.is_none());
         s.backend = Some(Box::new(FakeBackend::new()));
         let b = s.backend.as_mut().unwrap();
-        assert_eq!(b.transcribe(&[0.0; 8]).unwrap(), "samples=8");
+        assert_eq!(b.transcribe(&[0.0; 8]).unwrap().text, "samples=8");
     }
 }

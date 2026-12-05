@@ -13,25 +13,40 @@
 //! `workspace.open` reports what the window lookup finds, not what the
 //! terminal did. The files persist (`<tempdir>/jisuno-run-<id>.command`) so
 //! re-running a workspace reuses them.
+//!
+//! Linux (Hyprland): a workspace named by a number (`"3"`) first switches to
+//! that Hyprland workspace. Each window's app is launched only when no window
+//! of that class exists, then its `open` target is passed to it and the window
+//! is tiled. `run` commands are not supported there. Close sends
+//! `closewindow` to each matching window.
 
 use jisuno_logic::voice_control::WindowDef;
 
-/// Open every window of the workspace in turn.
-pub(crate) fn open_workspace(defs: &[WindowDef]) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+/// Open every window of the workspace `name` in turn.
+pub(crate) fn open_workspace(name: &str, defs: &[WindowDef]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
     {
-        let _ = defs;
+        linux::open_workspace(name, defs)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (name, defs);
         Err("jisuno-platform: macOS only".to_string())
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = name;
         macos::open_workspace(defs)
     }
 }
 
 /// Close every window of the workspace (never quits apps).
 pub(crate) fn close_workspace(defs: &[WindowDef]) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::close_workspace(defs)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = defs;
         Err("jisuno-platform: macOS only".to_string())
@@ -39,6 +54,66 @@ pub(crate) fn close_workspace(defs: &[WindowDef]) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         macos::close_workspace(defs)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::collections::BTreeMap;
+
+    use jisuno_logic::voice_control::WindowDef;
+
+    use super::super::{app, expand_tilde_live, resolve_window, wait, window, ResolvedWindow};
+    use crate::hyprctl;
+
+    pub(super) fn open_workspace(name: &str, defs: &[WindowDef]) -> Result<(), String> {
+        if let Some(def) = defs
+            .iter()
+            .find(|def| def.run.as_deref().is_some_and(|run| !run.is_empty()))
+        {
+            // Checked before anything launches, so a failure starts nothing.
+            return Err(format!(
+                "run commands are not available on Linux (window \"{}\")",
+                def.id
+            ));
+        }
+        if let Ok(number) = name.parse::<u32>() {
+            hyprctl::dispatch("workspace", &number.to_string())
+                .map_err(|error| format!("no workspace \"{name}\" ({error:#})"))?;
+        }
+        // A one-entry map so `resolve_window` matches these defs by id.
+        let workspaces = BTreeMap::from([("workspace".to_string(), defs.to_vec())]);
+        for def in defs {
+            let resolved = resolve_window(&def.id, &workspaces);
+            let target = def
+                .open
+                .as_deref()
+                .filter(|open| !open.is_empty())
+                .map(expand_tilde_live);
+            // Launch only what is not already up; an `open` target always
+            // goes to the app.
+            if target.is_some() || window::linux::find_client(&resolved).is_none() {
+                app::open_app(&def.app, target.as_deref())?;
+            }
+            wait::wait_for_window(&resolved)?;
+            window::tile_window(&resolved, def.place)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_workspace(defs: &[WindowDef]) -> Result<(), String> {
+        for def in defs {
+            let resolved = ResolvedWindow {
+                label: def.id.clone(),
+                app: def.app.clone(),
+                title: def.title.clone(),
+            };
+            let client = window::linux::find_client(&resolved)
+                .ok_or_else(|| format!("no window \"{}\"", def.id))?;
+            hyprctl::dispatch("closewindow", &format!("address:{}", client.address))
+                .map_err(|error| format!("no window \"{}\" ({error:#})", def.id))?;
+        }
+        Ok(())
     }
 }
 

@@ -8,6 +8,7 @@
     {"key": "escape", "when": "listening", "command": "voice.cancel"},
     {"key": "escape", "when": "confirming", "command": "voice.cancel"},
     {"key": "return", "when": "confirming", "command": "voice.confirm"},
+    {"key": "ctrl+option+p", "when": "listening", "command": "voice.pause"},
     {"key": "ctrl+option+,", "command": "jisuno.settings"}
   ]
 }

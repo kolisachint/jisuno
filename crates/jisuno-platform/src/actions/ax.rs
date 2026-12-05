@@ -24,9 +24,14 @@ pub(crate) const MAX_AX_DEPTH: usize = 4;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) const MAX_AX_ELEMENTS: usize = 300;
 
-/// Press the element: `ax.press {app, role, name}`.
+/// Press the element: `ax.press {app, role, name}`. Not available on Linux.
 pub(crate) fn press(app: &str, role: &str, name: &str) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (app, role, name);
+        Err("ax.press is not available on Linux".to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (app, role, name);
         Err("jisuno-platform: macOS only".to_string())
@@ -37,9 +42,15 @@ pub(crate) fn press(app: &str, role: &str, name: &str) -> Result<(), String> {
     }
 }
 
-/// Set the element's value: `ax.set_value {app, role, name, value}`.
+/// Set the element's value: `ax.set_value {app, role, name, value}`. Not
+/// available on Linux.
 pub(crate) fn set_value(app: &str, role: &str, name: &str, value: &str) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (app, role, name, value);
+        Err("ax.set_value is not available on Linux".to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (app, role, name, value);
         Err("jisuno-platform: macOS only".to_string())

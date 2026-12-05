@@ -12,9 +12,9 @@
     },
     "name": {
       "type": "string",
-      "description": "Palette (inkuno Quiet). Used when appearance is fixed.",
-      "enum": ["quiet-light", "quiet-dark"],
-      "default": "quiet-light"
+      "description": "Jisuno palette, light or dark. Used when appearance is fixed.",
+      "enum": ["jisuno-light", "jisuno-dark"],
+      "default": "jisuno-dark"
     },
     "appearance": {
       "type": "string",
@@ -26,13 +26,13 @@
       "type": "string",
       "description": "Dictate accent fill, as #rrggbb (lowercase). Text variants are derived from it for legibility.",
       "pattern": "^#[0-9a-f]{6}$",
-      "default": "#3a85f7"
+      "default": "#8b5cf6"
     },
     "accent_command": {
       "type": "string",
       "description": "Command accent fill, as #rrggbb (lowercase). Text variants are derived from it for legibility.",
       "pattern": "^#[0-9a-f]{6}$",
-      "default": "#e39b17"
+      "default": "#06b6d4"
     },
     "hud": {
       "type": "object",

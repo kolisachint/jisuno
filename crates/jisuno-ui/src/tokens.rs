@@ -24,87 +24,136 @@ pub struct Palette {
     pub warning: u32,
 }
 
-/// Quiet light (`theme.json` `quiet-light`).
+/// Jisuno light (`theme.json` `jisuno-light`): a cool, faintly violet
+/// neutral set so the violet accent reads as part of the surface (§1.1).
 pub const QUIET_LIGHT: Palette = Palette {
     bg: 0xffffff,
-    panel: 0xffffff,
-    ground: 0xeff0f1,
-    code_bg: 0xfbfbfb,
-    popover: 0xfafafa,
-    border: 0xeaebeb,
-    text: 0x1f2225,
-    soft: 0x686a6c,
-    selected: 0xd8e7fd,
-    chip: 0xf6f6f7,
-    chip_line: 0xe2e3e3,
-    caution: 0xc93a3a,
-    ok: 0x2a7b4d,
-    warning: 0x9e5f09,
+    panel: 0xfbfaff,
+    ground: 0xf3f1f9,
+    code_bg: 0xf8f7fc,
+    popover: 0xfdfcff,
+    border: 0xe6e2f0,
+    text: 0x1c1a26,
+    soft: 0x625d73,
+    selected: 0xece6fd,
+    chip: 0xf4f2fa,
+    chip_line: 0xe0dcec,
+    caution: 0xc4314b,
+    ok: 0x1f7a4a,
+    warning: 0x9a5b00,
 };
 
-/// Quiet dark (`theme.json` `quiet-dark`).
+/// Jisuno dark (`theme.json` `jisuno-dark`, the default): deep violet-black
+/// glass, as in the v4 mock (§1.1).
 pub const QUIET_DARK: Palette = Palette {
-    bg: 0x1c1c1e,
-    panel: 0x2c2c2e,
-    ground: 0x141517,
-    code_bg: 0x232325,
-    popover: 0x2a2a2c,
-    border: 0x38393b,
-    text: 0xe6e6e6,
-    soft: 0x959596,
-    selected: 0x243654,
-    chip: 0x262628,
-    chip_line: 0x3a3b3e,
-    caution: 0xff7b72,
-    ok: 0x58c48a,
-    warning: 0xe0a23c,
+    bg: 0x15131f,
+    panel: 0x1d1a2b,
+    ground: 0x0f0d18,
+    code_bg: 0x1a1726,
+    popover: 0x1b1828,
+    border: 0x2d2940,
+    text: 0xece9f5,
+    soft: 0x9b96ad,
+    selected: 0x2e2550,
+    chip: 0x241f35,
+    chip_line: 0x3a3452,
+    caution: 0xff7b8a,
+    ok: 0x4ade80,
+    warning: 0xfbbf24,
 };
 
 /// The selected sidebar pill is the text at 7.2 % (Quiet rule, §1.1).
 pub const PILL_ALPHA: f32 = 0.072;
 
-/// Jisuno's two accent fills, the same in both palettes (§1.1).
-pub const DICTATE_FILL: u32 = 0x3a85f7;
-pub const COMMAND_FILL: u32 = 0xe39b17;
+/// Jisuno's two accent fills, the same in both palettes (§1.1): violet for
+/// dictation, cyan for commands.
+pub const DICTATE_FILL: u32 = 0x8b5cf6;
+pub const COMMAND_FILL: u32 = 0x06b6d4;
 
 /// Dictate text/glyph colours: `legible` at 4.5:1 from the fill (§1.1).
-pub const DICTATE_TEXT_LIGHT: u32 = 0x095ad7;
-pub const DICTATE_TEXT_DARK: u32 = 0x7faffa;
+pub const DICTATE_TEXT_LIGHT: u32 = 0x6d28d9;
+pub const DICTATE_TEXT_DARK: u32 = 0xc4b5fd;
 /// Command text/glyph colours: `legible` at 4.5:1 from the fill (§1.1).
-pub const COMMAND_TEXT_LIGHT: u32 = 0x865c0e;
-pub const COMMAND_TEXT_DARK: u32 = 0xe8a01c;
+pub const COMMAND_TEXT_LIGHT: u32 = 0x0e7490;
+pub const COMMAND_TEXT_DARK: u32 = 0x67e8f9;
 
 /// Primary button label: white on light, near-black on dark (§1.1).
 pub const BUTTON_LABEL_LIGHT: u32 = 0xffffff;
-pub const BUTTON_LABEL_DARK: u32 = 0x1c1c1e;
+pub const BUTTON_LABEL_DARK: u32 = 0x15131f;
 
-/// The HUD island is always dark, whatever the palette (§1.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The HUD pill is always dark glass, whatever the palette (§3). One
+/// colour per state: listening (dictate violet / command cyan), paused
+/// (amber), processing (blue), done (green), error (red).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HudTokens {
+    /// Pill fill, drawn at `bg_alpha` over the desktop.
     pub bg: u32,
+    pub bg_alpha: f32,
+    /// 1 px rim, white at `rim_alpha`.
+    pub rim_alpha: f32,
     pub text: u32,
     pub soft: u32,
     pub chip: u32,
     pub dictate: u32,
+    /// Deep end of the dictate orb gradient.
+    pub dictate_deep: u32,
     pub command: u32,
+    pub command_deep: u32,
+    pub paused: u32,
+    pub processing: u32,
     pub ok: u32,
     pub err: u32,
+    /// Glow around the pill in the state colour, at this alpha.
+    pub glow_alpha: f32,
 }
 
 pub const HUD_TOKENS: HudTokens = HudTokens {
-    bg: 0x0b0b0c,
-    text: 0xf2f2f3,
-    soft: 0x8b8d91,
-    chip: 0x26272b,
-    dictate: 0x7faffa,
-    command: 0xe8a01c,
-    ok: 0x58c48a,
-    err: 0xff7b72,
+    bg: 0x141122,
+    bg_alpha: 0.94,
+    rim_alpha: 0.09,
+    text: 0xf5f3ff,
+    soft: 0x9e98b5,
+    chip: 0x26213a,
+    dictate: 0xa78bfa,
+    dictate_deep: 0x7c3aed,
+    command: 0x22d3ee,
+    command_deep: 0x0891b2,
+    paused: 0xfbbf24,
+    processing: 0x60a5fa,
+    ok: 0x4ade80,
+    err: 0xf87171,
+    glow_alpha: 0.35,
 };
+
+/// Confidence bands for the HUD badge and low-confidence words (§3.4):
+/// high >= 0.90, medium >= 0.70, low below.
+pub const CONFIDENCE_HIGH: f32 = 0.90;
+pub const CONFIDENCE_MEDIUM: f32 = 0.70;
+
+/// The UI family for view text: SF Pro on macOS (the system face, by name),
+/// Inter elsewhere (fontconfig resolves it; installed as `fonts-inter`).
+pub fn ui_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "SF Pro"
+    } else {
+        "Inter"
+    }
+}
+
+/// The mono family for meta and countdown text: SF Mono on macOS, JetBrains
+/// Mono elsewhere (installed as `fonts-jetbrains-mono`).
+pub fn mono_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "SF Mono"
+    } else {
+        "JetBrains Mono"
+    }
+}
 
 /// Type roles from §1.2: size/line in px, weight, and whether the role is
 /// secondary (`soft`) or mono. macOS system fonts (SF Pro / SF Mono); nothing
-/// is bundled, so no font files or family names ship here.
+/// is bundled, so no font files ship here. [`ui_font`] / [`mono_font`] give
+/// the family names per platform.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TypeRole {
     pub size: f32,
@@ -187,10 +236,6 @@ pub const SETTINGS_ROW_PAD: f32 = 8.0;
 /// Window sizes (§4 popover, §5 Settings, §6 Welcome).
 pub const POPOVER_W: f32 = 310.0;
 pub const POPOVER_PAD: f32 = 6.0;
-pub const SETTINGS_W: f32 = 800.0;
-pub const SETTINGS_H: f32 = 520.0;
-pub const SETTINGS_SIDEBAR_W: f32 = 168.0;
-pub const SETTINGS_PAD: f32 = 20.0;
 pub const WELCOME_W: f32 = 540.0;
 pub const WELCOME_H: f32 = 580.0;
 
@@ -204,6 +249,33 @@ pub const HUD_PAD_CURSOR: f32 = 10.0;
 pub const HUD_CURSOR_GAP: f32 = 24.0;
 pub const HUD_BAR_H: f32 = 3.0;
 pub const HUD_SPINNER: f32 = 12.0;
+
+/// HUD pill geometry (spec A): a capsule, 52 pt row or 44 pt chip, radius
+/// half the height; the live-text area below a row uses radius 22.
+pub const HUD_PILL_MIN_W: f32 = 240.0;
+pub const HUD_ROW_H: f32 = 52.0;
+pub const HUD_CHIP_H: f32 = 44.0;
+pub const HUD_PILL_PAD_L: f32 = 8.0;
+pub const HUD_PILL_PAD_R: f32 = 14.0;
+pub const HUD_TEXT_RADIUS: f32 = 22.0;
+/// The pill hangs this far below the notch or menu bar.
+pub const HUD_PILL_TOP_GAP: f32 = 8.0;
+pub const HUD_ORB: f32 = 36.0;
+pub const HUD_CHIP_ORB: f32 = 28.0;
+pub const HUD_WAVE_BAR_W: f32 = 3.0;
+pub const HUD_WAVE_GAP: f32 = 3.0;
+pub const HUD_BADGE_H: f32 = 22.0;
+pub const HUD_CONTROL: f32 = 28.0;
+/// The load bar sits along the bottom of the pill, inset from the sides.
+pub const HUD_LOAD_INSET: f32 = 18.0;
+pub const HUD_LOAD_BOTTOM: f32 = 5.0;
+/// Shadow: a soft drop (0, 8, 24) at black 45 %, then the state glow (blur 22).
+pub const HUD_SHADOW_ALPHA: f32 = 0.45;
+pub const HUD_GLOW_BLUR: f32 = 22.0;
+/// The HUD window: the pill's max width plus room for the glow, and two
+/// lines of live text under the row.
+pub const HUD_WINDOW_W: f32 = 600.0;
+pub const HUD_WINDOW_H: f32 = 200.0;
 
 /// Radii (§1.3).
 pub const RADIUS_KBD: f32 = 4.0;
@@ -339,10 +411,10 @@ pub struct ThemeJson {
 impl Default for ThemeJson {
     fn default() -> Self {
         Self {
-            name: "quiet-light".into(),
+            name: "jisuno-dark".into(),
             appearance: "system".into(),
-            accent_dictate: "#3a85f7".into(),
-            accent_command: "#e39b17".into(),
+            accent_dictate: "#8b5cf6".into(),
+            accent_command: "#06b6d4".into(),
             hud_style: "island".into(),
             show_latency: false,
         }
@@ -380,8 +452,8 @@ impl ThemeJson {
             }
         };
         if let Some(name) = get_str("name")? {
-            if !matches!(name.as_str(), "quiet-light" | "quiet-dark") {
-                return Err(anyhow!("theme: name must be quiet-light or quiet-dark"));
+            if !matches!(name.as_str(), "jisuno-light" | "jisuno-dark") {
+                return Err(anyhow!("theme: name must be jisuno-light or jisuno-dark"));
             }
             out.name = name;
         }
@@ -483,7 +555,7 @@ impl Theme {
     pub fn from_theme_json(value: &serde_json::Value, system_dark: bool) -> Result<Self> {
         let doc = ThemeJson::from_value(value)?;
         let dark = match doc.appearance.as_str() {
-            "fixed" => doc.name == "quiet-dark",
+            "fixed" => doc.name == "jisuno-dark",
             _ => system_dark,
         };
         let mut theme = if dark {
@@ -521,23 +593,58 @@ pub fn format_countdown(ms_left: u64) -> String {
     format!("{}:{:02} left", secs / 60, secs % 60)
 }
 
+/// Settings, popover and Welcome components (cards, rows, controls). Sizes only.
+pub const CARD_RADIUS: f32 = 12.0;
+pub const CARD_ROW_PAD_X: f32 = 14.0;
+pub const CARD_ROW_PAD_Y: f32 = 10.0;
+pub const CARD_ROW_MIN_H: f32 = 44.0;
+pub const SIDEBAR_ITEM_H: f32 = 32.0;
+pub const SIDEBAR_HEADER_ORB: f32 = 28.0;
+pub const TOGGLE_W: f32 = 36.0;
+pub const TOGGLE_H: f32 = 20.0;
+pub const BADGE_H: f32 = 20.0;
+pub const SECTION_GAP: f32 = 16.0;
+pub const POPOVER_ORB: f32 = 22.0;
+/// Settings window per `spec-ui.md` B: 860 x 580, sidebar 208, 28 pt padding.
+pub const SETTINGS_WINDOW_W: f32 = 860.0;
+pub const SETTINGS_WINDOW_H: f32 = 580.0;
+pub const SETTINGS_NAV_W: f32 = 208.0;
+pub const SETTINGS_BODY_PAD: f32 = 28.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn quiet_palettes_match_the_spec_table() {
+    fn palettes_match_the_spec_table() {
         assert_eq!(QUIET_LIGHT.bg, 0xffffff);
-        assert_eq!(QUIET_LIGHT.ground, 0xeff0f1);
-        assert_eq!(QUIET_LIGHT.text, 0x1f2225);
-        assert_eq!(QUIET_LIGHT.soft, 0x686a6c);
-        assert_eq!(QUIET_DARK.bg, 0x1c1c1e);
-        assert_eq!(QUIET_DARK.ground, 0x141517);
-        assert_eq!(QUIET_DARK.text, 0xe6e6e6);
-        assert_eq!(HUD_TOKENS.bg, 0x0b0b0c);
-        assert_eq!(HUD_TOKENS.dictate, 0x7faffa);
-        assert_eq!(HUD_TOKENS.command, 0xe8a01c);
-        assert_eq!((DICTATE_FILL, COMMAND_FILL), (0x3a85f7, 0xe39b17));
+        assert_eq!(QUIET_LIGHT.ground, 0xf3f1f9);
+        assert_eq!(QUIET_LIGHT.text, 0x1c1a26);
+        assert_eq!(QUIET_LIGHT.soft, 0x625d73);
+        assert_eq!(QUIET_DARK.bg, 0x15131f);
+        assert_eq!(QUIET_DARK.ground, 0x0f0d18);
+        assert_eq!(QUIET_DARK.text, 0xece9f5);
+        assert_eq!(HUD_TOKENS.bg, 0x141122);
+        assert_eq!(HUD_TOKENS.dictate, 0xa78bfa);
+        assert_eq!(HUD_TOKENS.command, 0x22d3ee);
+        assert_eq!((DICTATE_FILL, COMMAND_FILL), (0x8b5cf6, 0x06b6d4));
+    }
+
+    #[test]
+    fn body_text_stays_legible() {
+        for p in [QUIET_LIGHT, QUIET_DARK] {
+            assert!(contrast(p.text, p.bg) >= 7.0);
+            assert!(contrast(p.soft, p.bg) >= 4.5, "soft {:06x}", p.soft);
+            assert!(contrast(p.soft, p.panel) >= 4.5);
+        }
+        for c in [
+            HUD_TOKENS.text,
+            HUD_TOKENS.soft,
+            HUD_TOKENS.dictate,
+            HUD_TOKENS.ok,
+        ] {
+            assert!(contrast(c, HUD_TOKENS.bg) >= 4.5, "hud {c:06x}");
+        }
     }
 
     #[test]
@@ -587,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn theme_json_defaults_match_quiet_light() {
+    fn theme_json_defaults_follow_the_system_appearance() {
         let theme = Theme::from_theme_json(&serde_json::json!({}), false).unwrap();
         assert_eq!(theme, Theme::quiet_light());
     }
@@ -595,7 +702,7 @@ mod tests {
     #[test]
     fn theme_json_fixed_dark_and_system_follow() {
         let dark = Theme::from_theme_json(
-            &serde_json::json!({"name": "quiet-dark", "appearance": "fixed"}),
+            &serde_json::json!({"name": "jisuno-dark", "appearance": "fixed"}),
             false,
         )
         .unwrap();

@@ -2,6 +2,7 @@
 
 pub mod embedded;
 pub mod hold;
+pub mod hyprland;
 pub mod keybindings;
 pub mod matcher;
 pub mod protocol;

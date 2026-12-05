@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use jisuno_asr::setup::Model as AsrModel;
+use jisuno_asr::setup::ModelRef;
 use jisuno_asr::worker::{is_crashed, AsrWorker};
 use jisuno_audio::audio;
 
@@ -86,6 +86,8 @@ pub(crate) enum FromWorker {
     Partial {
         stream: u64,
         text: String,
+        confidence: Option<f32>,
+        word_confidence: Vec<f32>,
     },
     PartialFailed {
         stream: u64,
@@ -93,6 +95,7 @@ pub(crate) enum FromWorker {
     Transcript {
         id: u64,
         text: String,
+        confidence: Option<f32>,
         decode_ms: u64,
         child_rss_mb: u64,
     },
@@ -171,8 +174,13 @@ pub(crate) fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWor
                 }
                 if let Some(worker) = engine.worker.as_ref() {
                     match worker.partial(stream, PARTIAL_TIMEOUT) {
-                        Ok(text) => {
-                            let _ = tx.send(FromWorker::Partial { stream, text });
+                        Ok(hyp) => {
+                            let _ = tx.send(FromWorker::Partial {
+                                stream,
+                                text: hyp.text,
+                                confidence: hyp.confidence,
+                                word_confidence: hyp.word_confidence,
+                            });
                         }
                         Err(e) if is_crashed(&e) => {
                             crashed(&mut engine, &tx, format!("{e:#}"));
@@ -207,8 +215,8 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
     let send = |msg: FromWorker| {
         let _ = tx.send(msg);
     };
-    let model = match AsrModel::parse(name) {
-        Ok(model) => model,
+    let spec = match ModelRef::parse(name) {
+        Ok(spec) => spec,
         Err(e) => {
             send(FromWorker::LoadFailed {
                 gen,
@@ -217,6 +225,7 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
             return;
         }
     };
+    let model = spec.model;
     if !model.is_ready() {
         send(FromWorker::LoadFailed {
             gen,
@@ -253,7 +262,9 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
             return;
         }
     };
-    match worker.load(model.id(), LOAD_TIMEOUT) {
+    // The child takes the whole ModelRef (`id` or `id@ms`): the latency is
+    // what it loads.
+    match worker.load(&spec.to_string(), LOAD_TIMEOUT) {
         Ok(load_ms) => {
             let rss = child_rss(&worker);
             engine.worker = Some(worker);
@@ -293,9 +304,10 @@ fn do_finish(
         // Key-up budget: 10 s plus the streamed clip length.
         let timeout = Duration::from_secs(10 + samples.div_ceil(16_000) as u64);
         match worker.finish(stream, timeout) {
-            Ok(text) => send(FromWorker::Transcript {
+            Ok(hyp) => send(FromWorker::Transcript {
                 id: reply,
-                text,
+                text: hyp.text,
+                confidence: hyp.confidence,
                 decode_ms: started.elapsed().as_millis() as u64,
                 child_rss_mb: child_rss(worker),
             }),
@@ -330,9 +342,10 @@ fn do_finish(
     };
     let timeout = Duration::from_secs(10 + pcm.len().div_ceil(16_000) as u64);
     match worker.transcribe(&pcm, timeout) {
-        Ok(text) => send(FromWorker::Transcript {
+        Ok(hyp) => send(FromWorker::Transcript {
             id: reply,
-            text,
+            text: hyp.text,
+            confidence: hyp.confidence,
             decode_ms: started.elapsed().as_millis() as u64,
             child_rss_mb: child_rss(worker),
         }),

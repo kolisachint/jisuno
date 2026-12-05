@@ -18,7 +18,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use jisuno_asr::setup::Model;
-use jisuno_asr::transcribe::Transcriber;
+use jisuno_asr::transcribe::{AsrSession, LoadOptions};
 use jisuno_audio::{audio, mic};
 use jisuno_logic::protocol;
 use jisuno_logic::vad::{self, Vad, VadEvent};
@@ -48,7 +48,7 @@ pub fn run(model_name: &str, silence_ms: u64, partial_ms: u64) -> anyhow::Result
         std::process::exit(1);
     }
 
-    let mut transcriber = jisuno_asr::transcribe::load(model)?;
+    let mut transcriber = jisuno_asr::transcribe::load_session(model, &LoadOptions::default())?;
     protocol::ready();
 
     let cmds = spawn_stdin_reader();
@@ -76,7 +76,7 @@ enum Signal {
 /// `FINAL` at the end, reacting to CANCEL/SHUTDOWN throughout. One capture at
 /// a time; the mic is opened here and closed before returning.
 fn listen(
-    transcriber: &mut dyn Transcriber,
+    transcriber: &mut dyn AsrSession,
     silence_ms: u64,
     partial_ms: u64,
     cmds: &Receiver<Ctrl>,
@@ -166,18 +166,10 @@ fn listen(
     Ok(Signal::Continue)
 }
 
-/// Run the transcriber over `pcm` and collect its streamed word segments into
-/// one space-joined string — the form both `PARTIAL` and `FINAL` want.
-fn transcribe_to_string(transcriber: &mut dyn Transcriber, pcm: &[f32]) -> anyhow::Result<String> {
-    let mut text = String::new();
-    let mut push = |seg: &str| {
-        if !text.is_empty() {
-            text.push(' ');
-        }
-        text.push_str(seg);
-    };
-    transcriber.transcribe(pcm, &mut push)?;
-    Ok(text)
+/// Run the session over `pcm` and return the hypothesis text — the form both
+/// `PARTIAL` and `FINAL` want.
+fn transcribe_to_string(transcriber: &mut dyn AsrSession, pcm: &[f32]) -> anyhow::Result<String> {
+    Ok(transcriber.transcribe(pcm, &mut |_: &str| {})?.text)
 }
 
 /// Read newline-delimited commands from stdin on a background thread and

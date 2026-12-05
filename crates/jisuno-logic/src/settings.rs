@@ -18,6 +18,9 @@ use crate::embedded;
 const DICTATION_LIMIT_S: RangeInclusive<u32> = 10..=600;
 const HANDS_FREE_SILENCE_MS: RangeInclusive<u32> = 200..=5000;
 
+/// Chunk sizes the cache-aware Nemotron model supports (`model_latency_ms`).
+pub const MODEL_LATENCIES_MS: &[u32] = &[80, 160, 560, 1120];
+
 /// Bounds the symlink chain followed for a dangling link, as the kernel does.
 const MAX_SYMLINK_HOPS: usize = 40;
 
@@ -28,12 +31,14 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const KNOWN_KEYS: &[&str] = &[
     "$schema",
     "model",
+    "model_latency_ms",
     "model_load",
     "unload_after_idle_min",
     "input_device",
     "dictation_limit_s",
     "hands_free_silence_ms",
     "partials",
+    "hud_confidence",
     "insert",
     "insert_type_apps",
     "restore_clipboard",
@@ -49,12 +54,16 @@ pub struct Settings {
     #[serde(rename = "$schema")]
     pub schema: String,
     pub model: Model,
+    /// Streaming latency for a cache-aware model, in ms. `None` is the model
+    /// default. Ignored by Parakeet.
+    pub model_latency_ms: Option<u32>,
     pub model_load: ModelLoad,
     pub unload_after_idle_min: u32,
     pub input_device: String,
     pub dictation_limit_s: u32,
     pub hands_free_silence_ms: u32,
     pub partials: bool,
+    pub hud_confidence: bool,
     pub insert: Insert,
     pub insert_type_apps: Vec<String>,
     pub restore_clipboard: bool,
@@ -70,6 +79,9 @@ pub enum Model {
     ParakeetV3Int8,
     #[serde(rename = "parakeet-tdt-0.6b-v2-int8")]
     ParakeetV2Int8,
+    /// Cache-aware streaming, English. Latency from `model_latency_ms`.
+    #[serde(rename = "nemotron-speech-streaming-en-0.6b-int8")]
+    NemotronStreamingEnInt8,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,8 +95,9 @@ pub enum ModelLoad {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Insert {
-    #[default]
+    #[cfg_attr(not(target_os = "linux"), default)]
     Paste,
+    #[cfg_attr(target_os = "linux", default)]
     Type,
 }
 
@@ -102,12 +115,14 @@ impl Default for Settings {
         Self {
             schema: "./schemas/settings.schema.json".to_string(),
             model: Model::default(),
+            model_latency_ms: None,
             model_load: ModelLoad::default(),
             unload_after_idle_min: 10,
             input_device: "system".to_string(),
             dictation_limit_s: 120,
             hands_free_silence_ms: 500,
             partials: true,
+            hud_confidence: true,
             insert: Insert::default(),
             insert_type_apps: Vec::new(),
             restore_clipboard: true,
@@ -168,6 +183,18 @@ impl Settings {
             Diagnostic::new(line, message)
         })?;
 
+        if let Some(ms) = settings.model_latency_ms {
+            if !MODEL_LATENCIES_MS.contains(&ms) {
+                let valid: Vec<String> = MODEL_LATENCIES_MS.iter().map(u32::to_string).collect();
+                return Err(Diagnostic::new(
+                    key_line(text, "model_latency_ms"),
+                    format!(
+                        "\"model_latency_ms\" must be one of {} (or null for the model default)",
+                        valid.join(", ")
+                    ),
+                ));
+            }
+        }
         check_range(
             text,
             "dictation_limit_s",
@@ -283,7 +310,7 @@ pub fn embedded_settings_files() -> [EmbeddedFile; 2] {
     [
         EmbeddedFile {
             name: "settings.json",
-            contents: embedded::SETTINGS_DEFAULTS,
+            contents: embedded::settings_defaults(),
         },
         EmbeddedFile {
             name: "schemas/settings.schema.json",
@@ -523,13 +550,22 @@ mod tests {
 
     #[test]
     fn defaults_match_defaults_file() {
-        let file: Settings =
-            serde_json::from_str(include_str!("../defaults/settings.json")).unwrap();
+        // The embedded file is platform-specific (Linux defaults insert by typing).
+        let text = crate::embedded::settings_defaults();
+        let file: Settings = serde_json::from_str(text).unwrap();
         assert_eq!(file, Settings::default());
-        assert_eq!(
-            Settings::parse(include_str!("../defaults/settings.json")).unwrap(),
-            Settings::default()
-        );
+        assert_eq!(Settings::parse(text).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn hud_confidence_defaults_on_and_parses() {
+        assert!(Settings::default().hud_confidence);
+        assert!(Settings::parse("{}").unwrap().hud_confidence);
+        let off = Settings::parse("{\"hud_confidence\": false}").unwrap();
+        assert!(!off.hud_confidence);
+        let bad = parse_err("{\n  \"hud_confidence\": \"yes\"\n}");
+        assert_eq!(bad.line, 2);
+        assert!(bad.message.starts_with("\"hud_confidence\": "), "{bad}");
     }
 
     #[test]
@@ -553,6 +589,55 @@ mod tests {
         assert_eq!(settings.hud, Hud::Cursor);
         assert_eq!(settings.insert_type_apps.len(), 2);
         assert_eq!(settings.dictation_limit_s, 120);
+    }
+
+    #[test]
+    fn nemotron_model_and_latency_parse() {
+        let text = "{\n  \"model\": \"nemotron-speech-streaming-en-0.6b-int8\",\n  \"model_latency_ms\": 160\n}";
+        let settings = Settings::parse(text).unwrap();
+        assert_eq!(settings.model, Model::NemotronStreamingEnInt8);
+        assert_eq!(settings.model_latency_ms, Some(160));
+    }
+
+    #[test]
+    fn latency_defaults_to_model_default_and_accepts_null() {
+        assert_eq!(Settings::default().model_latency_ms, None);
+        assert_eq!(
+            Settings::parse("{\"model_latency_ms\": null}")
+                .unwrap()
+                .model_latency_ms,
+            None
+        );
+        assert_eq!(
+            Settings::parse("{\"model_latency_ms\": 1120}")
+                .unwrap()
+                .model_latency_ms,
+            Some(1120)
+        );
+    }
+
+    #[test]
+    fn latency_must_be_a_supported_chunk_size() {
+        for ms in [80, 160, 560, 1120] {
+            assert!(Settings::parse(&format!("{{\"model_latency_ms\": {ms}}}")).is_ok());
+        }
+        let text = "{\n  \"model\": \"nemotron-speech-streaming-en-0.6b-int8\",\n  \"model_latency_ms\": 300\n}";
+        let diagnostic = parse_err(text);
+        assert_eq!(diagnostic.line, 3);
+        assert_eq!(
+            diagnostic.message,
+            "\"model_latency_ms\" must be one of 80, 160, 560, 1120 (or null for the model default)"
+        );
+    }
+
+    #[test]
+    fn latency_is_ignored_for_parakeet() {
+        // Accepted (a valid chunk size) and carried, but the model takes no latency.
+        let settings =
+            Settings::parse("{\"model\": \"parakeet-tdt-0.6b-v3-int8\", \"model_latency_ms\": 80}")
+                .unwrap();
+        assert_eq!(settings.model, Model::ParakeetV3Int8);
+        assert_eq!(settings.model_latency_ms, Some(80));
     }
 
     #[test]
@@ -721,7 +806,7 @@ mod tests {
         assert_eq!(written.len(), 2);
         assert_eq!(
             fs::read_to_string(dir.settings_path()).unwrap(),
-            include_str!("../defaults/settings.json")
+            crate::embedded::settings_defaults()
         );
         assert_eq!(
             fs::read_to_string(dir.schemas_dir().join("settings.schema.json")).unwrap(),

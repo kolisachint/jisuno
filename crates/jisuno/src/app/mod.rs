@@ -41,8 +41,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use gpui::{ActivationPolicy, App, AsyncApp};
-use jisuno_asr::setup::Model as AsrModel;
+use gpui::{ActivationPolicy, App, AsyncApp, QuitMode};
 use jisuno_logic::embedded;
 use jisuno_logic::hold::{CapturedKey, HoldKind, HoldMachine, Timing};
 use jisuno_logic::keybindings::{self, Command, Key, Keybindings};
@@ -55,8 +54,8 @@ use jisuno_platform::{
 use jisuno_ui::hud_model::HudState as UiHud;
 
 use crate::app::config::{mark_tap_down, read_file, stamp};
-use crate::app::model::{model_id, ModelState};
-use crate::app::state::{AppState, Holder, TICK_MS};
+use crate::app::model::{latency_of, model_id_part, model_ready, model_ref, ModelState};
+use crate::app::state::{AppState, Holder, LEVEL_HISTORY, TICK_MS};
 use crate::app::worker::worker_main;
 
 /// Launch options for the menu bar app.
@@ -285,13 +284,20 @@ pub fn run(opts: AppOptions) {
             let _ = permissions::request_input_monitoring();
             if permissions::input_monitoring() != PermissionState::Granted {
                 stamp(start, "input monitoring: not granted");
-                missing.push((
-                    Pane::InputMonitoring,
-                    UiHud::ConfigError {
-                        location: "permissions".to_string(),
-                        message: "Input Monitoring is off · open System Settings".to_string(),
-                    },
-                ));
+                if hotkeys_notice_applies() {
+                    missing.push((
+                        Pane::InputMonitoring,
+                        UiHud::ConfigError {
+                            location: "permissions".to_string(),
+                            message: hotkeys_missing_message().to_string(),
+                        },
+                    ));
+                } else {
+                    stamp(
+                        start,
+                        "hotkeys: not Hyprland, binds not checked (no startup notice)",
+                    );
+                }
             }
         }
         PermissionState::Granted => {}
@@ -310,7 +316,8 @@ pub fn run(opts: AppOptions) {
     std::thread::spawn(move || worker_main(worker_rx, worker_tx));
 
     let socket_snapshot = Arc::new(Mutex::new(socket::SocketSnapshot {
-        model: model_id(&settings_holder.current),
+        model: model_id_part(&model_ref(&settings_holder.current)).to_string(),
+        latency_ms: latency_of(&model_ref(&settings_holder.current)),
         state: "unloaded".to_string(),
         rss_mb: None,
         busy: false,
@@ -337,6 +344,10 @@ pub fn run(opts: AppOptions) {
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.set_activation_policy(ActivationPolicy::Accessory);
+        // The app lives on its status item and tick, not on windows: quitting
+        // when the last window closes (GPUI's Linux default) would end it
+        // after the first HUD. macOS already defaults to explicit quit.
+        cx.set_quit_mode(QuitMode::Explicit);
         if let Err(e) = jisuno_ui::hud_view::load_system_fonts(cx) {
             stamp(start, &format!("system fonts: {e:#}"));
         }
@@ -367,6 +378,7 @@ pub fn run(opts: AppOptions) {
         let machine_w = Arc::clone(&machine);
         let tap_capture = Arc::new(AtomicBool::new(false));
         let tap_capture_w = Arc::clone(&tap_capture);
+        let pause_chords = pause_chords_for(&bindings_holder.current);
         let should_capture: ShouldCapture = Arc::new(move |captured: Captured| {
             if tap_capture_w.load(Ordering::SeqCst) {
                 return true;
@@ -375,11 +387,24 @@ pub fn run(opts: AppOptions) {
             match captured {
                 Captured::Escape => machine.captures(CapturedKey::Escape),
                 Captured::Return => machine.captures(CapturedKey::Return),
-                Captured::Chord(_) => true,
+                Captured::Chord(key) => {
+                    !pause_chords.contains(&key) || machine.captures(CapturedKey::Pause)
+                }
             }
         });
-        let (tap, tap_rx) = match KeyTap::start(tap_config, should_capture) {
+        let tap_started = if cfg!(target_os = "linux") {
+            // Wayland has no global key tap: Hyprland binds run `jisuno ctl`,
+            // which reaches the app over the control socket.
+            Err(anyhow::anyhow!("hotkeys come from Hyprland binds on Linux"))
+        } else {
+            KeyTap::start(tap_config, should_capture)
+        };
+        let (tap, tap_rx) = match tap_started {
             Ok((tap, rx)) => (Some(tap), Some(rx)),
+            Err(e) if cfg!(target_os = "linux") => {
+                stamp(start, &format!("no event tap: {e:#}"));
+                (None, None)
+            }
             Err(e) => {
                 stamp(start, &format!("event tap failed: {e:#}"));
                 if opts.debug_wav.is_none() && opts.debug_hold_ms.is_none() {
@@ -394,6 +419,7 @@ pub fn run(opts: AppOptions) {
 
         let settings = settings_holder.current.clone();
         let (popover_tx, popover_rx) = mpsc::channel();
+        let (hud_intent_tx, hud_intent_rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
         let (settings_tx, settings_rx) = mpsc::channel();
         let (welcome_tx, welcome_rx) = mpsc::channel();
@@ -419,12 +445,10 @@ pub fn run(opts: AppOptions) {
             show_latency: theme_holder.current.show_latency,
             handsfree_armed: false,
             perm_granted: [true, true, true],
-            model_present: AsrModel::parse(&model_id(&settings))
-                .map(|m| m.is_ready())
-                .unwrap_or(false),
+            model_present: model_ready(&model_ref(&settings)),
             model_state: ModelState::Unloaded,
             model_gen: 0,
-            model_name: model_id(&settings),
+            model_name: model_ref(&settings),
             stream: None,
             stream_seq: 0,
             stream_begun: false,
@@ -444,6 +468,14 @@ pub fn run(opts: AppOptions) {
             from_worker,
             tap_rx,
             tap,
+            injected_keys: VecDeque::new(),
+            capture_paused: false,
+            level_history: VecDeque::with_capacity(LEVEL_HISTORY),
+            level_history_at: Instant::now(),
+            hud_intent_tx,
+            hud_intent_rx,
+            session_binds: Vec::new(),
+            hyprctl_warned: false,
             menu_rx,
             debug_open: opts.debug_open.or(first_run.then_some(DebugOpen::Welcome)),
             welcome_win: None,
@@ -531,6 +563,34 @@ pub fn run(opts: AppOptions) {
     }
 }
 
+/// Whether missing hotkeys get the startup notice. Linux can only check the
+/// Hyprland binds, so without Hyprland (`HYPRLAND_INSTANCE_SIGNATURE` unset)
+/// the check says nothing useful and the startup logs once instead.
+fn hotkeys_notice_applies() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+}
+
+/// The startup HUD line when hotkeys are not wired: macOS needs Input
+/// Monitoring, Linux needs the Hyprland binds written.
+fn hotkeys_missing_message() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "Hotkeys are not set up · run jisuno setup hyprland"
+    } else {
+        "Input Monitoring is off · open System Settings"
+    }
+}
+
+/// The `voice.pause` chords. The tap reports them always but swallows them
+/// only in a hands-free session, so ⌃⌥P reaches other apps otherwise.
+pub(crate) fn pause_chords_for(bindings: &Keybindings) -> Vec<Key> {
+    bindings
+        .bindings
+        .iter()
+        .filter(|b| !b.hold && matches!(b.command, Command::Pause))
+        .map(|b| b.key.clone())
+        .collect()
+}
+
 pub(crate) fn tap_config_for(bindings: &Keybindings, capturing: bool) -> TapConfig {
     let mut holds = Vec::new();
     let mut chords = Vec::new();
@@ -539,7 +599,9 @@ pub(crate) fn tap_config_for(bindings: &Keybindings, capturing: bool) -> TapConf
             if let Key::Hold(side) = binding.key {
                 holds.push(RightKey::from(side));
             }
-        } else if binding.when.is_none() {
+        } else if binding.when.is_none() || matches!(binding.command, Command::Pause) {
+            // The pause chord is `when: listening` by default, but it must
+            // reach the tap during a session: `on_chord` routes it.
             if let Key::Chord { .. } = binding.key {
                 chords.push(binding.key.clone());
             }
@@ -612,4 +674,26 @@ pub(crate) fn hold_kind_for(bindings: &Keybindings, key: RightKey) -> Option<Hol
             Command::VoiceCommand => Some(HoldKind::Command),
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pause_chords_for, tap_config_for};
+    use jisuno_logic::embedded;
+    use jisuno_logic::keybindings::{self, Command};
+
+    /// The default pause chord is `when: listening`, yet the tap must report
+    /// it (the global chord filter skips listening-only bindings otherwise).
+    #[test]
+    fn tap_reports_listening_only_pause_chord() {
+        let bindings = keybindings::parse(embedded::KEYBINDINGS_DEFAULTS).expect("defaults parse");
+        let pause = bindings
+            .bindings
+            .iter()
+            .find(|b| b.command == Command::Pause)
+            .map(|b| b.key.clone())
+            .expect("default bindings include voice.pause");
+        assert!(tap_config_for(&bindings, false).chords.contains(&pause));
+        assert_eq!(pause_chords_for(&bindings), vec![pause]);
+    }
 }

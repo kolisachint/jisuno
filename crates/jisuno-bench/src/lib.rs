@@ -12,7 +12,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use serde::Serialize;
+use jisuno_asr::transcribe::{AsrSession, LoadOptions};
+use serde::{Deserialize, Serialize};
 
 /// Sample rate every backend consumes.
 const SAMPLE_RATE: u32 = 16_000;
@@ -46,6 +47,14 @@ pub struct BenchConfig {
     /// Streaming (pause, min-speech, max-segment) in seconds. Defaults to
     /// [`jisuno_asr::transcribe::StreamConfig::default`] when `None`.
     pub stream_config: Option<(f32, f32, f32)>,
+    /// Cache-aware chunk latency in ms (Nemotron). `None` = model default;
+    /// ignored by the pause-split Parakeet models.
+    pub latency_ms: Option<u32>,
+    /// Stream at real time: sleep one push length before each push, record
+    /// the audio time of the first partial, and time `finish()` after the
+    /// paced pushes (the key-up wait). Implies `streaming`. The 15 s
+    /// streaming clip is skipped.
+    pub paced: bool,
 }
 
 impl Default for BenchConfig {
@@ -60,12 +69,14 @@ impl Default for BenchConfig {
             streaming: false,
             stream_push_ms: 100,
             stream_config: None,
+            latency_ms: None,
+            paced: false,
         }
     }
 }
 
 /// Median / p90 / min / max / mean over timed samples, in milliseconds.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Stats {
     pub n: usize,
     pub min_ms: f64,
@@ -120,7 +131,7 @@ pub fn normalize_words(text: &str) -> Vec<String> {
 }
 
 /// Word-level Levenshtein result between a reference and a hypothesis.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WerScore {
     /// `errors / ref_words`, or 0/1 for the empty-reference edge cases.
     pub wer: f64,
@@ -229,8 +240,38 @@ fn mach_resident_bytes() -> Option<u64> {
     }
 }
 
+/// Peak resident set size of this process so far, in bytes: the VmHWM line
+/// on Linux, `ru_maxrss` on macOS. `None` where unmeasurable.
+pub fn rss_peak_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        let ret = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+        if ret == 0 {
+            Some(usage.ru_maxrss as u64)
+        } else {
+            None
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmHWM:") {
+                let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+                return Some(kb * 1024);
+            }
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
 /// Machine description for the JSON artifact (CI stores it, §6.1).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MachineInfo {
     pub os: String,
     pub arch: String,
@@ -304,7 +345,7 @@ pub fn machine_info() -> MachineInfo {
 }
 
 /// One decoded fixture pair.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WerCase {
     pub name: String,
     pub wer: f64,
@@ -315,16 +356,19 @@ pub struct WerCase {
 }
 
 /// RSS before load, with the model warm, and after dropping it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryNumbers {
     pub rss_before_bytes: Option<u64>,
     pub rss_warm_bytes: Option<u64>,
     pub rss_unloaded_bytes: Option<u64>,
+    /// Process high-water mark RSS when the report was built. Includes any
+    /// cold-load transients of the same process.
+    pub rss_peak_bytes: Option<u64>,
 }
 
 /// A §6 target verdict for one table row. `passed` is `None` for rows with
 /// no target (informational only).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Check {
     pub name: String,
     pub target: String,
@@ -332,7 +376,7 @@ pub struct Check {
 }
 
 /// Everything [`run`] measured, serializable as the CI JSON artifact.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchReport {
     pub model: String,
     pub machine: MachineInfo,
@@ -340,6 +384,13 @@ pub struct BenchReport {
     pub warmup: usize,
     pub audio_source: String,
     pub synthetic_audio: bool,
+    /// Cache-aware latency this run used (`None` for Parakeet).
+    pub latency_ms: Option<u32>,
+    /// Whether streaming was measured at real time (`--paced`).
+    pub paced: bool,
+    /// Per paced run: audio seconds pushed when the first non-empty partial
+    /// appeared (`None` when no partial appeared before `finish`).
+    pub first_partial_audio_s: Vec<Option<f64>>,
     pub cold_load_ms: Option<Stats>,
     pub cold_load_note: String,
     pub decode_2s_ms: Option<Stats>,
@@ -564,16 +615,16 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     let mut cold_samples = Vec::with_capacity(runs);
     for _ in 0..runs {
         let start = Instant::now();
-        let transcriber =
-            jisuno_asr::transcribe::load(model).context("loading transcriber (cold load)")?;
+        let session =
+            load_session(model, config.latency_ms).context("loading session (cold load)")?;
         cold_samples.push(start.elapsed().as_secs_f64() * 1000.0);
-        drop(transcriber);
+        drop(session);
     }
     let cold_load_ms = summarize(cold_samples);
 
-    // Keep one warm transcriber for the decode measurements.
+    // Keep one warm session for the decode measurements.
     let mut transcriber =
-        jisuno_asr::transcribe::load(model).context("loading transcriber (warm)")?;
+        load_session(model, config.latency_ms).context("loading session (warm)")?;
     let rss_warm = rss_bytes();
 
     // b. Clips: slice or loop a fixture WAV; fall back to synthetic noise.
@@ -613,7 +664,7 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     // f. Streaming path (opt-in): sequential session, so peak RSS stays one
     // model. Informational only: the checks below carry `passed: None` and
     // never affect `gate_failed`.
-    let streaming = if config.streaming {
+    let streaming = if config.streaming || config.paced {
         Some(measure_streaming(config, &clip_5s, &clip_15s)?)
     } else {
         None
@@ -698,6 +749,10 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
         ]);
     }
 
+    let first_partial = streaming
+        .as_ref()
+        .map(|s| s.first_partial_audio_s.clone())
+        .unwrap_or_default();
     let (
         stream_push,
         stream_f5,
@@ -730,6 +785,9 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     Ok(BenchReport {
         model: model.id().to_string(),
         machine: machine_info(),
+        latency_ms: config.latency_ms,
+        paced: config.paced,
+        first_partial_audio_s: first_partial,
         runs,
         warmup: config.warmup,
         audio_source,
@@ -754,6 +812,7 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
             rss_before_bytes: rss_before,
             rss_warm_bytes: rss_warm,
             rss_unloaded_bytes: rss_unloaded,
+            rss_peak_bytes: rss_peak_bytes(),
         },
         wer_cases,
         wer_mean,
@@ -769,17 +828,31 @@ pub fn run(config: &BenchConfig) -> anyhow::Result<BenchReport> {
     })
 }
 
-/// Decode `pcm` the way `serve.rs` builds a FINAL: stream segments, join
-/// with spaces, trim. Returns the text and the elapsed milliseconds.
+/// Load the bench session for `model` at `latency_ms` (model default when
+/// `None`). Never downloads.
+fn load_session(
+    model: jisuno_asr::setup::Model,
+    latency_ms: Option<u32>,
+) -> anyhow::Result<Box<dyn AsrSession>> {
+    jisuno_asr::transcribe::load_session(
+        model,
+        &LoadOptions {
+            latency_ms,
+            ..Default::default()
+        },
+    )
+}
+
+/// Decode `pcm` the way `serve.rs` builds a FINAL: the session's hypothesis
+/// text (words joined with spaces, trimmed). Returns the text and the
+/// elapsed milliseconds.
 fn decode_to_string(
-    transcriber: &mut dyn jisuno_asr::transcribe::Transcriber,
+    transcriber: &mut dyn AsrSession,
     pcm: &[f32],
 ) -> anyhow::Result<(String, f64)> {
     let start = Instant::now();
-    let mut parts: Vec<String> = Vec::new();
-    transcriber.transcribe(pcm, &mut |seg: &str| parts.push(seg.to_string()))?;
-    let text = parts.join(" ").trim().to_string();
-    Ok((text, start.elapsed().as_secs_f64() * 1000.0))
+    let hyp = transcriber.transcribe(pcm, &mut |_: &str| {})?;
+    Ok((hyp.text, start.elapsed().as_secs_f64() * 1000.0))
 }
 
 /// First sorted `*.wav` in `fixtures_dir`, loaded as 16 kHz mono; otherwise
@@ -889,7 +962,7 @@ fn fixture_pairs(config: &BenchConfig) -> anyhow::Result<Vec<(String, PathBuf)>>
 /// Decode every `name.wav` with a sibling `name.txt` and score WER.
 fn measure_wer(
     config: &BenchConfig,
-    transcriber: &mut dyn jisuno_asr::transcribe::Transcriber,
+    transcriber: &mut dyn AsrSession,
 ) -> anyhow::Result<(Vec<WerCase>, Option<f64>, String)> {
     if config.fixtures_dir.is_none() {
         return Ok((
@@ -943,33 +1016,68 @@ struct StreamingResults {
     wer_cases: Vec<WerCase>,
     wer_note: String,
     note: String,
+    first_partial_audio_s: Vec<Option<f64>>,
 }
 
-/// Feed `pcm` to `session` in `push_samples` pieces with no sleeping,
-/// timing each push, then time `finish()`. Returns the transcript, the
-/// per-push costs, and the finish cost.
+/// One streaming utterance.
+struct StreamRun {
+    text: String,
+    /// Compute cost of each `push`, in ms (sleeps excluded).
+    pushes: Vec<f64>,
+    /// Cost of `finish()`, in ms.
+    finish_ms: f64,
+    /// Paced runs only: audio seconds pushed when the first non-empty partial
+    /// appeared.
+    first_partial_audio_s: Option<f64>,
+}
+
+/// Feed `pcm` to `session` in `push_samples` pieces, timing each push, then
+/// time `finish()`. Starts a new utterance first. When `paced`, each piece
+/// is preceded by a sleep of its audio length, so the audio clock follows
+/// the wall clock, and `partial()` is polled after every push.
 fn stream_decode_timed(
-    session: &mut dyn jisuno_asr::transcribe::StreamingTranscriber,
+    session: &mut dyn AsrSession,
     pcm: &[f32],
     push_samples: usize,
-) -> anyhow::Result<(String, Vec<f64>, f64)> {
-    use std::time::Instant;
+    paced: bool,
+) -> anyhow::Result<StreamRun> {
+    use std::time::Duration;
+    session.begin();
+    let piece = push_samples.max(1);
+    let piece_len = Duration::from_secs_f64(piece as f64 / SAMPLE_RATE as f64);
     let mut pushes = Vec::new();
-    for chunk in pcm.chunks(push_samples.max(1)) {
+    let mut pushed = 0usize;
+    let mut first_partial = None;
+    for chunk in pcm.chunks(piece) {
+        if paced {
+            std::thread::sleep(piece_len);
+        }
         let t0 = Instant::now();
         session.push(chunk)?;
         pushes.push(t0.elapsed().as_secs_f64() * 1000.0);
+        pushed += chunk.len();
+        if paced && first_partial.is_none() && session.partial().is_some_and(|h| !h.text.is_empty())
+        {
+            first_partial = Some(pushed as f64 / SAMPLE_RATE as f64);
+        }
     }
     let t0 = Instant::now();
-    let text = session.finish()?;
+    let text = session.finish()?.text;
     let finish_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    Ok((text, pushes, finish_ms))
+    Ok(StreamRun {
+        text,
+        pushes,
+        finish_ms,
+        first_partial_audio_s: first_partial,
+    })
 }
 
 /// Measure the streaming path: per-push compute over the 5 s and 15 s clips
 /// (no sleeping between pushes), `finish()` latency, and WER over the same
-/// fixture pairs as [`measure_wer`]. Loads its own session so peak RSS stays
-/// one model; callers must drop the full-clip transcriber first.
+/// fixture pairs as [`measure_wer`]. In paced mode the 5 s clip is streamed
+/// at real time, the 15 s clip is skipped, and WER is streamed at real time
+/// too. Loads its own session so peak RSS stays one model; callers must drop
+/// the full-clip transcriber first.
 fn measure_streaming(
     config: &BenchConfig,
     clip_5s: &[f32],
@@ -985,41 +1093,48 @@ fn measure_streaming(
         },
         None => StreamConfig::default(),
     };
+    let paced = config.paced;
     let push_samples = (config.stream_push_ms as usize * SAMPLE_RATE as usize / 1000).max(1);
     let model = jisuno_asr::setup::Model::parse(&config.model)?;
-    let mut session = jisuno_asr::transcribe::load_streaming_with_config(model, stream_config)?;
+    let mut session = jisuno_asr::transcribe::load_session(
+        model,
+        &LoadOptions {
+            latency_ms: config.latency_ms,
+            stream: stream_config,
+        },
+    )?;
 
     // Warm-up: one full pass so ORT arenas and threads are hot, matching the
     // full-clip warmup discipline.
     for _ in 0..config.warmup.max(1) {
-        session.reset();
-        let _ = stream_decode_timed(&mut *session, clip_5s, push_samples)?;
+        let _ = stream_decode_timed(&mut *session, clip_5s, push_samples, paced)?;
     }
 
     let mut push_costs = Vec::new();
     let mut finish_5s = Vec::new();
+    let mut first_partial = Vec::new();
     for _ in 0..config.runs.max(1) {
-        session.reset();
-        let (_, pushes, finish_ms) = stream_decode_timed(&mut *session, clip_5s, push_samples)?;
-        push_costs.extend(pushes);
-        finish_5s.push(finish_ms);
+        let run = stream_decode_timed(&mut *session, clip_5s, push_samples, paced)?;
+        push_costs.extend(run.pushes);
+        finish_5s.push(run.finish_ms);
+        first_partial.push(run.first_partial_audio_s);
     }
     let mut finish_15s = Vec::new();
-    for _ in 0..config.runs.max(1) {
-        session.reset();
-        let (_, pushes, finish_ms) = stream_decode_timed(&mut *session, clip_15s, push_samples)?;
-        push_costs.extend(pushes);
-        finish_15s.push(finish_ms);
+    if !paced {
+        for _ in 0..config.runs.max(1) {
+            let run = stream_decode_timed(&mut *session, clip_15s, push_samples, false)?;
+            push_costs.extend(run.pushes);
+            finish_15s.push(run.finish_ms);
+        }
     }
 
-    // Streaming WER over the same pairs, one fresh session state per fixture.
+    // Streaming WER over the same pairs, one fresh utterance per fixture.
     let mut cases = Vec::new();
     for (name, wav) in fixture_pairs(config)? {
         let txt = wav.with_extension("txt");
         let reference = std::fs::read_to_string(&txt)?;
         let pcm = jisuno_audio::audio::load_wav_16k_mono(&wav)?;
-        session.reset();
-        let (hypothesis, _, _) = stream_decode_timed(&mut *session, &pcm, push_samples)?;
+        let hypothesis = stream_decode_timed(&mut *session, &pcm, push_samples, paced)?.text;
         let score = wer(&reference, &hypothesis);
         cases.push(WerCase {
             name,
@@ -1038,8 +1153,9 @@ fn measure_streaming(
         Some(cases.iter().map(|c| c.wer).sum::<f64>() / cases.len() as f64)
     };
     let wer_note = format!(
-        "streaming pushes of {} ms, {} pair(s) decoded.",
+        "streaming pushes of {} ms{}, {} pair(s) decoded.",
         config.stream_push_ms,
+        if paced { " at real time" } else { "" },
         cases.len()
     );
     let push_stats = summarize(push_costs);
@@ -1051,11 +1167,12 @@ fn measure_streaming(
         None => ("n/a".to_string(), "n/a".to_string()),
     };
     let note = format!(
-        "pause-split (pause, min-speech, max-seg) = ({:.2}, {:.2}, {:.2}) s, push {} ms; push avg {push_avg}, max {push_max} over {} pushes.",
+        "pause-split (pause, min-speech, max-seg) = ({:.2}, {:.2}, {:.2}) s, push {} ms{}; push avg {push_avg}, max {push_max} over {} pushes.",
         stream_config.pause_secs,
         stream_config.min_speech_secs,
         stream_config.max_segment_secs,
         config.stream_push_ms,
+        if paced { " paced" } else { "" },
         push_stats.as_ref().map(|s| s.n).unwrap_or(0),
     );
     Ok(StreamingResults {
@@ -1066,7 +1183,181 @@ fn measure_streaming(
         wer_cases: cases,
         wer_note,
         note,
+        first_partial_audio_s: first_partial,
     })
+}
+
+/// The configurations `--compare` runs, in table order: model id and the
+/// cache-aware chunk latency (`None` for the pause-split Parakeet models,
+/// which have no latency setting).
+pub const COMPARE_CONFIGS: [(&str, Option<u32>); 6] = [
+    ("parakeet-tdt-0.6b-v3-int8", None),
+    ("parakeet-tdt-0.6b-v2-int8", None),
+    ("nemotron-speech-streaming-en-0.6b-int8", Some(80)),
+    ("nemotron-speech-streaming-en-0.6b-int8", Some(160)),
+    ("nemotron-speech-streaming-en-0.6b-int8", Some(560)),
+    ("nemotron-speech-streaming-en-0.6b-int8", Some(1120)),
+];
+
+/// `--compare` output: one full report per [`COMPARE_CONFIGS`] entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompareReport {
+    pub machine: MachineInfo,
+    pub runs: usize,
+    pub warmup: usize,
+    pub fixtures_dir: Option<String>,
+    pub configs: Vec<BenchReport>,
+}
+
+/// Run every [`COMPARE_CONFIGS`] entry, one after another. Each one is a child
+/// process (`current_exe`, `--paced --json`), so peak RSS is per
+/// configuration and one model is in memory at a time. The children are the
+/// same binary, so this is for `jisuno-bench`, not the `jisuno` CLI.
+pub fn run_compare(config: &BenchConfig) -> anyhow::Result<CompareReport> {
+    use anyhow::{ensure, Context};
+    let fixtures = config
+        .fixtures_dir
+        .as_ref()
+        .context("--compare needs --fixtures-dir (WER and the clips come from it)")?;
+    let exe = std::env::current_exe().context("locating the bench binary")?;
+    let mut configs = Vec::with_capacity(COMPARE_CONFIGS.len());
+    for (model, latency) in COMPARE_CONFIGS {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--model")
+            .arg(model)
+            .arg("--fixtures-dir")
+            .arg(fixtures)
+            .arg("--runs")
+            .arg(config.runs.to_string())
+            .arg("--warmup")
+            .arg(config.warmup.to_string())
+            .arg("--stream-push-ms")
+            .arg(config.stream_push_ms.to_string())
+            .arg("--paced")
+            .arg("--json");
+        if let Some(ms) = latency {
+            cmd.arg("--latency-ms").arg(ms.to_string());
+        }
+        let out = cmd
+            .output()
+            .with_context(|| format!("starting the bench for {model}"))?;
+        ensure!(
+            out.status.success(),
+            "bench for {model} {latency:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim_end()
+        );
+        let report: BenchReport = serde_json::from_slice(&out.stdout)
+            .with_context(|| format!("parsing the bench JSON for {model} {latency:?}"))?;
+        configs.push(report);
+    }
+    Ok(CompareReport {
+        machine: machine_info(),
+        runs: config.runs.max(1),
+        warmup: config.warmup,
+        fixtures_dir: Some(fixtures.display().to_string()),
+        configs,
+    })
+}
+
+/// Median of the `Some` values, or `None` when there are none.
+fn median_of(mut values: Vec<f64>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let n = values.len();
+    Some(if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        (values[n / 2 - 1] + values[n / 2]) / 2.0
+    })
+}
+
+/// Short row label: `parakeet-v3`, `parakeet-v2` or `nemotron <ms>ms`.
+fn compare_label(report: &BenchReport) -> String {
+    let family = if report.model.starts_with("nemotron") {
+        "nemotron".to_string()
+    } else if report.model.contains("v3") {
+        "parakeet-v3".to_string()
+    } else {
+        "parakeet-v2".to_string()
+    };
+    match report.latency_ms {
+        Some(ms) => format!("{family} {ms}ms"),
+        None => family,
+    }
+}
+
+/// Render the `--compare` table (one row per configuration).
+pub fn format_compare(report: &CompareReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "jisuno-bench --compare  {}/{}  runs={} warmup={}  streaming at real time\n",
+        report.machine.os, report.machine.arch, report.runs, report.warmup
+    ));
+    if let Some(cpu) = &report.machine.cpu_brand {
+        out.push_str(&format!("cpu: {cpu}\n"));
+    }
+    out.push_str(&format!(
+        "{:<17} {:>10} {:>16} {:>12} {:>10} {:>10} {:>10} {:>7} {:>8}\n",
+        "config",
+        "cold load",
+        "1st partial",
+        "key-up 5s",
+        "warm 5s",
+        "RSS warm",
+        "RSS peak",
+        "WER",
+        "WER str"
+    ));
+    for c in &report.configs {
+        let med = |s: &Option<Stats>| {
+            s.as_ref()
+                .map(|v| format!("{:.1} ms", v.median_ms))
+                .unwrap_or_else(|| "n/a".to_string())
+        };
+        let partial = {
+            let got: Vec<f64> = c.first_partial_audio_s.iter().flatten().copied().collect();
+            match median_of(got.clone()) {
+                Some(m) => format!("{m:.2} s ({}/{})", got.len(), c.first_partial_audio_s.len()),
+                None => "none".to_string(),
+            }
+        };
+        let wer_cell =
+            |v: Option<f64>| v.map(|w| format!("{w:.3}")).unwrap_or_else(|| "n/a".into());
+        out.push_str(&format!(
+            "{:<17} {:>10} {:>16} {:>12} {:>10} {:>10} {:>10} {:>7} {:>8}\n",
+            compare_label(c),
+            med(&c.cold_load_ms),
+            partial,
+            med(&c.streaming_finish_5s_ms),
+            med(&c.decode_5s_ms),
+            fmt_mib(c.memory.rss_warm_bytes),
+            fmt_mib(c.memory.rss_peak_bytes),
+            wer_cell(c.wer_mean),
+            wer_cell(c.stream_wer_mean),
+        ));
+    }
+    out.push_str("notes:\n");
+    out.push_str("  * cold load: in-process, a fresh session per run; median.\n");
+    out.push_str(
+        "  * 1st partial: audio seconds pushed when the first non-empty partial appeared, \
+        5 s clip streamed at real time in 100 ms pushes; (runs with a partial / runs).\n",
+    );
+    out.push_str(
+        "  * key-up 5s: finish() after the paced pushes of the 5 s clip, median. \
+        This is the wait after releasing the key.\n",
+    );
+    out.push_str("  * warm 5s: free-running full-clip transcribe of the 5 s clip, median.\n");
+    out.push_str(
+        "  * RSS warm: VmRSS with the model loaded and decoded. RSS peak: process \
+        high-water mark, which includes the cold-load sessions of the same run.\n",
+    );
+    out.push_str(
+        "  * WER: full-clip decode mean over the fixtures. WER str: the same fixtures \
+        streamed at real time.\n",
+    );
+    out
 }
 
 #[cfg(test)]
@@ -1162,6 +1453,9 @@ mod tests {
             warmup: 1,
             audio_source: "synthetic".to_string(),
             synthetic_audio: true,
+            latency_ms: None,
+            paced: false,
+            first_partial_audio_s: Vec::new(),
             cold_load_ms: summarize(vec![10.0]),
             cold_load_note: String::new(),
             decode_2s_ms: summarize(vec![20.0]),
@@ -1176,6 +1470,7 @@ mod tests {
                 rss_before_bytes: Some(1),
                 rss_warm_bytes: Some(2),
                 rss_unloaded_bytes: Some(3),
+                rss_peak_bytes: Some(4),
             },
             wer_cases: Vec::new(),
             wer_mean: None,

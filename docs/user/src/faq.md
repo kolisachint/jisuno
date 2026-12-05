@@ -36,7 +36,10 @@ The default, Parakeet TDT 0.6B v3 int8, handles several languages and detects th
 utterance. Use v2 (English only) only if you want that model. Both are about 630 to 650 MB.
 
 **Can I use another model?**
-Not in this version. The registry has two ids: `parakeet-tdt-0.6b-v3-int8` and `parakeet-tdt-0.6b-v2-int8`.
+Yes, two more. `parakeet-tdt-0.6b-v2-int8` is the English Parakeet model. `nemotron-speech-streaming-en-0.6b-int8`
+is an English streaming model: words appear as you speak, with a chunk size you can set (`--latency-ms` on the
+command line). Until its release is published, install an export with `jisuno models import`. See
+[Models](models.md#nemotron-cache-aware-streaming).
 
 **Why is the first dictation slow?**
 The model loads on demand. Press `⌃⌥W` after login, or set `model_load` to `at_login`. See [Models](models.md).

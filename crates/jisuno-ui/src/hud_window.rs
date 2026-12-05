@@ -1,4 +1,5 @@
-//! Hosting the HUD island in its own window (macOS only).
+//! Hosting the HUD island in its own window (macOS). Linux hosts it in a
+//! layer-shell surface instead (`hud_layer`).
 //!
 //! The HUD window is a GPUI [`WindowKind::PopUp`]: on macOS that maps to a
 //! non-activating `NSPanel` at the pop-up level (above normal windows, never
@@ -13,26 +14,30 @@
 //! island height varies with partial text and notes.
 
 use gpui::{
-    prelude::*, px, size, AnyWindowHandle, App, Bounds, Point, Window, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
+    prelude::*, px, size, App, Bounds, Point, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions,
 };
 use objc2_app_kit::NSView;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::hud_view::HudView;
-use crate::{hud_model::HudState, tokens::HUD_MAX_W};
+use crate::hud_model::{HudState, KeyLabels};
+use crate::hud_view::{HudView, IntentCallback};
+use crate::tokens::{HUD_WINDOW_H, HUD_WINDOW_W};
 
-/// Fixed HUD window size in points: the island max width (§1.3) and room
-/// for the mode row plus two detail lines. The island draws top-left;
-/// transparent margins show the desktop through.
-pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_MAX_W, 190.0);
+/// Fixed HUD window size in points: the pill's max width plus room for the
+/// glow, and the row plus two lines of live text. The pill draws at the top,
+/// centred; transparent margins show the desktop through.
+pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
 
 /// Open the HUD window at `origin` (GPUI global points, e.g. from
-/// `jisuno_platform::hud_placement::hud_origin`) showing `state`.
+/// `jisuno_platform::hud_placement::hud_origin`) showing `state`. `keys`
+/// feeds the key hints; `on_intent` receives the pause/resume and stop presses.
 pub fn open_hud_window(
     cx: &mut App,
     state: HudState,
     origin: (f64, f64),
+    keys: KeyLabels,
+    on_intent: Option<IntentCallback>,
 ) -> anyhow::Result<WindowHandle<HudView>> {
     let (w, h) = HUD_WINDOW_SIZE;
     let bounds = Bounds {
@@ -59,7 +64,7 @@ pub fn open_hud_window(
         },
         |window, cx| {
             set_click_through(window);
-            cx.new(|_| HudView::new(state))
+            cx.new(|_| HudView::new(state, keys, on_intent))
         },
     )
 }
@@ -79,29 +84,5 @@ fn set_click_through(window: &Window) {
         if let Some(ns_window) = view.window() {
             ns_window.setIgnoresMouseEvents(true);
         }
-    }
-}
-
-/// Update the showing HUD window's state, if it is still open.
-pub fn update_hud_window(
-    handle: AnyWindowHandle,
-    state: HudState,
-    cx: &mut App,
-) -> anyhow::Result<()> {
-    let handle: WindowHandle<HudView> = handle
-        .downcast()
-        .ok_or_else(|| anyhow::anyhow!("HUD window changed type"))?;
-    handle.update(cx, |view, _, cx| {
-        view.set_state(state, cx);
-    })?;
-    Ok(())
-}
-
-/// Close the HUD window, if it is still open.
-pub fn close_hud_window(handle: AnyWindowHandle, cx: &mut App) {
-    if let Some(typed) = handle.downcast::<HudView>() {
-        let _ = typed.update(cx, |_, window, _| {
-            window.remove_window();
-        });
     }
 }

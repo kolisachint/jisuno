@@ -1,7 +1,7 @@
 # Install
 
-The menu bar app runs on macOS 13 or later, on Apple silicon and Intel. The `jisuno` command-line tool
-also builds on Linux.
+The menu bar app runs on macOS 13 or later, on Apple silicon and Intel. On Linux, Jisuno runs as an app
+started from Hyprland (Omarchy). See [Linux](linux.md). The `jisuno` command-line tool also builds on Linux.
 
 ## GitHub release
 

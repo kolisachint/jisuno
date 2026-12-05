@@ -10,11 +10,17 @@
 
 use jisuno_logic::voice_control::Place;
 
+#[cfg(any(target_os = "linux", test))]
+use super::geom::{self, Rect};
 use super::ResolvedWindow;
 
 /// Focus the window: activate the app, raise the matching window.
 pub(crate) fn focus_window(resolved: &ResolvedWindow) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::focus_window(resolved)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = resolved;
         Err("jisuno-platform: macOS only".to_string())
@@ -27,7 +33,11 @@ pub(crate) fn focus_window(resolved: &ResolvedWindow) -> Result<(), String> {
 
 /// Move and resize the window to `place` on the screen holding it.
 pub(crate) fn tile_window(resolved: &ResolvedWindow, place: Place) -> Result<(), String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::tile_window(resolved, place)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (resolved, place);
         Err("jisuno-platform: macOS only".to_string())
@@ -35,6 +45,94 @@ pub(crate) fn tile_window(resolved: &ResolvedWindow, place: Place) -> Result<(),
     #[cfg(target_os = "macos")]
     {
         macos::tile_window(resolved, place)
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+/// `place` inside `usable` (`x, y, w, h`, top-left origin, y down). The
+/// shared place math works bottom-left, so the y axis is flipped around
+/// it. Pure: unit-tested on all OSes.
+fn place_top_left(usable: (f64, f64, f64, f64), place: Place) -> (f64, f64, f64, f64) {
+    let (x, y, w, h) = usable;
+    let flipped = Rect {
+        x,
+        y: -(y + h),
+        w,
+        h,
+    };
+    let placed = geom::place_frame(flipped, place);
+    (placed.x, -(placed.y + placed.h), placed.w, placed.h)
+}
+
+/// Hyprland: windows are found with `hyprctl clients -j`, focused and moved
+/// by address, and tiled with pixel dispatches on the monitor's usable area.
+#[cfg(target_os = "linux")]
+pub(crate) mod linux {
+    use std::time::Duration;
+
+    use jisuno_logic::voice_control::Place;
+
+    use super::super::{app, ResolvedWindow};
+    use super::place_top_left;
+    use crate::hyprctl::{self, Client};
+
+    fn no_window(resolved: &ResolvedWindow) -> String {
+        format!("no window \"{}\"", resolved.label)
+    }
+
+    /// The matching client now, if any.
+    pub(crate) fn find_client(resolved: &ResolvedWindow) -> Option<Client> {
+        let clients = hyprctl::clients().ok()?;
+        hyprctl::find_client(&clients, &resolved.app, resolved.title.as_deref()).cloned()
+    }
+
+    /// The matching client, launching the app and polling briefly when it is
+    /// not running (workspace defs name apps that may be closed).
+    fn ensure_client(resolved: &ResolvedWindow) -> Result<Client, String> {
+        if let Some(client) = find_client(resolved) {
+            return Ok(client);
+        }
+        app::open_app(&resolved.app, None)?;
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(client) = find_client(resolved) {
+                return Ok(client);
+            }
+        }
+        Err(no_window(resolved))
+    }
+
+    pub(super) fn focus_window(resolved: &ResolvedWindow) -> Result<(), String> {
+        let client = ensure_client(resolved)?;
+        hyprctl::dispatch("focuswindow", &format!("address:{}", client.address))
+            .map_err(|error| format!("{} ({error:#})", no_window(resolved)))
+    }
+
+    pub(super) fn tile_window(resolved: &ResolvedWindow, place: Place) -> Result<(), String> {
+        let client = ensure_client(resolved)?;
+        let monitors = hyprctl::monitors().map_err(|error| format!("tile failed: {error:#}"))?;
+        let monitor = client
+            .monitor
+            .and_then(|id| monitors.iter().find(|monitor| monitor.id == id))
+            .or_else(|| hyprctl::focused_monitor(&monitors))
+            .ok_or_else(|| "tile failed: no monitor".to_string())?;
+        let (x, y, w, h) = place_top_left(monitor.usable_rect(), place);
+        let address = format!("address:{}", client.address);
+        let dispatch = |name: &str, arg: String| {
+            hyprctl::dispatch(name, &arg).map_err(|error| format!("tile failed: {error:#}"))
+        };
+        if !client.floating {
+            // Pixel moves only apply to floating windows.
+            dispatch("togglefloating", address.clone())?;
+        }
+        dispatch(
+            "resizewindowpixel",
+            format!("exact {} {},{address}", w.round() as i64, h.round() as i64),
+        )?;
+        dispatch(
+            "movewindowpixel",
+            format!("exact {} {},{address}", x.round() as i64, y.round() as i64),
+        )
     }
 }
 
@@ -208,5 +306,43 @@ pub(crate) mod macos {
             return Err("tile failed: no permission".to_string());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jisuno_logic::voice_control::Place;
+
+    use super::place_top_left;
+
+    #[test]
+    fn halves_follow_the_usable_area_top_left() {
+        // Usable area under a 40 px bar on a 2560x1440 monitor.
+        let usable = (0.0, 40.0, 2560.0, 1400.0);
+        assert_eq!(place_top_left(usable, Place::Full), usable);
+        assert_eq!(
+            place_top_left(usable, Place::LeftHalf),
+            (0.0, 40.0, 1280.0, 1400.0)
+        );
+        assert_eq!(
+            place_top_left(usable, Place::RightHalf),
+            (1280.0, 40.0, 1280.0, 1400.0)
+        );
+        assert_eq!(
+            place_top_left(usable, Place::TopHalf),
+            (0.0, 40.0, 2560.0, 700.0)
+        );
+        assert_eq!(
+            place_top_left(usable, Place::BottomHalf),
+            (0.0, 740.0, 2560.0, 700.0)
+        );
+        assert_eq!(
+            place_top_left(usable, Place::LeftTop),
+            (0.0, 40.0, 1280.0, 700.0)
+        );
+        assert_eq!(
+            place_top_left(usable, Place::RightBottom),
+            (1280.0, 740.0, 1280.0, 700.0)
+        );
     }
 }

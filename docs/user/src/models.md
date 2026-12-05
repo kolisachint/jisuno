@@ -1,7 +1,8 @@
 # Models
 
-Speech recognition runs on a local model. Jisuno uses Parakeet TDT 0.6B, in ONNX format with int8
-weights. The model weights are NVIDIA's, redistributed as ONNX exports under CC-BY-4.0.
+Speech recognition runs on a local model. Jisuno uses Parakeet TDT 0.6B (default) or Nemotron Speech
+Streaming 0.6B, both in ONNX format with int8 weights. The Parakeet weights are NVIDIA's, redistributed as
+ONNX exports under CC-BY-4.0. The Nemotron weights are under the NVIDIA Open Model License.
 
 ## Which model
 
@@ -9,6 +10,7 @@ weights. The model weights are NVIDIA's, redistributed as ONNX exports under CC-
 |---|---|---|---|
 | Parakeet TDT 0.6B v3 int8 (default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | Multilingual. The model detects the language of each utterance. |
 | Parakeet TDT 0.6B v2 int8 (optional) | `parakeet-tdt-0.6b-v2-int8` | about 630 MB | English only. |
+| Nemotron Speech Streaming 0.6B int8 (optional) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English only. Cache-aware streaming, see below. |
 
 Choose the model in **Settings → Model**, or set `model` in `settings.json`. Only one model is
 loaded at a time.
@@ -22,9 +24,29 @@ jisuno models                                       # list the models and whethe
 jisuno models download <id>                         # (re)download one model, e.g. after deleting it
 jisuno models verify <id>                           # check installed files against their pinned hashes
 jisuno models remove <id>                           # delete an installed model
+jisuno models import <id> <dir>                     # install from a local export directory
 ```
 
-`<id>` is the registry id: `parakeet-tdt-0.6b-v3-int8` or `parakeet-tdt-0.6b-v2-int8`.
+`<id>` is the registry id: `parakeet-tdt-0.6b-v3-int8`, `parakeet-tdt-0.6b-v2-int8` or
+`nemotron-speech-streaming-en-0.6b-int8`.
+
+### Nemotron (cache-aware streaming)
+
+Nemotron downloads from the `models-nemotron-v1` release once that release is published (see
+[`MODELS_NOTICE.md`](../../../MODELS_NOTICE.md)). Until then, export it with `scripts/nemotron/export.py`
+and install the int8 files:
+
+```sh
+jisuno models import nemotron-speech-streaming-en-0.6b-int8 /path/to/export/int8
+```
+
+Text files (`vocab.txt`, `preprocessor.json`, `streaming.json`) are read from the export directory,
+or from its parent. Each file is checked against its pinned hash before it is installed.
+
+Nemotron takes a chunk size in milliseconds, `--latency-ms` on the command line: 80, 160, 560
+(default) or 1120. Smaller chunks give text sooner but cost more encoder time per second of audio.
+Only the graph for the chosen size is loaded. The weights are NVIDIA's, under the NVIDIA Open Model
+License.
 
 `setup` and `models download` take `--ca-cert <file.pem>` (an extra trusted CA, repeatable) for a
 network with its own certificate authority. `--insecure` turns TLS verification off. Use it only as
@@ -34,7 +56,8 @@ a last resort on a network you trust.
 
 Every model file carries a pinned sha256 and byte size. `jisuno setup` and
 `jisuno models download` fetch each file from HuggingFace, and fall back to the
-`kolisachint/jisuno` `models-v1` release mirror if HuggingFace fails. Each file is verified for size
+`kolisachint/jisuno` release mirror (`models-v1` for Parakeet, `models-nemotron-v1` for Nemotron) if
+HuggingFace fails. Each file is verified for size
 and hash. Installs are atomic: files land in a staging directory first and are renamed into place
 only once everything verifies, so an interrupted download never leaves a half model behind.
 
@@ -46,8 +69,8 @@ same time. `models remove` refuses while a download holds the lock.
 
 ## Where models are stored
 
-Models live in the platform data directory: `~/Library/Application Support/jisuno/models/` on macOS.
-Set `JISUNO_MODELS_DIR` to put them somewhere else. Each model is one folder named by its id.
+Models live in the platform data directory: `~/Library/Application Support/jisuno/models/` on macOS,
+`~/.local/share/jisuno/models/` on Linux. Set `JISUNO_MODELS_DIR` to put them somewhere else. Each model is one folder named by its id.
 
 ## When the model is in memory
 

@@ -9,8 +9,11 @@
 //! [`feed_recorded_key`], and validation + conflict text come from
 //! `jisuno-logic` keybinding APIs.
 
-use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, When};
+use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, Platform, When};
 use jisuno_logic::voice_control::{CommandDef, Config, WindowDef};
+
+/// The `source` line the Linux Keybindings pane shows in samples.
+const HYPRLAND_SOURCE_SAMPLE: &str = "source = ~/.config/hypr/jisuno.conf";
 
 /// The eight Settings panes (§5), in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,6 +62,8 @@ pub struct GeneralModel {
     pub hud: String,
     pub sounds: bool,
     pub partials: bool,
+    /// `hud_confidence`: the confidence badge and low-confidence word marks.
+    pub hud_confidence: bool,
     pub insert: String,
     pub insert_type_apps: Vec<String>,
     pub restore_clipboard: bool,
@@ -73,6 +78,7 @@ impl Default for GeneralModel {
             hud: "notch".into(),
             sounds: true,
             partials: true,
+            hud_confidence: true,
             insert: "paste".into(),
             insert_type_apps: Vec::new(),
             restore_clipboard: true,
@@ -112,18 +118,25 @@ impl AudioModel {
     }
 }
 
-/// The two models on the Model pane (§5): v3 default (~650 MB), v2 optional.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The speech models offered on the Model pane. V3 is the default (~650 MB,
+/// multilingual); V2 is English-only and optional; Nemotron is the cache-aware
+/// streaming model, which adds the latency card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelId {
     V3,
     V2,
+    NemotronStreamingInt8,
 }
 
 impl ModelId {
+    /// Every model, in card order.
+    pub const ALL: [ModelId; 3] = [ModelId::V3, ModelId::V2, ModelId::NemotronStreamingInt8];
+
     pub fn file_id(self) -> &'static str {
         match self {
             ModelId::V3 => "parakeet-tdt-0.6b-v3-int8",
             ModelId::V2 => "parakeet-tdt-0.6b-v2-int8",
+            ModelId::NemotronStreamingInt8 => "nemotron-speech-streaming-en-0.6b-int8",
         }
     }
 
@@ -131,6 +144,7 @@ impl ModelId {
         match self {
             ModelId::V3 => "Parakeet TDT 0.6B v3, int8",
             ModelId::V2 => "Parakeet TDT 0.6B v2, int8",
+            ModelId::NemotronStreamingInt8 => "Nemotron Speech Streaming 0.6B, int8",
         }
     }
 
@@ -138,12 +152,250 @@ impl ModelId {
         match self {
             ModelId::V3 => "default · multilingual · ~650 MB",
             ModelId::V2 => "English only · optional download",
+            ModelId::NemotronStreamingInt8 => "streaming · English · cache-aware",
+        }
+    }
+
+    /// The card title (LABEL, semibold).
+    pub fn name(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Parakeet TDT 0.6B v3",
+            ModelId::V2 => "Parakeet TDT 0.6B v2",
+            ModelId::NemotronStreamingInt8 => "Nemotron Speech Streaming 0.6B",
+        }
+    }
+
+    /// Short name for the sidebar model line.
+    pub fn short_name(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Parakeet v3",
+            ModelId::V2 => "Parakeet v2",
+            ModelId::NemotronStreamingInt8 => "Nemotron streaming",
+        }
+    }
+
+    /// One-line card description (CAPTION, soft).
+    pub fn description(self) -> &'static str {
+        match self {
+            ModelId::V3 => "Multilingual dictation model and the default for most languages.",
+            ModelId::V2 => "English-only dictation model. Optional download.",
+            ModelId::NemotronStreamingInt8 => {
+                "Cache-aware streaming: words appear while you speak. Latency is set below."
+            }
+        }
+    }
+
+    /// The registry id of a model: the `model` key in settings.json.
+    pub fn from_file_id(file_id: &str) -> Option<ModelId> {
+        ModelId::ALL.into_iter().find(|id| id.file_id() == file_id)
+    }
+
+    /// Trait badges in card order. The licence badge follows (from [`ModelFacts`]).
+    pub fn badges(self) -> Vec<&'static str> {
+        match self {
+            ModelId::V3 => vec!["Default", "25 languages"],
+            ModelId::V2 => vec!["English"],
+            ModelId::NemotronStreamingInt8 => vec!["Streaming", "English"],
+        }
+    }
+
+    /// Whether the model streams with a latency setting (shows the latency card).
+    pub fn is_cache_aware(self) -> bool {
+        matches!(self, ModelId::NemotronStreamingInt8)
+    }
+}
+
+/// Registry facts for one model card. The host reads them from
+/// `jisuno_asr::setup` (`Model::total_size`, `ModelInfo::licence`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFacts {
+    pub id: ModelId,
+    /// Pinned download size in bytes (`Model::total_size`).
+    pub size_bytes: u64,
+    /// Licence badge text, e.g. `CC-BY-4.0` or `NVIDIA OML`.
+    pub licence: String,
+}
+
+impl ModelFacts {
+    /// The registry values at the time of writing, for samples and galleries.
+    pub fn sample(id: ModelId) -> Self {
+        let (size_bytes, licence) = match id {
+            ModelId::V3 => (670_619_706, "CC-BY-4.0"),
+            ModelId::V2 => (661_331_448, "CC-BY-4.0"),
+            ModelId::NemotronStreamingInt8 => (1_046_798_438, "NVIDIA OML"),
+        };
+        Self {
+            id,
+            size_bytes,
+            licence: licence.into(),
+        }
+    }
+
+    /// Sample facts for every model, in card order.
+    pub fn samples() -> Vec<ModelFacts> {
+        ModelId::ALL.into_iter().map(Self::sample).collect()
+    }
+}
+
+/// The size badge: `~671 MB`, or `~1.0 GB` from a gigabyte.
+pub fn size_text(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("~{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("~{} MB", (bytes as f64 / 1e6).round() as u64)
+    }
+}
+
+/// Splits a `ModelRef` string (`id` or `id@ms`, as the app keeps it) into its
+/// card model and latency. An unknown id gives `None`.
+pub fn split_model_ref(name: &str) -> (Option<ModelId>, Option<u32>) {
+    let (id, latency) = match name.split_once('@') {
+        Some((id, ms)) => (id, ms.parse().ok()),
+        None => (name, None),
+    };
+    (ModelId::from_file_id(id), latency)
+}
+
+/// `text · 560 ms` when a latency is set, `text` otherwise.
+pub fn with_latency(text: &str, latency: Option<u32>) -> String {
+    match latency {
+        Some(ms) => format!("{text} · {ms} ms"),
+        None => text.to_string(),
+    }
+}
+
+/// The short model name for the sidebar and the menu bar: `Parakeet v3`,
+/// `Nemotron streaming · 560 ms`. An unknown id shows as it is.
+pub fn short_model_label(name: &str) -> String {
+    match split_model_ref(name) {
+        (Some(id), latency) => with_latency(id.short_name(), latency),
+        (None, _) => name.to_string(),
+    }
+}
+
+/// Whether a model file is on disk and whether it is in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardStatus {
+    Loaded,
+    Downloaded,
+    NotDownloaded,
+}
+
+impl CardStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            CardStatus::Loaded => "Loaded",
+            CardStatus::Downloaded => "Downloaded",
+            CardStatus::NotDownloaded => "Not downloaded",
         }
     }
 }
 
-/// Model pane: selection, state line, load policy, idle unload.
+/// The action button on a model card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAction {
+    /// Fetch the file (`DownloadModel`).
+    Download,
+    /// Make this model the selected one (`SelectModel`).
+    Use,
+    /// Delete the file of the selected model (`RemoveModel`).
+    Remove,
+}
+
+/// One selectable model card on the Model pane (`spec-ui.md` B).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelCard {
+    pub id: ModelId,
+    pub name: String,
+    pub description: String,
+    /// Trait badges, in order (`Default`, `Streaming`, `English`, licence).
+    pub badges: Vec<String>,
+    pub size_label: String,
+    pub status: CardStatus,
+    pub selected: bool,
+}
+
+impl ModelCard {
+    /// The card for `facts.id` when `selected` is the chosen model, with the
+    /// host's `status` for this model's file and memory state.
+    pub fn new(facts: &ModelFacts, selected: ModelId, status: CardStatus) -> Self {
+        let id = facts.id;
+        let mut badges: Vec<String> = id.badges().into_iter().map(str::to_string).collect();
+        badges.push(facts.licence.clone());
+        Self {
+            id,
+            name: id.name().into(),
+            description: id.description().into(),
+            badges,
+            size_label: size_text(facts.size_bytes),
+            status,
+            selected: id == selected,
+        }
+    }
+
+    /// The action button: download a missing file, delete the selected
+    /// model's file, or select a downloaded one.
+    pub fn action(&self) -> CardAction {
+        match self.status {
+            CardStatus::NotDownloaded => CardAction::Download,
+            CardStatus::Downloaded | CardStatus::Loaded if self.selected => CardAction::Remove,
+            CardStatus::Downloaded | CardStatus::Loaded => CardAction::Use,
+        }
+    }
+}
+
+/// Chunk sizes the Nemotron model supports. The registry's `latencies_ms`
+/// (`jisuno_asr::setup`) and `jisuno-logic` `MODEL_LATENCIES_MS` must match.
+pub const NEMOTRON_LATENCIES_MS: [u32; 4] = [80, 160, 560, 1120];
+
+/// WER in percent at each of [`NEMOTRON_LATENCIES_MS`] (NVIDIA model card).
+const NEMOTRON_WER: [f32; 4] = [8.4, 7.7, 7.1, 6.9];
+
+/// The streaming latency card (cache-aware models only): the options, the
+/// chosen one, and the WER measured at each option (`spec-ui.md` B).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyModel {
+    pub options_ms: Vec<u32>,
+    pub selected_ms: u32,
+    /// WER in percent, one per option, in `options_ms` order.
+    pub wer: Vec<f32>,
+}
+
+impl LatencyModel {
+    /// The Nemotron streaming card with `selected_ms` chosen.
+    pub fn nemotron(selected_ms: u32) -> Self {
+        Self {
+            options_ms: NEMOTRON_LATENCIES_MS.to_vec(),
+            selected_ms,
+            wer: NEMOTRON_WER.to_vec(),
+        }
+    }
+
+    /// The card caption: the trade-off and the WER per option.
+    pub fn caption(&self) -> String {
+        let wer = self
+            .wer
+            .iter()
+            .map(|w| format!("{w:.1}"))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        format!(
+            "Lower latency shows words sooner; higher is more accurate. WER {wer} % (NVIDIA model card)."
+        )
+    }
+
+    /// Segment labels, e.g. `80 ms`.
+    pub fn segment_labels(&self) -> Vec<String> {
+        self.options_ms
+            .iter()
+            .map(|ms| format!("{ms} ms"))
+            .collect()
+    }
+}
+
+/// Model pane: selection, state line, load policy, idle unload, and the
+/// model cards with the optional latency card.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelPaneModel {
     pub selected: ModelId,
     /// Whether the selected model's file is downloaded.
@@ -156,9 +408,53 @@ pub struct ModelPaneModel {
     pub download_percent: Option<u32>,
     pub load_policy: String,
     pub unload_after_idle_min: u32,
+    /// One card per model, in registry order (`Model::all()`).
+    pub cards: Vec<ModelCard>,
+    /// Shown only when the selected model is cache-aware.
+    pub latency: Option<LatencyModel>,
 }
 
 impl ModelPaneModel {
+    /// Cards for every model in `facts`, with `status_of` giving each model's status.
+    pub fn cards_for(
+        selected: ModelId,
+        facts: &[ModelFacts],
+        status_of: impl Fn(ModelId) -> CardStatus,
+    ) -> Vec<ModelCard> {
+        facts
+            .iter()
+            .map(|f| ModelCard::new(f, selected, status_of(f.id)))
+            .collect()
+    }
+
+    /// The Model pane's latency card, when the selected model streams.
+    pub fn latency_for(selected: ModelId, latency: LatencyModel) -> Option<LatencyModel> {
+        selected.is_cache_aware().then_some(latency)
+    }
+
+    /// The sidebar model line: `Parakeet v3 · loaded`, or
+    /// `Nemotron streaming · 560 ms · loaded` for a cache-aware model.
+    pub fn sidebar_line(&self) -> String {
+        let (name, state) = self.sidebar_parts();
+        format!("{name} · {state}")
+    }
+
+    /// The sidebar's two lines: the model name (with its latency) and the state.
+    pub fn sidebar_parts(&self) -> (String, &'static str) {
+        let state = if self.warm {
+            "loaded"
+        } else if self.downloaded {
+            "downloaded"
+        } else {
+            "not downloaded"
+        };
+        let name = with_latency(
+            self.selected.short_name(),
+            self.latency.as_ref().map(|latency| latency.selected_ms),
+        );
+        (name, state)
+    }
+
     /// The state line copy (§5 prototype): download progress, presence,
     /// then memory state.
     pub fn state_line(&self) -> String {
@@ -209,11 +505,12 @@ impl KeybindingRow {
     /// Build the rows from a validated [`Keybindings`]: one row per bindable
     /// command, in `keybindings.md` §10 order.
     pub fn all_from(bindings: &Keybindings) -> Vec<KeybindingRow> {
-        const ORDER: [Command; 9] = [
+        const ORDER: [Command; 10] = [
             Command::Dictate,
             Command::VoiceCommand,
             Command::Warm,
             Command::HandsFreeToggle,
+            Command::Pause,
             Command::Cancel,
             Command::Confirm,
             Command::Settings,
@@ -480,10 +777,10 @@ pub struct AppearanceModel {
 impl Default for AppearanceModel {
     fn default() -> Self {
         Self {
-            name: "quiet-light".into(),
+            name: "jisuno-dark".into(),
             appearance: "system".into(),
-            accent_dictate: "#3a85f7".into(),
-            accent_command: "#e39b17".into(),
+            accent_dictate: "#8b5cf6".into(),
+            accent_command: "#06b6d4".into(),
             hud_style: "island".into(),
             show_latency: false,
         }
@@ -603,9 +900,11 @@ pub fn file_rows(config_dir: &str, errors: &[(&'static str, String)]) -> Vec<Fil
 
 /// The Settings window model: the selected pane plus one sub-model per pane.
 /// The host fills it from the config files and writes back through intents.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SettingsModel {
     pub pane: Pane,
+    /// App version for the sidebar header, e.g. `0.4.2`.
+    pub version: String,
     pub general: GeneralModel,
     pub audio: AudioModel,
     pub model: ModelPaneModel,
@@ -625,6 +924,13 @@ pub struct SettingsModel {
     /// `jisuno-bench` is running (host-owned).
     pub bench_running: bool,
     pub files: Vec<FileRow>,
+    /// The platform the Keybindings pane is for. Linux (Hyprland) shows the
+    /// table read-only with the Hyprland config write.
+    pub platform: Platform,
+    /// Linux: `~/.config/hypr/jisuno.conf` exists.
+    pub hyprland_conf_written: bool,
+    /// Linux: the `source = …` line for `hyprland.conf`.
+    pub hyprland_source: String,
 }
 
 impl SettingsModel {
@@ -703,6 +1009,7 @@ impl SettingsModel {
         let (builtin_commands, agent_commands) = command_rows(&config);
         Self {
             pane: Pane::General,
+            version: env!("CARGO_PKG_VERSION").into(),
             general: GeneralModel::default(),
             audio: AudioModel {
                 input_device: "system".into(),
@@ -717,6 +1024,16 @@ impl SettingsModel {
                 download_percent: None,
                 load_policy: "on_demand".into(),
                 unload_after_idle_min: 10,
+                cards: ModelPaneModel::cards_for(
+                    ModelId::V3,
+                    &ModelFacts::samples(),
+                    |id| match id {
+                        ModelId::V3 => CardStatus::Downloaded,
+                        ModelId::V2 => CardStatus::NotDownloaded,
+                        ModelId::NemotronStreamingInt8 => CardStatus::NotDownloaded,
+                    },
+                ),
+                latency: None,
             },
             keybinding_rows: KeybindingRow::all_from(&bindings),
             recording: None,
@@ -730,7 +1047,38 @@ impl SettingsModel {
             perf: performance_rows(&Default::default()),
             bench_running: false,
             files: file_rows("~/.config/jisuno", &[]),
+            platform: Platform::MacOs,
+            hyprland_conf_written: false,
+            hyprland_source: HYPRLAND_SOURCE_SAMPLE.into(),
         }
+    }
+
+    /// The Linux sample: the same fixtures on the read-only Keybindings pane
+    /// with the Hyprland config already written.
+    pub fn sample_linux() -> Self {
+        Self {
+            platform: Platform::Linux,
+            hyprland_conf_written: true,
+            ..Self::sample()
+        }
+    }
+
+    /// The sample with `selected` as the chosen model: its card is selected,
+    /// the streaming latency card shows for cache-aware models, and the file
+    /// status follows the sample (V3 downloaded, the rest not).
+    pub fn sample_with_model(selected: ModelId) -> Self {
+        let mut model = Self::sample();
+        model.model.selected = selected;
+        model.model.downloaded = true;
+        model.model.cards = ModelPaneModel::cards_for(selected, &ModelFacts::samples(), |id| {
+            if id == selected || id == ModelId::V3 {
+                CardStatus::Downloaded
+            } else {
+                CardStatus::NotDownloaded
+            }
+        });
+        model.model.latency = ModelPaneModel::latency_for(selected, LatencyModel::nemotron(160));
+        model
     }
 }
 
@@ -745,6 +1093,10 @@ pub enum SettingsIntent {
         key: String,
         value: serde_json::Value,
     },
+    /// Linux: write `~/.config/hypr/jisuno.conf` (the `setup hyprland` generator).
+    WriteHyprlandConfig,
+    /// Copy text to the clipboard (Linux: the `source = …` line).
+    CopyText(String),
     /// The key cell was clicked: enter recording mode for this command.
     StartRecording {
         command: Command,
@@ -760,6 +1112,10 @@ pub enum SettingsIntent {
     CopyError(&'static str),
     DownloadModel(&'static str),
     RemoveModel(&'static str),
+    /// Make a downloaded model the selected one (`model` setting).
+    SelectModel(ModelId),
+    /// Streaming latency for a cache-aware model, in milliseconds.
+    SetLatency(u32),
     WarmModel,
     UnloadModel,
     /// Run the mic level meter (nothing recorded).
@@ -791,11 +1147,20 @@ mod tests {
         );
     }
 
+    /// `⌃⌥W` on macOS, `Ctrl+Alt+W` on Linux: the running platform's label.
+    fn warm_label() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "⌃⌥W"
+        } else {
+            "Ctrl+Alt+W"
+        }
+    }
+
     #[test]
     fn every_bindable_command_has_a_row() {
         let model = SettingsModel::sample();
-        // 9 commands, voice.cancel twice (listening + confirming).
-        assert_eq!(model.keybinding_rows.len(), 10);
+        // 10 commands, voice.cancel twice (listening + confirming).
+        assert_eq!(model.keybinding_rows.len(), 11);
         let unbound: Vec<_> = model
             .keybinding_rows
             .iter()
@@ -853,7 +1218,7 @@ mod tests {
             .iter()
             .find(|row| row.command == Command::Warm)
             .unwrap();
-        assert_eq!(warm.key_display(), "⌃⌥W");
+        assert_eq!(warm.key_display(), warm_label());
     }
 
     #[test]
@@ -890,7 +1255,7 @@ mod tests {
             .iter()
             .find(|row| row.command == Command::Warm)
             .unwrap();
-        assert_eq!(warm.key_display(), "⌃⌥W");
+        assert_eq!(warm.key_display(), warm_label());
     }
 
     #[test]
@@ -949,6 +1314,121 @@ mod tests {
     }
 
     #[test]
+    fn model_cards_cover_every_model_with_actions() {
+        let model = SettingsModel::sample().model;
+        assert_eq!(model.cards.len(), 3);
+        assert_eq!(model.cards[2].id, ModelId::NemotronStreamingInt8);
+        assert!(model.cards[0].selected);
+        assert_eq!(model.cards[0].badges[0], "Default");
+        assert_eq!(model.cards[0].action(), CardAction::Remove);
+        assert_eq!(model.cards[1].action(), CardAction::Download);
+        let use_v2 = ModelCard::new(
+            &ModelFacts::sample(ModelId::V2),
+            ModelId::V3,
+            CardStatus::Downloaded,
+        );
+        assert_eq!(use_v2.action(), CardAction::Use);
+        let loaded = ModelCard::new(
+            &ModelFacts::sample(ModelId::V3),
+            ModelId::V3,
+            CardStatus::Loaded,
+        );
+        assert_eq!(loaded.action(), CardAction::Remove);
+    }
+
+    #[test]
+    fn latency_card_only_for_cache_aware_models() {
+        assert!(SettingsModel::sample().model.latency.is_none());
+        let v3 = SettingsModel::sample_with_model(ModelId::V3);
+        assert!(v3.model.latency.is_none());
+        let nemotron = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8);
+        let latency = nemotron.model.latency.expect("latency card");
+        assert_eq!(
+            latency.segment_labels(),
+            ["80 ms", "160 ms", "560 ms", "1120 ms"]
+        );
+        assert_eq!(
+            latency.caption(),
+            "Lower latency shows words sooner; higher is more accurate. WER 8.4 / 7.7 / 7.1 / 6.9 % (NVIDIA model card)."
+        );
+        assert!(nemotron.model.cards[2].selected);
+        assert_eq!(
+            ModelId::NemotronStreamingInt8.file_id(),
+            "nemotron-speech-streaming-en-0.6b-int8"
+        );
+    }
+
+    #[test]
+    fn card_facts_drive_size_and_licence_badges() {
+        let model = SettingsModel::sample().model;
+        // Parakeet v3 is about 671 MB; the streaming model is about 1.0 GB.
+        assert_eq!(model.cards[0].size_label, "~671 MB");
+        assert_eq!(model.cards[2].size_label, "~1.0 GB");
+        assert_eq!(
+            model.cards[2].badges,
+            ["Streaming", "English", "NVIDIA OML"]
+        );
+        assert_eq!(
+            model.cards[0].badges,
+            ["Default", "25 languages", "CC-BY-4.0"]
+        );
+        assert!(model
+            .cards
+            .iter()
+            .all(|card| !card.size_label.contains("TBD")));
+        assert_eq!(size_text(661_331_448), "~661 MB");
+    }
+
+    #[test]
+    fn model_ref_strings_split_into_id_and_latency() {
+        assert_eq!(
+            split_model_ref("nemotron-speech-streaming-en-0.6b-int8@560"),
+            (Some(ModelId::NemotronStreamingInt8), Some(560))
+        );
+        assert_eq!(
+            split_model_ref("parakeet-tdt-0.6b-v3-int8"),
+            (Some(ModelId::V3), None)
+        );
+        assert_eq!(split_model_ref("nope@80"), (None, Some(80)));
+        assert_eq!(
+            short_model_label("nemotron-speech-streaming-en-0.6b-int8@560"),
+            "Nemotron streaming · 560 ms"
+        );
+        assert_eq!(
+            short_model_label("parakeet-tdt-0.6b-v3-int8"),
+            "Parakeet v3"
+        );
+    }
+
+    #[test]
+    fn sidebar_line_shows_the_nemotron_latency() {
+        let mut pane = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8).model;
+        assert_eq!(
+            pane.sidebar_line(),
+            "Nemotron streaming · 160 ms · downloaded"
+        );
+        pane.warm = true;
+        assert_eq!(pane.sidebar_line(), "Nemotron streaming · 160 ms · loaded");
+    }
+
+    #[test]
+    fn sidebar_model_line_names_the_state() {
+        let mut pane = SettingsModel::sample().model;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · downloaded");
+        pane.warm = true;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · loaded");
+        pane.warm = false;
+        pane.downloaded = false;
+        assert_eq!(pane.sidebar_line(), "Parakeet v3 · not downloaded");
+    }
+
+    #[test]
+    fn general_model_defaults_show_confidence() {
+        assert!(GeneralModel::default().hud_confidence);
+        assert!(SettingsModel::sample().general.hud_confidence);
+    }
+
+    #[test]
     fn commands_split_builtin_and_agent() {
         let model = SettingsModel::sample();
         assert_eq!(model.builtin_commands.len(), 1);
@@ -991,10 +1471,10 @@ mod tests {
     #[test]
     fn accent_validation_matches_theme_rules() {
         assert_eq!(
-            AppearanceModel::accent_error("accent_dictate", "#3a85f7"),
+            AppearanceModel::accent_error("accent_dictate", "#8b5cf6"),
             None
         );
         assert!(AppearanceModel::accent_error("accent_dictate", "red").is_some());
-        assert!(AppearanceModel::accent_error("accent_dictate", "#3A85F7").is_some());
+        assert!(AppearanceModel::accent_error("accent_dictate", "#8B5CF6").is_some());
     }
 }

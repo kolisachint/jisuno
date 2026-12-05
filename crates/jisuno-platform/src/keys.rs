@@ -731,6 +731,8 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
+    use jisuno_logic::keybindings::Platform;
+
     use super::*;
     use jisuno_logic::keybindings::defaults;
 
@@ -826,7 +828,7 @@ mod tests {
         // Modifier order is canonical whatever the press order.
         let key = translate_chord(true, true, true, true, 0x00).expect("a maps");
         assert_eq!(key.file(), "ctrl+option+shift+cmd+a");
-        assert_eq!(key.display(), "⌃⌥⇧⌘A");
+        assert_eq!(key.display_on(Platform::MacOs), "⌃⌥⇧⌘A");
         // No modifiers: bare typing key.
         let bare = translate_chord(false, false, false, false, 0x00).expect("a maps");
         assert_eq!(bare.file(), "a");

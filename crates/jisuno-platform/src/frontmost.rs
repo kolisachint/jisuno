@@ -16,6 +16,10 @@ pub struct AppInfo {
 ///
 /// NOTE: call from the main thread; AppKit may misbehave otherwise.
 pub fn running_app_names() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::running_app_names()
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWorkspace;
@@ -31,7 +35,7 @@ pub fn running_app_names() -> Vec<String> {
             })
             .collect()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         Vec::new()
     }
@@ -40,6 +44,10 @@ pub fn running_app_names() -> Vec<String> {
 /// The currently frontmost app, or `None` when it cannot be determined
 /// (no UI session, or non-macOS).
 pub fn frontmost_app() -> Option<AppInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::frontmost_app()
+    }
     #[cfg(target_os = "macos")]
     {
         use objc2_app_kit::NSWorkspace;
@@ -56,8 +64,50 @@ pub fn frontmost_app() -> Option<AppInfo> {
             pid: app.processIdentifier(),
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
+    }
+}
+
+/// Hyprland: the focused window's class stands in for the app identity
+/// (`bundle_id` and `name` are both the class; the pid is the client's).
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::AppInfo;
+    use crate::hyprctl;
+
+    pub(super) fn frontmost_app() -> Option<AppInfo> {
+        // Without `hyprctl` (sway, other compositors) the focused app cannot be
+        // named. Insertion still goes to the focused window, so report an
+        // anonymous target rather than "focus lost".
+        if !hyprctl::on_path("hyprctl") {
+            return Some(AppInfo {
+                bundle_id: None,
+                name: "focused window".to_string(),
+                pid: 0,
+            });
+        }
+        // Hyprland with no focused window: `None`, as on macOS without a
+        // frontmost app.
+        let client = hyprctl::active_window().ok()??;
+        Some(AppInfo {
+            bundle_id: Some(client.class.clone()),
+            name: client.class,
+            pid: client.pid,
+        })
+    }
+
+    pub(super) fn running_app_names() -> Vec<String> {
+        let Ok(clients) = hyprctl::clients() else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = Vec::new();
+        for client in clients {
+            if !names.contains(&client.class) {
+                names.push(client.class);
+            }
+        }
+        names
     }
 }

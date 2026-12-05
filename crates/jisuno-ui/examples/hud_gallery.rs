@@ -2,13 +2,13 @@
 //!
 //! The island itself is always dark (§1.1); the two rows show it on the light
 //! and dark grounds so the owner can eyeball each state. Auto-advances every
-//! 1.4 s; click advances now. macOS only: GPUI is macOS-only in `jisuno-ui`.
+//! 1.4 s; click advances now. macOS and Linux.
 //!
 //! ```sh
 //! cargo run -p jisuno-ui --example hud_gallery
 //! ```
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod gallery {
     use std::time::Duration;
 
@@ -16,7 +16,8 @@ mod gallery {
         div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, MouseButton, TitlebarOptions,
         Window, WindowBounds, WindowOptions,
     };
-    use jisuno_ui::hud_model::{all_samples, render_model};
+    use jisuno_logic::keybindings::{self, Platform};
+    use jisuno_ui::hud_model::{all_samples, render_model, KeyLabels};
     use jisuno_ui::hud_view::HudView;
     use jisuno_ui::tokens::{QUIET_DARK, QUIET_LIGHT};
 
@@ -56,7 +57,8 @@ mod gallery {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let samples = all_samples();
             let (label, state) = &samples[self.index];
-            let dismiss = render_model(state)
+            let keys = KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
+            let dismiss = render_model(state, &keys)
                 .dismiss_after_ms
                 .map(|ms| format!("{ms} ms"))
                 .unwrap_or_else(|| "sticky".into());
@@ -128,8 +130,10 @@ mod gallery {
                 |_, cx| {
                     cx.new(|cx| {
                         let first = all_samples()[0].1.clone();
-                        let top = cx.new(|_| HudView::new(first.clone()));
-                        let bottom = cx.new(|_| HudView::new(first));
+                        let keys =
+                            KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
+                        let top = cx.new(|_| HudView::new(first.clone(), keys.clone(), None));
+                        let bottom = cx.new(|_| HudView::new(first, keys, None));
                         let mut gallery = Gallery {
                             index: 0,
                             top,
@@ -146,12 +150,12 @@ mod gallery {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     gallery::run();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("hud_gallery needs macOS: GPUI is macOS-only in jisuno-ui.");
 }
