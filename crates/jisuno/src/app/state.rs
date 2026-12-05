@@ -213,7 +213,9 @@ pub(crate) struct AppState {
     pub(crate) hud_intent_rx: mpsc::Receiver<UiIntent>,
     /// `hyprctl` binds active for the current session (Linux).
     pub(crate) session_binds: Vec<SessionBind>,
-    /// Whether the missing-`hyprctl` warning was already logged.
+    /// Whether the missing-`hyprctl` warning was already logged. Only read on
+    /// Linux; macOS keeps it for a cfg-free struct.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) hyprctl_warned: bool,
     pub(crate) menu_rx: mpsc::Receiver<MenuAction>,
     pub(crate) status: StatusItem,
