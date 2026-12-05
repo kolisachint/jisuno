@@ -53,6 +53,8 @@ pub(crate) fn download_failure_reason(err: &str) -> String {
         "No download source yet — use jisuno models import".into()
     } else if err.contains("status code") {
         "the download server returned an error".into()
+    } else if err.contains("timed out") {
+        "the download server stopped responding".into()
     } else if err.contains("request failed") {
         "could not reach the download server".into()
     } else if err.contains("sha256 mismatch") || err.contains("size mismatch") {
@@ -664,6 +666,10 @@ mod tests {
         assert_eq!(
             download_failure_reason("request failed: https://x: status code 503"),
             "the download server returned an error"
+        );
+        assert_eq!(
+            download_failure_reason("download timed out (no data for 30 s)"),
+            "the download server stopped responding"
         );
         assert_eq!(
             download_failure_reason("request failed: https://x: Connection refused"),
