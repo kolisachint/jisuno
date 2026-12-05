@@ -615,11 +615,7 @@ impl AppState {
             AppModelState::Loading { .. } => (false, loaded_id == selected_file_id),
             _ => (false, false),
         };
-        let download_percent = self
-            .download
-            .as_ref()
-            .filter(|active| active.model_id == selected_file_id)
-            .map(|active| active.percent);
+        let (selected_download, _) = self.card_download(selected_file_id);
         let (builtin_commands, agent_commands) = command_rows(&self.voice_config);
         let workspaces: Vec<WorkspaceRow> = self
             .voice_config
@@ -646,6 +642,19 @@ impl AppState {
             })
             .into_iter()
             .collect();
+        let mut cards = ModelPaneModel::cards_for(selected, &model_facts(), |id| {
+            let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
+                .map(|m| m.is_ready())
+                .unwrap_or(false);
+            match (id == selected && warm, on_disk) {
+                (true, _) => CardStatus::Loaded,
+                (false, true) => CardStatus::Downloaded,
+                (false, false) => CardStatus::NotDownloaded,
+            }
+        });
+        for card in &mut cards {
+            (card.download, card.error) = self.card_download(card.id.file_id());
+        }
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
         let platform = Platform::current();
         let hyprland = if platform == Platform::Linux {
@@ -693,22 +702,13 @@ impl AppState {
                 downloaded,
                 warm,
                 loading,
-                download_percent,
+                download: selected_download,
                 load_policy: match s.model_load {
                     settings::ModelLoad::OnDemand => "on_demand".into(),
                     settings::ModelLoad::AtLogin => "at_login".into(),
                 },
                 unload_after_idle_min: s.unload_after_idle_min,
-                cards: ModelPaneModel::cards_for(selected, &model_facts(), |id| {
-                    let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
-                        .map(|m| m.is_ready())
-                        .unwrap_or(false);
-                    match (id == selected && warm, on_disk) {
-                        (true, _) => CardStatus::Loaded,
-                        (false, true) => CardStatus::Downloaded,
-                        (false, false) => CardStatus::NotDownloaded,
-                    }
-                }),
+                cards,
                 // The latency card shows for the cache-aware model, at the
                 // setting (or its default when null).
                 latency: latency_of(&model_ref(s))
@@ -807,6 +807,7 @@ impl AppState {
                 }
             }
             SettingsIntent::DownloadModel(file_id) => self.start_download(file_id.to_string()),
+            SettingsIntent::CancelDownload(file_id) => self.cancel_download(file_id, "settings"),
             SettingsIntent::RemoveModel(file_id) => self.remove_model(file_id),
             SettingsIntent::WarmModel => self.start_load(cx, "settings"),
             SettingsIntent::UnloadModel => self.unload_model("settings"),

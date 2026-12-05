@@ -32,7 +32,7 @@ pub(crate) mod windows;
 pub(crate) mod worker;
 
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{
@@ -494,6 +494,7 @@ pub fn run(opts: AppOptions) {
             download: None,
             download_tx,
             download_rx,
+            download_errors: HashMap::new(),
             popover: None,
             popover_toast: None,
             popover_tx,

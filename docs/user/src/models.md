@@ -65,6 +65,10 @@ Stopping mid-download keeps `.part` files. The next run resumes them with an HTT
 the server supports it. A lock file keeps the app and the CLI from downloading the same model at the
 same time. `models remove` refuses while a download holds the lock.
 
+In **Settings → Model**, a running download shows **Cancel** on its card. Cancel keeps the `.part` files, and the
+button reads `Cancelling…` until the download has stopped. A failed download shows its reason under the card; a
+404 means no source is published for that model yet, so use `jisuno models import` with a local copy.
+
 `SSL_CERT_FILE` adds a PEM bundle to the trusted roots for downloads.
 
 ## Where models are stored

@@ -270,6 +270,14 @@ size, licence), a one-line `caption`, a status badge (`Loaded` ok, `Downloaded` 
 and one action (`Download`, `Use` or `Remove`). A selected card has a 1.5 px `dictate` border and the `selected`
 fill. The Nemotron card carries the NVIDIA Open Model License badge.
 
+**Model download states** (round 8). While a download runs, the card shows `Downloading 42%` (`caption`) and its
+action is `Cancel` (secondary), never `Download`. After Cancel the action reads `Cancelling…` and is disabled until
+the download thread has exited, so a new download cannot meet its lock. `Download` is disabled on other cards while
+another model downloads. A failed download shows `Download failed: <reason>` (`caution` notice) under its card until
+the next start of that model; a user cancel shows nothing. Reasons: `No download source yet — use jisuno models import`
+(HTTP 404), `the download server returned an error`, `could not reach the download server`,
+`the downloaded file failed its check`, `another download of this model is running`, else `unexpected error`.
+
 **Streaming latency** (round 7). Shown only when the selected model is cache-aware (Nemotron): a segmented control
 80 ms | 160 ms | 560 ms | 1120 ms, with the caption "Lower latency shows words sooner; higher is more accurate."
 The app does not apply the choice yet: the intent is logged as not wired, and the model uses its default (560 ms).
