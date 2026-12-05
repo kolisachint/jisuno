@@ -186,10 +186,15 @@ fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
                 )
                 .child(caption(format!("v{}", model.version), theme)),
         );
+    // Two lines: the model (with its latency) and its state.
+    let (model_name, model_state) = model.model.sidebar_parts();
     let model_line = div()
         .px(px(4.0))
         .pt(px(8.0))
-        .child(caption(model.model.sidebar_line(), theme));
+        .flex()
+        .flex_col()
+        .child(caption(model_name, theme))
+        .child(caption(model_state, theme));
     div()
         .w(px(SETTINGS_NAV_W))
         .h_full()
@@ -639,7 +644,7 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
                 ),
                 div()
                     .px(px(14.0))
-                    .pb(px(10.0))
+                    .py(px(10.0))
                     .child(caption(latency.caption(), theme)),
             ],
             theme,

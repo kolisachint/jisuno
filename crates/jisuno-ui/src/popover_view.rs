@@ -14,7 +14,7 @@ use crate::components::{
     ButtonKind, Tap, Tone,
 };
 use crate::popover_model::{ModelPresence, PermissionPane, PopoverIntent, PopoverModel};
-use crate::settings_model::ModelId;
+use crate::settings_model::{split_model_ref, with_latency};
 use crate::tokens::{
     ui_font, Theme, BODY, CARD_RADIUS, CONTROL_MIN_H, POPOVER_ORB, POPOVER_PAD, POPOVER_W,
     RADIUS_CONTROL,
@@ -168,14 +168,14 @@ fn header(model: &PopoverModel, theme: &Theme) -> Div {
         )
 }
 
-/// The display name for a model file id (`parakeet-tdt-0.6b-v3-int8` →
-/// `Parakeet TDT 0.6B v3`); unknown ids show as they are.
-fn friendly_model_name(file_id: &str) -> String {
-    ModelId::ALL
-        .into_iter()
-        .find(|id| id.file_id() == file_id)
-        .map(|id| id.name().to_string())
-        .unwrap_or_else(|| file_id.to_string())
+/// The display name for a `ModelRef` string (`parakeet-tdt-0.6b-v3-int8` →
+/// `Parakeet TDT 0.6B v3`; `…int8@560` → `Nemotron Speech Streaming 0.6B · 560 ms`).
+/// Unknown ids show as they are.
+fn friendly_model_name(model_ref: &str) -> String {
+    match split_model_ref(model_ref) {
+        (Some(id), latency) => with_latency(id.name(), latency),
+        (None, _) => model_ref.to_string(),
+    }
 }
 
 fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {

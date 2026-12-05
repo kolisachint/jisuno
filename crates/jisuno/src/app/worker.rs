@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use jisuno_asr::setup::Model as AsrModel;
+use jisuno_asr::setup::ModelRef;
 use jisuno_asr::worker::{is_crashed, AsrWorker};
 use jisuno_audio::audio;
 
@@ -215,8 +215,8 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
     let send = |msg: FromWorker| {
         let _ = tx.send(msg);
     };
-    let model = match AsrModel::parse(name) {
-        Ok(model) => model,
+    let spec = match ModelRef::parse(name) {
+        Ok(spec) => spec,
         Err(e) => {
             send(FromWorker::LoadFailed {
                 gen,
@@ -225,6 +225,7 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
             return;
         }
     };
+    let model = spec.model;
     if !model.is_ready() {
         send(FromWorker::LoadFailed {
             gen,
@@ -261,7 +262,9 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
             return;
         }
     };
-    match worker.load(model.id(), LOAD_TIMEOUT) {
+    // The child takes the whole ModelRef (`id` or `id@ms`): the latency is
+    // what it loads.
+    match worker.load(&spec.to_string(), LOAD_TIMEOUT) {
         Ok(load_ms) => {
             let rss = child_rss(&worker);
             engine.worker = Some(worker);

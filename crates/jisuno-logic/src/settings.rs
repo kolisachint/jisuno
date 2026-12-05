@@ -18,6 +18,9 @@ use crate::embedded;
 const DICTATION_LIMIT_S: RangeInclusive<u32> = 10..=600;
 const HANDS_FREE_SILENCE_MS: RangeInclusive<u32> = 200..=5000;
 
+/// Chunk sizes the cache-aware Nemotron model supports (`model_latency_ms`).
+pub const MODEL_LATENCIES_MS: &[u32] = &[80, 160, 560, 1120];
+
 /// Bounds the symlink chain followed for a dangling link, as the kernel does.
 const MAX_SYMLINK_HOPS: usize = 40;
 
@@ -28,6 +31,7 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const KNOWN_KEYS: &[&str] = &[
     "$schema",
     "model",
+    "model_latency_ms",
     "model_load",
     "unload_after_idle_min",
     "input_device",
@@ -50,6 +54,9 @@ pub struct Settings {
     #[serde(rename = "$schema")]
     pub schema: String,
     pub model: Model,
+    /// Streaming latency for a cache-aware model, in ms. `None` is the model
+    /// default. Ignored by Parakeet.
+    pub model_latency_ms: Option<u32>,
     pub model_load: ModelLoad,
     pub unload_after_idle_min: u32,
     pub input_device: String,
@@ -72,6 +79,9 @@ pub enum Model {
     ParakeetV3Int8,
     #[serde(rename = "parakeet-tdt-0.6b-v2-int8")]
     ParakeetV2Int8,
+    /// Cache-aware streaming, English. Latency from `model_latency_ms`.
+    #[serde(rename = "nemotron-speech-streaming-en-0.6b-int8")]
+    NemotronStreamingEnInt8,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +115,7 @@ impl Default for Settings {
         Self {
             schema: "./schemas/settings.schema.json".to_string(),
             model: Model::default(),
+            model_latency_ms: None,
             model_load: ModelLoad::default(),
             unload_after_idle_min: 10,
             input_device: "system".to_string(),
@@ -172,6 +183,18 @@ impl Settings {
             Diagnostic::new(line, message)
         })?;
 
+        if let Some(ms) = settings.model_latency_ms {
+            if !MODEL_LATENCIES_MS.contains(&ms) {
+                let valid: Vec<String> = MODEL_LATENCIES_MS.iter().map(u32::to_string).collect();
+                return Err(Diagnostic::new(
+                    key_line(text, "model_latency_ms"),
+                    format!(
+                        "\"model_latency_ms\" must be one of {} (or null for the model default)",
+                        valid.join(", ")
+                    ),
+                ));
+            }
+        }
         check_range(
             text,
             "dictation_limit_s",
@@ -566,6 +589,55 @@ mod tests {
         assert_eq!(settings.hud, Hud::Cursor);
         assert_eq!(settings.insert_type_apps.len(), 2);
         assert_eq!(settings.dictation_limit_s, 120);
+    }
+
+    #[test]
+    fn nemotron_model_and_latency_parse() {
+        let text = "{\n  \"model\": \"nemotron-speech-streaming-en-0.6b-int8\",\n  \"model_latency_ms\": 160\n}";
+        let settings = Settings::parse(text).unwrap();
+        assert_eq!(settings.model, Model::NemotronStreamingEnInt8);
+        assert_eq!(settings.model_latency_ms, Some(160));
+    }
+
+    #[test]
+    fn latency_defaults_to_model_default_and_accepts_null() {
+        assert_eq!(Settings::default().model_latency_ms, None);
+        assert_eq!(
+            Settings::parse("{\"model_latency_ms\": null}")
+                .unwrap()
+                .model_latency_ms,
+            None
+        );
+        assert_eq!(
+            Settings::parse("{\"model_latency_ms\": 1120}")
+                .unwrap()
+                .model_latency_ms,
+            Some(1120)
+        );
+    }
+
+    #[test]
+    fn latency_must_be_a_supported_chunk_size() {
+        for ms in [80, 160, 560, 1120] {
+            assert!(Settings::parse(&format!("{{\"model_latency_ms\": {ms}}}")).is_ok());
+        }
+        let text = "{\n  \"model\": \"nemotron-speech-streaming-en-0.6b-int8\",\n  \"model_latency_ms\": 300\n}";
+        let diagnostic = parse_err(text);
+        assert_eq!(diagnostic.line, 3);
+        assert_eq!(
+            diagnostic.message,
+            "\"model_latency_ms\" must be one of 80, 160, 560, 1120 (or null for the model default)"
+        );
+    }
+
+    #[test]
+    fn latency_is_ignored_for_parakeet() {
+        // Accepted (a valid chunk size) and carried, but the model takes no latency.
+        let settings =
+            Settings::parse("{\"model\": \"parakeet-tdt-0.6b-v3-int8\", \"model_latency_ms\": 80}")
+                .unwrap();
+        assert_eq!(settings.model, Model::ParakeetV3Int8);
+        assert_eq!(settings.model_latency_ms, Some(80));
     }
 
     #[test]

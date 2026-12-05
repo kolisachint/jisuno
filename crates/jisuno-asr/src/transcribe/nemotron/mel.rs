@@ -15,7 +15,8 @@
 //! as soon as their window is complete. [`MelStream::finish`] zero-extends
 //! the signal and applies NeMo's length mask: the frame at `n_samples / 160`
 //! is zeroed. A complete frame can never be that frame, so streamed frames
-//! equal the one-shot result.
+//! equal the one-shot result. `finish` can also compute silent frames past
+//! the end (the right context of the last encoder call).
 
 use std::sync::Arc;
 
@@ -34,9 +35,6 @@ const PAD: usize = N_FFT / 2;
 const BINS: usize = N_FFT / 2 + 1;
 /// Sample rate the front end is defined for.
 pub const SAMPLE_RATE: u32 = 16_000;
-/// Trailing silence `finish` appends: 2 s, as the reference's validation
-/// runs did, so the last real frames reach the decoder.
-pub const TAIL_SAMPLES: usize = 2 * SAMPLE_RATE as usize;
 
 /// Constants and tables of the front end, built once per model.
 pub struct MelFrontend {
@@ -174,17 +172,25 @@ impl MelStream {
         }
     }
 
-    /// End of the utterance: compute the remaining frames of the reference
-    /// (zero-extended signal), apply the length mask, and return the total
-    /// frame count `1 + n_samples / HOP`.
-    pub fn finish(&mut self) -> usize {
-        let n_frames = 1 + self.n_samples / HOP;
+    /// Frames of the utterance so far: `1 + n_samples / HOP`, the count the
+    /// reference produces for the samples pushed (before any silent tail).
+    pub fn real_frames(&self) -> usize {
+        1 + self.n_samples / HOP
+    }
+
+    /// End of the utterance. Computes the reference's frames for the pushed
+    /// samples (zero-extended, as `np.pad` does), applies the length mask to
+    /// the last one, and computes silent frames up to `pad_to` frames (zero
+    /// audio, so `ln(guard)` in every bin). Returns [`Self::real_frames`].
+    pub fn finish(&mut self, pad_to: usize) -> usize {
+        let n_frames = self.real_frames();
         let last = n_frames - 1;
-        let need = HOP * last + N_FFT;
+        let total = pad_to.max(n_frames);
+        let need = HOP * (total - 1) + N_FFT;
         if self.ypad.len() < need {
             self.ypad.resize(need, 0.0);
         }
-        while self.frame_count() < n_frames {
+        while self.frame_count() < total {
             self.compute_frame(self.frame_count());
         }
         let m = self.front.n_mels;
@@ -270,7 +276,7 @@ mod tests {
         // masked frame 12.
         let mut s = MelStream::new(test_front());
         s.push(&tone(2000));
-        let n = s.finish();
+        let n = s.finish(0);
         assert_eq!(n, 1 + 2000 / HOP);
         let m = 4;
         let f = s.frames();
@@ -300,7 +306,7 @@ mod tests {
         // reference produces (its FFT of zeros is exactly zero).
         let mut s = MelStream::new(test_front());
         s.push(&vec![0.0; 800]);
-        s.finish();
+        s.finish(0);
         let want = (5.960_464_477_539_063e-8f64).ln() as f32;
         assert_close(&s.frames()[..4], &[want; 4], 1e-5);
     }
@@ -310,7 +316,7 @@ mod tests {
         let audio = tone(3200);
         let mut one = MelStream::new(test_front());
         one.push(&audio);
-        let n1 = one.finish();
+        let n1 = one.finish(0);
 
         // 100 ms pushes (the streaming path's size) and an odd split.
         let mut hundred_ms = MelStream::new(test_front());
@@ -321,8 +327,8 @@ mod tests {
         for piece in audio.chunks(333) {
             odd.push(piece);
         }
-        assert_eq!(hundred_ms.finish(), n1);
-        assert_eq!(odd.finish(), n1);
+        assert_eq!(hundred_ms.finish(0), n1);
+        assert_eq!(odd.finish(0), n1);
         assert_eq!(hundred_ms.frames(), one.frames());
         assert_eq!(odd.frames(), one.frames());
     }
@@ -341,14 +347,14 @@ mod tests {
     fn reset_starts_a_new_utterance() {
         let mut s = MelStream::new(test_front());
         s.push(&tone(2000));
-        s.finish();
+        s.finish(0);
         s.reset();
         assert_eq!(s.frame_count(), 0);
         s.push(&tone(2000));
-        s.finish();
+        s.finish(0);
         let mut fresh = MelStream::new(test_front());
         fresh.push(&tone(2000));
-        fresh.finish();
+        fresh.finish(0);
         assert_eq!(s.frames(), fresh.frames());
     }
 

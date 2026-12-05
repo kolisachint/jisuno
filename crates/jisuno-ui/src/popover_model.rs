@@ -162,7 +162,8 @@ impl RecentItem {
 /// clipboard; this only names what to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PopoverModel {
-    /// The model id, e.g. `parakeet-tdt-0.6b-v3-int8`.
+    /// The `ModelRef` string: `parakeet-tdt-0.6b-v3-int8`, or `id@ms` for a
+    /// cache-aware model (`nemotron-speech-streaming-en-0.6b-int8@560`).
     pub model_name: String,
     pub model: ModelState,
     pub permissions: Permissions,

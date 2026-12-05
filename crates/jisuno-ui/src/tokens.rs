@@ -236,10 +236,6 @@ pub const SETTINGS_ROW_PAD: f32 = 8.0;
 /// Window sizes (§4 popover, §5 Settings, §6 Welcome).
 pub const POPOVER_W: f32 = 310.0;
 pub const POPOVER_PAD: f32 = 6.0;
-pub const SETTINGS_W: f32 = 800.0;
-pub const SETTINGS_H: f32 = 520.0;
-pub const SETTINGS_SIDEBAR_W: f32 = 168.0;
-pub const SETTINGS_PAD: f32 = 20.0;
 pub const WELCOME_W: f32 = 540.0;
 pub const WELCOME_H: f32 = 580.0;
 
@@ -417,8 +413,8 @@ impl Default for ThemeJson {
         Self {
             name: "jisuno-dark".into(),
             appearance: "system".into(),
-            accent_dictate: "#3a85f7".into(),
-            accent_command: "#e39b17".into(),
+            accent_dictate: "#8b5cf6".into(),
+            accent_command: "#06b6d4".into(),
             hud_style: "island".into(),
             show_latency: false,
         }

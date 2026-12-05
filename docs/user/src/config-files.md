@@ -101,8 +101,8 @@ through `jisuno control`. See [Agents](agents.md).
   "$schema": "./schemas/theme.schema.json",
   "name": "jisuno-dark",
   "appearance": "system",
-  "accent_dictate": "#3a85f7",
-  "accent_command": "#e39b17",
+  "accent_dictate": "#8b5cf6",
+  "accent_command": "#06b6d4",
   "hud": {"style": "island", "show_latency": false}
 }
 ```
@@ -112,8 +112,8 @@ through `jisuno control`. See [Agents](agents.md).
 | `$schema` | string | none | Path to the local schema. Keep it. |
 | `name` | enum | `jisuno-dark` | `jisuno-dark` or `jisuno-light`. The palette, used when `appearance` is `fixed`. |
 | `appearance` | enum | `system` | `system` follows macOS light and dark. `fixed` always uses `name`. |
-| `accent_dictate` | string, `#rrggbb` | `#3a85f7` | Dictation accent, lowercase hex, for example `#3a85f7`. |
-| `accent_command` | string, `#rrggbb` | `#e39b17` | Command accent, lowercase hex, for example `#e39b17`. |
+| `accent_dictate` | string, `#rrggbb` | `#8b5cf6` | Dictation accent (violet), lowercase hex, for example `#8b5cf6`. |
+| `accent_command` | string, `#rrggbb` | `#06b6d4` | Command accent (cyan), lowercase hex, for example `#06b6d4`. |
 | `hud.style` | enum | `island` | HUD style. `island` is the only value. |
 | `hud.show_latency` | boolean | `false` | Show the time in milliseconds after the Inserted line. |
 

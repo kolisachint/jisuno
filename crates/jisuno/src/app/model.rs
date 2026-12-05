@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::App;
+use jisuno_asr::setup::{Model as AsrModel, ModelRef};
+use jisuno_asr::transcribe::Streaming;
 use jisuno_logic::hold::Input;
 use jisuno_logic::settings::{self, Settings};
 use jisuno_ui::hud_model::{tail_text, HudState as UiHud, PARTIAL_TAIL_CHARS};
@@ -38,11 +40,45 @@ pub(crate) enum DownloadEvent {
     Failed { model_id: String, err: String },
 }
 
-pub(crate) fn model_id(settings: &Settings) -> String {
-    match settings.model {
-        settings::Model::ParakeetV3Int8 => "parakeet-tdt-0.6b-v3-int8".to_string(),
-        settings::Model::ParakeetV2Int8 => "parakeet-tdt-0.6b-v2-int8".to_string(),
+/// The registry model for a `settings.json` model.
+pub(crate) fn asr_model(model: settings::Model) -> AsrModel {
+    match model {
+        settings::Model::ParakeetV3Int8 => AsrModel::ParakeetV3Int8,
+        settings::Model::ParakeetV2Int8 => AsrModel::ParakeetV2Int8,
+        settings::Model::NemotronStreamingEnInt8 => AsrModel::NemotronStreamingEnInt8,
     }
+}
+
+/// The `ModelRef` string the app keeps and the worker loads: `id`, or `id@ms`
+/// for a cache-aware model. A cache-aware model always carries its latency:
+/// the setting, or the model default when `model_latency_ms` is null. Parakeet
+/// takes no suffix, so a latency setting does not restart it.
+pub(crate) fn model_ref(settings: &Settings) -> String {
+    let model = asr_model(settings.model);
+    let latency_ms = match model.info().streaming {
+        Streaming::CacheAware { default_ms, .. } => {
+            Some(settings.model_latency_ms.unwrap_or(default_ms))
+        }
+        Streaming::PauseSplit => None,
+    };
+    ModelRef { model, latency_ms }.to_string()
+}
+
+/// The streaming latency of a `ModelRef` string, when it has one.
+pub(crate) fn latency_of(name: &str) -> Option<u32> {
+    ModelRef::parse(name).ok().and_then(|spec| spec.latency_ms)
+}
+
+/// The registry id of a `ModelRef` string (`id` or `id@ms`).
+pub(crate) fn model_id_part(name: &str) -> &str {
+    name.split_once('@').map_or(name, |(id, _)| id)
+}
+
+/// Whether the model named by a `ModelRef` string is installed.
+pub(crate) fn model_ready(name: &str) -> bool {
+    ModelRef::parse(name)
+        .map(|spec| spec.model.is_ready())
+        .unwrap_or(false)
 }
 
 // --- Model lifecycle ---
@@ -515,6 +551,70 @@ impl AppState {
             FromWorker::Crashed { err } => {
                 self.on_worker_crashed(cx, &err);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{latency_of, model_id_part, model_ref};
+    use jisuno_logic::settings::{Model, Settings};
+
+    fn settings(text: &str) -> Settings {
+        Settings::parse(text).expect("valid settings")
+    }
+
+    #[test]
+    fn parakeet_refs_take_no_latency() {
+        assert_eq!(model_ref(&Settings::default()), "parakeet-tdt-0.6b-v3-int8");
+        // A latency setting does not change a Parakeet ref, so it never restarts the model.
+        let with_latency =
+            settings("{\"model\": \"parakeet-tdt-0.6b-v2-int8\", \"model_latency_ms\": 80}");
+        assert_eq!(model_ref(&with_latency), "parakeet-tdt-0.6b-v2-int8");
+        assert_eq!(latency_of(&model_ref(&with_latency)), None);
+    }
+
+    #[test]
+    fn nemotron_ref_carries_the_default_or_the_set_latency() {
+        let default = settings("{\"model\": \"nemotron-speech-streaming-en-0.6b-int8\"}");
+        assert_eq!(default.model, Model::NemotronStreamingEnInt8);
+        assert_eq!(
+            model_ref(&default),
+            "nemotron-speech-streaming-en-0.6b-int8@560"
+        );
+        let set = settings(
+            "{\"model\": \"nemotron-speech-streaming-en-0.6b-int8\", \"model_latency_ms\": 160}",
+        );
+        assert_eq!(
+            model_ref(&set),
+            "nemotron-speech-streaming-en-0.6b-int8@160"
+        );
+        assert_eq!(latency_of(&model_ref(&set)), Some(160));
+        assert_eq!(
+            model_id_part(&model_ref(&set)),
+            "nemotron-speech-streaming-en-0.6b-int8"
+        );
+    }
+
+    #[test]
+    fn explicit_default_latency_is_the_same_ref() {
+        // null and 560 load the same model, so the app does not reload on the change.
+        let null = settings("{\"model\": \"nemotron-speech-streaming-en-0.6b-int8\"}");
+        let explicit = settings(
+            "{\"model\": \"nemotron-speech-streaming-en-0.6b-int8\", \"model_latency_ms\": 560}",
+        );
+        assert_eq!(model_ref(&null), model_ref(&explicit));
+    }
+
+    #[test]
+    fn model_refs_parse_back_to_the_worker_spec() {
+        for name in [
+            "parakeet-tdt-0.6b-v3-int8",
+            "nemotron-speech-streaming-en-0.6b-int8@80",
+            "nemotron-speech-streaming-en-0.6b-int8@1120",
+        ] {
+            let spec = jisuno_asr::setup::ModelRef::parse(name).expect(name);
+            assert_eq!(spec.to_string(), name);
         }
     }
 }

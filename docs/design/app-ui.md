@@ -58,8 +58,7 @@ Primary button: fill `dictate_text`, label `#ffffff` (light, 7.1:1) or `#15131f`
 
 Theme resolution (`Theme::from_theme_json`): `appearance` `system` follows macOS (`fixed` uses `name`). A custom
 `accent_dictate` or `accent_command` keeps its fill, and its text variant is derived with `legible` (4.5:1).
-The `theme.json` defaults `#3a85f7` and `#e39b17` count as unset, so the violet and cyan fills above apply.
-Open item in §13: the defaults in `crates/jisuno-logic/defaults/theme.json` should carry the token values.
+The `theme.json` defaults `#8b5cf6` and `#06b6d4` count as unset, so the violet and cyan fills above apply.
 
 HUD, always dark whatever the palette (`HUD_TOKENS`). Contrast on the HUD fill `#141122`:
 
@@ -447,10 +446,10 @@ family (Nemotron), and the colour tokens of `tokens.rs`. Each item is a decision
 
 Open items (for the owner; not done in the docs):
 
-- `crates/jisuno-logic/defaults/theme.json` has the accents `#3a85f7` and `#e39b17`. The palette uses violet and
-  cyan (`tokens.rs`), and the code treats the defaults as unset. The defaults should match the tokens.
-- `tokens.rs` has both `SETTINGS_W` × `SETTINGS_H` (800 × 520) and `SETTINGS_WINDOW_W` × `SETTINGS_WINDOW_H`
-  (860 × 580). One pair should go; this doc uses 860 × 580.
+- Resolved: `crates/jisuno-logic/defaults/theme.json` carries the token accents `#8b5cf6` (dictate) and `#06b6d4`
+  (command), matching `tokens.rs`. The code still treats these as unset.
+- Resolved: the 800 × 520 `SETTINGS_W`/`SETTINGS_H` constants are gone. The Settings window is 860 × 580
+  (`SETTINGS_WINDOW_W` × `SETTINGS_WINDOW_H`).
 - The Nemotron mirror asset names: `setup.rs` expects `nemotron-encoder-80ms.int8.onnx` and similar, and
   `export-nemotron.yml` publishes `nemotron-en-0.6b-<file>`. They must match before a download from the release works.
 - `crates/jisuno-asr/PERF.md` still quotes the old 0.2 s pause (its lines 164 and 195). It is under `crates/`, so

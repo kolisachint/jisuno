@@ -31,7 +31,10 @@ const MAX_LINE: u64 = 4 * 1024;
 /// child RSS while the model is warm; `None` falls back to this process.
 #[derive(Debug, Clone)]
 pub(crate) struct SocketSnapshot {
+    /// The registry model id (`parakeet-tdt-0.6b-v3-int8`).
     pub(crate) model: String,
+    /// Streaming latency of a cache-aware model, in ms.
+    pub(crate) latency_ms: Option<u32>,
     pub(crate) state: String,
     pub(crate) rss_mb: Option<u64>,
     /// Recording or transcribing: unload is refused (the hold would lose its audio).
@@ -70,6 +73,7 @@ fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<Hoo
         Request::Status => (
             Response::status(
                 snapshot.model.clone(),
+                snapshot.latency_ms,
                 &snapshot.state,
                 snapshot.rss_mb.unwrap_or_else(process_rss_mb),
             ),

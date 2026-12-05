@@ -166,8 +166,7 @@ published unsigned with a warning, and the cask is not uploaded.
 Manual (`workflow_dispatch`). Downloads the Parakeet v3 and v2 int8 model files
 from HuggingFace and uploads them to this repo's `models-v1` release, as the
 fallback source for `jisuno setup`. Uses only `GITHUB_TOKEN`. Not synced with
-upstream; re-run by hand if upstream changes. `ci-templates/mirror-models.yml`
-is a copy of the same file; keep both identical.
+upstream; re-run by hand if upstream changes.
 
 ## `export-nemotron.yml`
 

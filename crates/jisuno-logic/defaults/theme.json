@@ -2,8 +2,8 @@
   "$schema": "./schemas/theme.schema.json",
   "name": "jisuno-dark",
   "appearance": "system",
-  "accent_dictate": "#3a85f7",
-  "accent_command": "#e39b17",
+  "accent_dictate": "#8b5cf6",
+  "accent_command": "#06b6d4",
   "hud": {
     "style": "island",
     "show_latency": false

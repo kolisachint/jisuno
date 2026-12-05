@@ -21,7 +21,7 @@ use jisuno_platform::{
 };
 use jisuno_ui::hud_model::HudState as UiHud;
 
-use super::model::{model_id, ModelState};
+use super::model::{model_ref, ModelState};
 use super::state::{AppState, SECURE_POLL_MS};
 use super::tap_config_for;
 
@@ -311,7 +311,7 @@ impl AppState {
                     self.apply_timing(limit_s);
                 }
             }
-            let new_model = model_id(&fresh);
+            let new_model = model_ref(&fresh);
             if new_model != self.model_name {
                 self.model_name.clone_from(&new_model);
                 match model_switch_action(&self.model_state, !self.can_unload()) {

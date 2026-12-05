@@ -26,13 +26,13 @@
       "type": "string",
       "description": "Dictate accent fill, as #rrggbb (lowercase). Text variants are derived from it for legibility.",
       "pattern": "^#[0-9a-f]{6}$",
-      "default": "#3a85f7"
+      "default": "#8b5cf6"
     },
     "accent_command": {
       "type": "string",
       "description": "Command accent fill, as #rrggbb (lowercase). Text variants are derived from it for legibility.",
       "pattern": "^#[0-9a-f]{6}$",
-      "default": "#e39b17"
+      "default": "#06b6d4"
     },
     "hud": {
       "type": "object",

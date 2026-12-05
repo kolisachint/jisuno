@@ -42,7 +42,6 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use gpui::{ActivationPolicy, App, AsyncApp, QuitMode};
-use jisuno_asr::setup::Model as AsrModel;
 use jisuno_logic::embedded;
 use jisuno_logic::hold::{CapturedKey, HoldKind, HoldMachine, Timing};
 use jisuno_logic::keybindings::{self, Command, Key, Keybindings};
@@ -55,7 +54,7 @@ use jisuno_platform::{
 use jisuno_ui::hud_model::HudState as UiHud;
 
 use crate::app::config::{mark_tap_down, read_file, stamp};
-use crate::app::model::{model_id, ModelState};
+use crate::app::model::{latency_of, model_id_part, model_ready, model_ref, ModelState};
 use crate::app::state::{AppState, Holder, LEVEL_HISTORY, TICK_MS};
 use crate::app::worker::worker_main;
 
@@ -317,7 +316,8 @@ pub fn run(opts: AppOptions) {
     std::thread::spawn(move || worker_main(worker_rx, worker_tx));
 
     let socket_snapshot = Arc::new(Mutex::new(socket::SocketSnapshot {
-        model: model_id(&settings_holder.current),
+        model: model_id_part(&model_ref(&settings_holder.current)).to_string(),
+        latency_ms: latency_of(&model_ref(&settings_holder.current)),
         state: "unloaded".to_string(),
         rss_mb: None,
         busy: false,
@@ -442,12 +442,10 @@ pub fn run(opts: AppOptions) {
             show_latency: theme_holder.current.show_latency,
             handsfree_armed: false,
             perm_granted: [true, true, true],
-            model_present: AsrModel::parse(&model_id(&settings))
-                .map(|m| m.is_ready())
-                .unwrap_or(false),
+            model_present: model_ready(&model_ref(&settings)),
             model_state: ModelState::Unloaded,
             model_gen: 0,
-            model_name: model_id(&settings),
+            model_name: model_ref(&settings),
             stream: None,
             stream_seq: 0,
             stream_begun: false,

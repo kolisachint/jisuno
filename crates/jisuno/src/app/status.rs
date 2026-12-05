@@ -5,8 +5,9 @@
 use std::sync::{Mutex, OnceLock};
 
 use jisuno_platform::{permissions::Pane, status_item::IconState};
+use jisuno_ui::settings_model::short_model_label;
 
-use super::model::ModelState;
+use super::model::{latency_of, model_id_part, ModelState};
 use super::socket::state_name;
 use super::state::AppState;
 
@@ -55,7 +56,7 @@ impl AppState {
             self.status.set_icon(state, warning, self.secure_now);
         }
 
-        let line = match self.model_state {
+        let state_line = match self.model_state {
             ModelState::Warm => {
                 let mins = self.settings.unload_after_idle_min;
                 if mins == 0 {
@@ -71,6 +72,8 @@ impl AppState {
             ModelState::Unloaded => "Not downloaded".to_string(),
             ModelState::Failed => "Load failed".to_string(),
         };
+        // The model name first: `Nemotron streaming · 560 ms · Warm · …`.
+        let line = format!("{} · {state_line}", short_model_label(&self.model_name));
         if line != self.model_line {
             self.model_line = line.clone();
             self.status.set_model_line(&line);
@@ -98,11 +101,17 @@ impl AppState {
     pub(crate) fn refresh_socket_snapshot(&mut self) {
         let state = state_name(&self.model_state).to_string();
         let busy = !self.can_unload();
+        let model = model_id_part(&self.model_name);
+        let latency_ms = latency_of(&self.model_name);
         if let Ok(mut snapshot) = self.socket_snapshot.lock() {
-            if snapshot.state != state || snapshot.model != self.model_name || snapshot.busy != busy
+            if snapshot.state != state
+                || snapshot.model != model
+                || snapshot.latency_ms != latency_ms
+                || snapshot.busy != busy
             {
                 snapshot.state = state;
-                snapshot.model.clone_from(&self.model_name);
+                model.clone_into(&mut snapshot.model);
+                snapshot.latency_ms = latency_ms;
                 snapshot.busy = busy;
             }
         }

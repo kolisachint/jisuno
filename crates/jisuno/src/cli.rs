@@ -331,6 +331,11 @@ fn run_model(args: ModelArgs) -> i32 {
     match args.command {
         ModelCommand::Status => {
             println!("{}", response.state.as_deref().unwrap_or("unloaded"));
+            // A second line only for a cache-aware model: scripts reading the
+            // state line are unaffected.
+            if let Some(ms) = response.latency_ms {
+                println!("latency {ms} ms");
+            }
         }
         ModelCommand::Warm | ModelCommand::Unload => {
             println!("ok");

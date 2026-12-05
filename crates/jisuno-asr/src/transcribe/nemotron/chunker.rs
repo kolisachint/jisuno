@@ -7,10 +7,6 @@ use anyhow::bail;
 
 use super::config::Setting;
 
-/// Shortest tail of new mel frames the encoder runs on. A shorter remainder
-/// ends the stream (validate.py `SAMPLING_FRAMES`).
-pub const MIN_TAIL_FRAMES: usize = 8;
-
 /// Frame geometry of one latency setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Geometry {
@@ -48,6 +44,21 @@ impl Geometry {
     }
 }
 
+/// Mel frames the stream is computed to when a finished utterance of
+/// `n_frames` real frames is followed by `right` frames of silent right
+/// context: the end of the last chunk that holds frame `n_frames + right - 1`.
+///
+/// Chunk `k` covers `[k * shift, k * shift + chunk)`, so the last chunk that
+/// runs is `k = (valid - 1) / shift` with `valid = n_frames + right`. Frames
+/// past `valid` are beyond the encoder `length`, so they only fill the window.
+pub fn tail_end(geo: Geometry, n_frames: usize, right: usize) -> usize {
+    let valid = n_frames + right;
+    if valid == 0 {
+        return 0;
+    }
+    ((valid - 1) / geo.shift) * geo.shift + geo.chunk
+}
+
 /// One encoder call: the new frames `[start, end)` and their cache prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkSpec {
@@ -55,7 +66,8 @@ pub struct ChunkSpec {
     pub index: usize,
     /// First new mel frame (`k * shift`).
     pub start: usize,
-    /// One past the last new mel frame (`min(start + chunk, n_frames)`).
+    /// One past the last new mel frame (`start + chunk`; tail windows are
+    /// full width too, see [`tail_end`]).
     pub end: usize,
 }
 
@@ -107,17 +119,15 @@ impl Planner {
         Some(self.take(self.start + self.geo.chunk))
     }
 
-    /// After `finish`: the next chunk of a stream with `n_frames` final mel
-    /// frames. The last one may be short; a remainder under
-    /// [`MIN_TAIL_FRAMES`] is dropped (validate.py behaviour).
-    pub fn last(&mut self, n_frames: usize) -> Option<ChunkSpec> {
-        if self.start >= n_frames {
+    /// After `finish`: the next chunk that holds a valid frame, for a stream
+    /// whose first `valid` mel frames are real or silent right context. Its
+    /// window is always full width: [`tail_end`] computed the mel frames up
+    /// to its end.
+    pub fn last(&mut self, valid: usize) -> Option<ChunkSpec> {
+        if self.start >= valid {
             return None;
         }
-        let end = (self.start + self.geo.chunk).min(n_frames);
-        if end - self.start < MIN_TAIL_FRAMES {
-            return None;
-        }
+        let end = self.start + self.geo.chunk;
         Some(self.take(end))
     }
 
@@ -164,6 +174,11 @@ mod tests {
     const GEO_80: Geometry = Geometry {
         chunk: 8,
         shift: 8,
+        pre: 9,
+    };
+    const GEO_160: Geometry = Geometry {
+        chunk: 16,
+        shift: 16,
         pre: 9,
     };
     const GEO_560: Geometry = Geometry {
@@ -222,37 +237,67 @@ mod tests {
     }
 
     #[test]
-    fn last_chunk_is_partial_and_short_tails_are_dropped() {
-        // 300 frames at 560 ms: chunks start 0, 56, 112, 168, 224, 280.
+    fn tail_runs_the_chunks_that_hold_valid_frames() {
+        // 300 valid frames at 560 ms: chunks start 0, 56, ..., 280. Every
+        // window is full width; the last one has 29 frames of cache + new
+        // mel frames up to 300 and is masked beyond `length`.
         let mut p = Planner::new(GEO_560);
         let mut all = Vec::new();
         while let Some(s) = p.last(300) {
             all.push(s);
         }
         assert_eq!(all.len(), 6);
-        assert_eq!(all[5], spec(5, 280, 300));
-        assert_eq!(all[5].width(GEO_560), 29);
+        assert_eq!(all[5], spec(5, 280, 336));
+        assert_eq!(all[5].width(GEO_560), 65);
         assert_eq!(all[5].length(GEO_560, 300), 29);
+    }
 
-        // 285 frames: the 280 chunk has 5 new frames, under the 8-frame floor.
+    #[test]
+    fn short_remainder_of_real_frames_is_not_dropped() {
+        // 285 valid frames: the chunk at 280 holds 5 real frames. It still
+        // runs, or the last real frames would never reach the decoder.
         let mut p = Planner::new(GEO_560);
         let mut count = 0;
         while p.last(285).is_some() {
             count += 1;
         }
-        assert_eq!(count, 5);
+        assert_eq!(count, 6);
     }
 
     #[test]
-    fn tail_chunk_of_eight_frames_is_kept() {
-        let mut p = Planner::new(GEO_80);
-        let mut last = None;
-        while let Some(s) = p.last(24) {
-            last = Some(s);
-        }
-        // Chunks at 0, 8, 16; the one at 16 has 8 frames and is kept.
-        assert_eq!(last, Some(spec(2, 16, 24)));
-        assert_eq!(spec(2, 16, 24).width(GEO_80), 17);
+    fn tail_after_streaming_runs_only_the_unencoded_chunks() {
+        // Streaming encoded chunk 0 (56 frames). 60 valid frames leave one
+        // call at start 56, and none once the valid frames end inside chunk 0.
+        let mut p = Planner::new(GEO_560);
+        assert_eq!(p.ready(56), Some(spec(0, 0, 56)));
+        assert_eq!(p.last(60), Some(spec(1, 56, 112)));
+        assert_eq!(p.last(60), None);
+        let mut p = Planner::new(GEO_560);
+        p.ready(56);
+        assert_eq!(p.last(56), None);
+    }
+
+    #[test]
+    fn tail_end_is_the_end_of_the_chunk_holding_the_last_valid_frame() {
+        // 560 ms: frame 299 is in chunk 5 (280..336).
+        assert_eq!(tail_end(GEO_560, 300, 0), 336);
+        // Chunk boundaries: frame 55 ends chunk 0, frame 56 starts chunk 1.
+        assert_eq!(tail_end(GEO_560, 56, 0), 56);
+        assert_eq!(tail_end(GEO_560, 57, 0), 112);
+        // 48 frames of silent right context (6 encoder frames) reach chunk 6.
+        assert_eq!(tail_end(GEO_560, 300, 48), 392);
+    }
+
+    #[test]
+    fn tail_end_per_latency_setting() {
+        // 80 ms: chunk 8, no right context.
+        assert_eq!(tail_end(GEO_80, 25, 0), 32);
+        assert_eq!(tail_end(GEO_80, 0, 0), 0);
+        // 160 ms: chunk 16, 1 encoder frame of right context (8 mel frames).
+        assert_eq!(tail_end(GEO_160, 50, 8), 64);
+        // 1120 ms: chunk 112, 13 encoder frames of right context (104 mel).
+        assert_eq!(tail_end(GEO_1120, 1, 0), 112);
+        assert_eq!(tail_end(GEO_1120, 100, 104), 224);
     }
 
     #[test]

@@ -33,17 +33,17 @@ use jisuno_ui::popover_model::{
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
 use jisuno_ui::settings_model::{
     command_rows, feed_recorded_key, file_rows, performance_rows, AppearanceModel, AudioModel,
-    CardStatus, GeneralModel, KeybindingRow, ModelId, ModelPaneModel, Pane as SettingsPane,
-    PerfRow, RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
+    CardStatus, GeneralModel, KeybindingRow, LatencyModel, ModelFacts, ModelId, ModelPaneModel,
+    Pane as SettingsPane, PerfRow, RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
 };
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
-use jisuno_ui::tokens::{Theme, POPOVER_W};
+use jisuno_ui::tokens::{Theme, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W};
 use jisuno_ui::welcome_model::{
     DownloadProgress, LinuxSteps, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
 };
 use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 
-use super::model::ModelState as AppModelState;
+use super::model::{latency_of, model_id_part, model_ref, ModelState as AppModelState};
 use super::state::AppState;
 
 /// Toast lifetime after `CopyRecent` (§4: `Copied`).
@@ -327,7 +327,9 @@ impl AppState {
         match intent {
             PopoverIntent::WarmModel => self.start_load(cx, "popover"),
             PopoverIntent::UnloadModel => self.unload_model("popover"),
-            PopoverIntent::DownloadModel => self.start_download(self.model_name.clone()),
+            PopoverIntent::DownloadModel => {
+                self.start_download(model_id_part(&self.model_name).to_string())
+            }
             PopoverIntent::CopyRecent(index) => {
                 let text = self
                     .popover_model()
@@ -546,8 +548,8 @@ impl AppState {
         let model_open = model.clone();
         let emit_open = emit.clone();
         let screen = Self::display_metrics(cx);
-        let win_w = 800.0f32;
-        let win_h = 520.0f32;
+        let win_w = SETTINGS_WINDOW_W;
+        let win_h = SETTINGS_WINDOW_H;
         let win_bounds = Bounds {
             origin: Point {
                 x: px(((screen.width - f64::from(win_w)) / 2.0).max(0.0) as f32),
@@ -601,14 +603,16 @@ impl AppState {
         let selected = match s.model {
             settings::Model::ParakeetV3Int8 => ModelId::V3,
             settings::Model::ParakeetV2Int8 => ModelId::V2,
+            settings::Model::NemotronStreamingEnInt8 => ModelId::NemotronStreamingInt8,
         };
         let selected_file_id = selected.file_id();
         let downloaded = jisuno_asr::setup::Model::parse(selected_file_id)
             .map(|m| m.is_ready())
             .unwrap_or(false);
+        let loaded_id = model_id_part(&self.model_name);
         let (warm, loading) = match self.model_state {
-            AppModelState::Warm => (self.model_name == selected_file_id, false),
-            AppModelState::Loading { .. } => (false, self.model_name == selected_file_id),
+            AppModelState::Warm => (loaded_id == selected_file_id, false),
+            AppModelState::Loading { .. } => (false, loaded_id == selected_file_id),
             _ => (false, false),
         };
         let download_percent = self
@@ -695,7 +699,7 @@ impl AppState {
                     settings::ModelLoad::AtLogin => "at_login".into(),
                 },
                 unload_after_idle_min: s.unload_after_idle_min,
-                cards: ModelPaneModel::cards_for(selected, |id| {
+                cards: ModelPaneModel::cards_for(selected, &model_facts(), |id| {
                     let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
                         .map(|m| m.is_ready())
                         .unwrap_or(false);
@@ -705,8 +709,11 @@ impl AppState {
                         (false, false) => CardStatus::NotDownloaded,
                     }
                 }),
-                // Cache-aware models are not selectable in the app yet.
-                latency: None,
+                // The latency card shows for the cache-aware model, at the
+                // setting (or its default when null).
+                latency: latency_of(&model_ref(s))
+                    .map(LatencyModel::nemotron)
+                    .and_then(|latency| ModelPaneModel::latency_for(selected, latency)),
             },
             keybinding_rows: keep_binding_ui
                 .map(|model| model.keybinding_rows.clone())
@@ -807,9 +814,12 @@ impl AppState {
                 "model",
                 serde_json::Value::String(id.file_id().to_string()),
             ),
-            SettingsIntent::SetLatency(ms) => {
-                self.log(&format!("streaming latency {ms} ms: not wired yet"));
-            }
+            SettingsIntent::SetLatency(ms) => self.write_setting(
+                cx,
+                "settings",
+                "model_latency_ms",
+                serde_json::Value::from(ms),
+            ),
             SettingsIntent::TestMic => self.log("mic level meter comes later"),
             SettingsIntent::RunBench => self.run_bench(),
             SettingsIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
@@ -1065,6 +1075,29 @@ impl AppState {
 }
 
 /// Apply a shown conflict: the other command loses the key (Replace, §9).
+/// The Model pane's cards, from the registry in `Model::all()` order: the
+/// pinned download size and the licence badge of each model.
+fn model_facts() -> Vec<ModelFacts> {
+    jisuno_asr::setup::Model::all()
+        .into_iter()
+        .filter_map(|model| {
+            Some(ModelFacts {
+                id: ModelId::from_file_id(model.id())?,
+                size_bytes: model.total_size(),
+                licence: licence_badge(model.info().licence.name),
+            })
+        })
+        .collect()
+}
+
+/// The short licence badge for a registry licence name (`NVIDIA OML`, `CC-BY-4.0`).
+fn licence_badge(name: &str) -> String {
+    match name {
+        "NVIDIA Open Model License" => "NVIDIA OML".to_string(),
+        other => other.to_string(),
+    }
+}
+
 fn apply_pending_replace(model: &mut SettingsModel) {
     let (Some(recording), Some(pending)) =
         (model.recording.clone(), model.pending_conflict.clone())
@@ -1314,7 +1347,9 @@ impl AppState {
                     self.log(&format!("open settings pane: {e:#}"));
                 }
             }
-            WelcomeIntent::DownloadModel => self.start_download(self.model_name.clone()),
+            WelcomeIntent::DownloadModel => {
+                self.start_download(model_id_part(&self.model_name).to_string())
+            }
             WelcomeIntent::CopyText(text) => copy_to_clipboard(&text),
             WelcomeIntent::WriteHyprlandConfig => self.write_hyprland_config_file(),
             WelcomeIntent::Start => {
@@ -1512,7 +1547,7 @@ impl AppState {
         self.bench_running = true;
         self.bench_error = None;
         let tx = self.bench_tx.clone();
-        let model = self.model_name.clone();
+        let model = model_id_part(&self.model_name).to_string();
         std::thread::spawn(move || {
             let sibling = std::env::current_exe()
                 .ok()
@@ -1621,8 +1656,55 @@ fn set_json_key(
 
 #[cfg(test)]
 mod tests {
-    use super::set_json_key;
+    use super::{licence_badge, model_facts, set_json_key};
+    use jisuno_ui::settings_model::{ModelFacts, ModelId};
     use serde_json::json;
+
+    #[test]
+    fn model_cards_come_from_the_registry() {
+        let facts = model_facts();
+        let ids: Vec<ModelId> = facts.iter().map(|f| f.id).collect();
+        assert_eq!(ids, ModelId::ALL);
+        let nemotron = facts
+            .iter()
+            .find(|f| f.id == ModelId::NemotronStreamingInt8)
+            .unwrap();
+        assert_eq!(nemotron.licence, "NVIDIA OML");
+        assert_eq!(
+            nemotron.size_bytes,
+            jisuno_asr::setup::Model::NemotronStreamingEnInt8.total_size()
+        );
+        assert_eq!(ModelFacts::sample(ModelId::V3).licence, "CC-BY-4.0");
+    }
+
+    #[test]
+    fn licence_names_map_to_short_badges() {
+        assert_eq!(licence_badge("NVIDIA Open Model License"), "NVIDIA OML");
+        assert_eq!(licence_badge("CC-BY-4.0"), "CC-BY-4.0");
+    }
+
+    #[test]
+    fn settings_latency_options_match_the_registry() {
+        let streaming = jisuno_asr::setup::Model::NemotronStreamingEnInt8
+            .info()
+            .streaming;
+        let jisuno_asr::transcribe::Streaming::CacheAware {
+            latencies_ms,
+            default_ms,
+        } = streaming
+        else {
+            panic!("nemotron must be cache-aware");
+        };
+        assert_eq!(
+            latencies_ms,
+            jisuno_ui::settings_model::NEMOTRON_LATENCIES_MS
+        );
+        assert_eq!(default_ms, 560);
+        assert_eq!(
+            jisuno_logic::settings::MODEL_LATENCIES_MS,
+            jisuno_ui::settings_model::NEMOTRON_LATENCIES_MS
+        );
+    }
 
     #[test]
     fn sets_top_and_dotted_keys_creating_parents() {

@@ -40,9 +40,9 @@ mod config;
 mod mel;
 mod rnnt;
 
-use chunker::{ChunkSpec, Geometry, Planner};
+use chunker::{tail_end, ChunkSpec, Geometry, Planner};
 use config::{PreprocessorConfig, Setting, StreamingConfig};
-use mel::{MelFrontend, MelStream, TAIL_SAMPLES};
+use mel::{MelFrontend, MelStream};
 use rnnt::{decode_chunk, Encoded, Joint, JointOut, RnntState};
 
 // --- Encoder (encoder_<ms>ms.int8.onnx) I/O ---
@@ -478,14 +478,16 @@ impl NemotronSession {
         }
     }
 
-    /// Queue one window of the current stream.
-    fn send_chunk(&self, spec: ChunkSpec) -> anyhow::Result<()> {
+    /// Queue one window of the current stream. `available` is the number of
+    /// mel frames the encoder may use (the complete frames while streaming,
+    /// the valid frames at the tail).
+    fn send_chunk(&self, spec: ChunkSpec, available: usize) -> anyhow::Result<()> {
         let window = chunker::window_channel_major(self.mel.frames(), N_MELS, self.geo, spec);
         self.send(Req::Chunk {
             gen: self.gen,
             window,
             width: spec.width(self.geo),
-            length: spec.length(self.geo, self.mel.frame_count()),
+            length: spec.length(self.geo, available),
         })
     }
 
@@ -529,8 +531,9 @@ impl NemotronSession {
         }
         self.has_audio = true;
         self.mel.push(pcm);
-        while let Some(spec) = self.planner.ready(self.mel.frame_count()) {
-            self.send_chunk(spec)?;
+        let available = self.mel.frame_count();
+        while let Some(spec) = self.planner.ready(available) {
+            self.send_chunk(spec, available)?;
         }
         self.drain(on_word);
         Ok(())
@@ -542,13 +545,16 @@ impl NemotronSession {
             return Ok(self.hypothesis());
         }
         self.drain(on_word);
-        // The reference pads 2 s of silence so the last frames are decoded.
-        let silence = [0.0f32; TAIL_SAMPLES];
-        self.mel.push(&silence);
-        let n_frames = self.mel.finish();
+        // Only the chunks that hold the last real frames still run. Their
+        // windows end at a chunk boundary, with `right` frames of silent
+        // right context counted as valid.
+        let n_real = self.mel.real_frames();
+        let right = tail_right_frames();
+        let valid = n_real + right;
+        self.mel.finish(tail_end(self.geo, n_real, right));
         self.finalized = true;
-        while let Some(spec) = self.planner.last(n_frames) {
-            self.send_chunk(spec)?;
+        while let Some(spec) = self.planner.last(valid) {
+            self.send_chunk(spec, valid)?;
         }
         self.send(Req::Finish { gen: self.gen })?;
         loop {
@@ -670,6 +676,14 @@ pub fn load(
     opts: &LoadOptions,
 ) -> anyhow::Result<Box<dyn AsrSession>> {
     Ok(Box::new(NemotronSession::load(info, dir, opts.latency_ms)?))
+}
+
+/// EXPERIMENT: silent right-context frames at the tail (env override).
+fn tail_right_frames() -> usize {
+    std::env::var("JISUNO_TAIL_RIGHT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 /// True when `JISUNO_PROFILE` is set: per-chunk encoder and decoder ms go to

@@ -72,6 +72,9 @@ pub struct Response {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Streaming latency of a cache-aware model, in ms. Absent for Parakeet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,10 +84,11 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn status(model: String, state: &str, rss_mb: u64) -> Self {
+    pub fn status(model: String, latency_ms: Option<u32>, state: &str, rss_mb: u64) -> Self {
         Self {
             ok: true,
             model: Some(model),
+            latency_ms,
             state: Some(state.to_string()),
             rss_mb: Some(rss_mb),
             error: None,
@@ -95,6 +99,7 @@ impl Response {
         Self {
             ok: true,
             model: None,
+            latency_ms: None,
             state: None,
             rss_mb: None,
             error: None,
@@ -105,6 +110,7 @@ impl Response {
         Self {
             ok: false,
             model: None,
+            latency_ms: None,
             state: None,
             rss_mb: None,
             error: Some(message.into()),
@@ -173,6 +179,9 @@ pub fn waybar_json(status: &Result<Response, ClientError>) -> String {
             let state = response.state.as_deref().unwrap_or("unknown");
             let model = response.model.as_deref().unwrap_or("no model");
             let mut tooltip = format!("Jisuno model: {model}\nState: {state}");
+            if let Some(ms) = response.latency_ms {
+                tooltip.push_str(&format!("\nLatency: {ms} ms"));
+            }
             if let Some(rss) = response.rss_mb {
                 tooltip.push_str(&format!("\nMemory: {rss} MB"));
             }
@@ -256,13 +265,24 @@ mod tests {
 
     #[test]
     fn response_round_trip() {
-        let status = Response::status("parakeet-tdt-0.6b-v3-int8".to_string(), "warm", 912);
+        let status = Response::status("parakeet-tdt-0.6b-v3-int8".to_string(), None, "warm", 912);
         let line = status.encode_line();
         assert_eq!(
             line,
             "{\"ok\":true,\"model\":\"parakeet-tdt-0.6b-v3-int8\",\"state\":\"warm\",\"rss_mb\":912}\n"
         );
         assert_eq!(Response::decode_line(&line), Ok(status));
+
+        // A cache-aware model carries its latency; Parakeet omits the key.
+        let nemotron = Response::status(
+            "nemotron-speech-streaming-en-0.6b-int8".to_string(),
+            Some(560),
+            "warm",
+            1046,
+        );
+        let line = nemotron.encode_line();
+        assert!(line.contains("\"latency_ms\":560"), "{line}");
+        assert_eq!(Response::decode_line(&line), Ok(nemotron));
 
         let ok = Response::ok();
         assert_eq!(ok.encode_line(), "{\"ok\":true}\n");
@@ -369,7 +389,7 @@ mod tests {
         let value = |line: String| -> serde_json::Value {
             serde_json::from_str(&line).expect("waybar output is JSON")
         };
-        let status = Response::status("parakeet-tdt-0.6b-v3-int8".to_string(), "warm", 912);
+        let status = Response::status("parakeet-tdt-0.6b-v3-int8".to_string(), None, "warm", 912);
         let warm = value(waybar_json(&Ok(status)));
         assert_eq!(warm["text"], "jisuno warm");
         assert_eq!(warm["class"], "warm");

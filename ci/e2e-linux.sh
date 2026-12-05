@@ -14,6 +14,12 @@
 # Usage:
 #   JISUNO_MODELS_DIR=... JISUNO_E2E_WAV=... ci/e2e-linux.sh
 #
+# JISUNO_E2E_MODEL selects the model in settings.json (default: the settings
+# default, Parakeet v3). Set it to nemotron-speech-streaming-en-0.6b-int8 to
+# run the streaming model: the run then also requires a live PARTIAL in the
+# listening HUD screenshot and the `latency 560 ms` line from `model status`.
+# Use a separate JISUNO_E2E_OUT per run.
+#
 # Outputs (JISUNO_E2E_OUT, default $TMPDIR/jisuno-e2e): screenshots under
 # shots/, the typed text in typed.txt, sway.log and the app log.
 
@@ -46,7 +52,20 @@ export XDG_RUNTIME_DIR="$RUN/xdg"
 mkdir -m 700 -p "$XDG_RUNTIME_DIR"
 export HOME="$RUN/home"
 mkdir -p "$HOME/.config/jisuno"
-echo '{}' >"$HOME/.config/jisuno/settings.json"
+case "${JISUNO_E2E_MODEL:-}" in
+"")
+    echo '{}' >"$HOME/.config/jisuno/settings.json"
+    ;;
+parakeet-tdt-0.6b-v3-int8 | parakeet-tdt-0.6b-v2-int8 | nemotron-speech-streaming-en-0.6b-int8)
+    printf '{"model": "%s"}\n' "$JISUNO_E2E_MODEL" >"$HOME/.config/jisuno/settings.json"
+    ;;
+*)
+    echo "e2e: unknown JISUNO_E2E_MODEL '$JISUNO_E2E_MODEL'" >&2
+    exit 1
+    ;;
+esac
+STREAMING=0
+[ "${JISUNO_E2E_MODEL:-}" = nemotron-speech-streaming-en-0.6b-int8 ] && STREAMING=1
 export OUT="$OUT_DIR/typed.txt"
 unset DISPLAY
 
@@ -124,7 +143,12 @@ SOCK="$XDG_RUNTIME_DIR/jisuno/jisuno.sock"
 wait_for "the control socket" 30 test -S "$SOCK"
 wait_for "the app to answer" 15 "$BIN" ctl status
 "$BIN" model warm >/dev/null
-wait_for "the model to warm" 120 sh -c "[ \"\$('$BIN' model status)\" = warm ]"
+# `model status` prints the state on line 1; a latency line follows for a
+# cache-aware model.
+wait_for "the model to warm" 120 sh -c "[ \"\$('$BIN' model status | head -1)\" = warm ]"
+if [ "$STREAMING" -eq 1 ]; then
+    [ "$("$BIN" model status | sed -n 2p)" = "latency 560 ms" ] || die "model status has no latency line for nemotron"
+fi
 echo "e2e: model warm"
 
 shot() {
@@ -137,11 +161,16 @@ fixture_seconds="$(python3 -c 'import sys, wave; w = wave.open(sys.argv[1]); pri
 # --- dictation: hold, screenshot while listening, let the fixture play, release ---
 echo "e2e: dictation ($fixture_seconds s fixture)"
 "$BIN" ctl dictate-start
-sleep 1.5
+sleep 2
+if [ "$STREAMING" -eq 1 ]; then
+    # The streaming model shows live text: wait for a partial, then shoot.
+    wait_for "a live partial while listening" 4 log_has "partial: "
+    sleep 0.3
+fi
 shot 01-listening
 # The debug WAV plays in real time, so keep the hold open for the whole
 # fixture plus a margin, or the transcript is cut short.
-sleep "$(python3 -c 'import sys; print(max(0.0, float(sys.argv[1]) + 1.0 - 1.5))' "$fixture_seconds")"
+sleep "$(python3 -c 'import sys; print(max(0.0, float(sys.argv[1]) + 1.0 - 2.0))' "$fixture_seconds")"
 "$BIN" ctl dictate-stop
 
 wait_for "the first insert" 40 log_has "inserted "

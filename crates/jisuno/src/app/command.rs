@@ -116,10 +116,7 @@ impl actions::AppHooks for CommandHooks {
     }
 
     fn warm_model(&mut self) -> Result<(), String> {
-        let ready = jisuno_asr::setup::Model::parse(&self.model_name)
-            .map(|m| m.is_ready())
-            .unwrap_or(false);
-        if !ready {
+        if !super::model::model_ready(&self.model_name) {
             return Err("model not installed".to_string());
         }
         let _ = self.hook_tx.send(HookRequest::WarmModel);

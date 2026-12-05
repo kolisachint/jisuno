@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait};
 use gpui::App;
-use jisuno_asr::setup::Model as AsrModel;
 use jisuno_audio::mic::{choose_input, InputChoice};
 use jisuno_audio::tones::{self, Tone};
 use jisuno_logic::hold::{CapturedKey, Effect, HoldKind, Input, Mode};
@@ -381,9 +380,7 @@ impl AppState {
     }
 
     pub(crate) fn model_files_present(&self) -> bool {
-        AsrModel::parse(&self.model_name)
-            .map(|m| m.is_ready())
-            .unwrap_or(false)
+        super::model::model_ready(&self.model_name)
     }
 
     // --- Mic ---
