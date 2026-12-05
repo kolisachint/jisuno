@@ -3,7 +3,8 @@ name: Export Nemotron
 # One-off, manual: exports nvidia/nemotron-speech-streaming-en-0.6b to ONNX with
 # scripts/nemotron/export.py (fp32 and int8), checks the int8 artifacts against
 # scripts/nemotron/expected-int8.sha256, and publishes them to the
-# `models-nemotron-v1` release. Nothing is uploaded when the check fails.
+# `models-nemotron-v1` release. Nothing is published when the check fails; the int8
+# graphs and the hash list are kept as the `nemotron-int8-graphs` workflow artifact instead.
 #
 # Owner step before the first run: commit the verbatim NVIDIA Open Model License
 # text as scripts/nemotron/NVIDIA-Open-Model-License.txt (see MODELS_NOTICE.md).
@@ -60,8 +61,11 @@ jobs:
       - name: Export to ONNX (fp32 and int8)
         run: |
           set -euo pipefail
-          python -I scripts/nemotron/export.py --out "$OUT"
+          # -I implies -E, which ignores PYTHONHASHSEED; -P -s keeps the no-cwd-import intent.
+          python -P -s scripts/nemotron/export.py --out "$OUT"
           du -sh "$OUT"/*
+        env:
+          PYTHONHASHSEED: "0"
 
       - name: Check int8 artifacts against expected hashes
         run: |
@@ -69,11 +73,22 @@ jobs:
           expected="$GITHUB_WORKSPACE/scripts/nemotron/expected-int8.sha256"
           cd "$OUT"
           awk '{print $2}' "$expected" | xargs sha256sum > "$RUNNER_TEMP/actual-int8.sha256"
+          sha256sum "$OUT"/int8/encoder_*.onnx
           if ! diff -u "$expected" "$RUNNER_TEMP/actual-int8.sha256"; then
             echo "::error::int8 export differs from scripts/nemotron/expected-int8.sha256 (diff above). Not publishing."
             exit 1
           fi
           echo "int8 artifacts match expected-int8.sha256"
+
+      - name: Keep int8 graphs on hash mismatch
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nemotron-int8-graphs
+          path: |
+            ${{ env.OUT }}/int8/encoder_*.onnx
+            ${{ runner.temp }}/actual-int8.sha256
+          retention-days: 14
 
       - name: Stage release assets
         run: |
