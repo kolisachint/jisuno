@@ -179,7 +179,7 @@ pub fn run(opts: AppOptions) {
     if let Some(message) = voice_error {
         stamp(start, &format!("config error: {message}"));
         startup_errors.push(UiHud::ConfigError {
-            location: "voice-control-config.json".to_string(),
+            location: String::new(),
             message,
         });
     }
@@ -194,7 +194,7 @@ pub fn run(opts: AppOptions) {
                 stamp(start, &format!("config error: {msg}"));
                 if settings_holder.err(msg.clone()) {
                     startup_errors.push(UiHud::ConfigError {
-                        location: "settings.json".to_string(),
+                        location: String::new(),
                         message: msg,
                     });
                 }
@@ -223,7 +223,7 @@ pub fn run(opts: AppOptions) {
                     stamp(start, &format!("config error: {msg}"));
                     if bindings_holder.err(msg.clone()) {
                         startup_errors.push(UiHud::ConfigError {
-                            location: "keybindings.json".to_string(),
+                            location: String::new(),
                             message: msg,
                         });
                     }
@@ -244,7 +244,7 @@ pub fn run(opts: AppOptions) {
                 stamp(start, &format!("config error: {full}"));
                 if theme_holder.err(full.clone()) {
                     startup_errors.push(UiHud::ConfigError {
-                        location: "theme.json".to_string(),
+                        location: String::new(),
                         message: full,
                     });
                 }
