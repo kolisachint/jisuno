@@ -93,7 +93,9 @@ pub enum HudState {
         action: String,
         reason: String,
     },
-    /// H13: a file fails validation on reload. `location` is `file:line`.
+    /// H13: a file fails validation on reload, or another notice. `location`
+    /// names the place (`permissions`); empty when `message` is the whole copy,
+    /// as for a config reload (`file:line: text · using last good config`).
     ConfigError { location: String, message: String },
     /// H14: the focused app quit or its window closed before key-up.
     FocusLost,
@@ -340,7 +342,7 @@ pub fn render_model(state: &HudState, keys: &KeyLabels) -> HudModel {
         HudState::ConfigError { location, message } => HudModel {
             accent: HudAccent::Error,
             icon: HudIcon::None,
-            primary_text: format!("{location}: {message} · using last good config"),
+            primary_text: config_error_copy(location, message),
             secondary_text: None,
             progress: None,
             dismiss_after_ms: Some(6000),
@@ -409,6 +411,16 @@ pub fn render_model(state: &HudState, keys: &KeyLabels) -> HudModel {
             progress: None,
             dismiss_after_ms: Some(900),
         },
+    }
+}
+
+/// H13 copy: `location: message`, or the message alone when there is no
+/// location. The reload suffix lives in the message, written by the caller.
+fn config_error_copy(location: &str, message: &str) -> String {
+    if location.is_empty() {
+        message.to_string()
+    } else {
+        format!("{location}: {message}")
     }
 }
 
@@ -1069,8 +1081,9 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
         (
             "H13 config error",
             HudState::ConfigError {
-                location: "keybindings.json:12".into(),
-                message: "unknown key \"hald\"".into(),
+                location: String::new(),
+                message: "keybindings.json:12: unknown key \"hald\" · using last good config"
+                    .into(),
             },
         ),
         ("H14 focus lost", HudState::FocusLost),
@@ -1386,11 +1399,46 @@ mod tests {
         assert_eq!(m.dismiss_after_ms, Some(4000));
     }
 
+    /// The copy is `location: message`, or the message alone without a
+    /// location. Reload notices carry `· using last good config` in the message.
+    #[test]
+    fn config_error_copy_is_location_and_message() {
+        let copy = |location: &str, message: &str| {
+            model(&HudState::ConfigError {
+                location: location.into(),
+                message: message.into(),
+            })
+            .primary_text
+        };
+        assert_eq!(
+            copy("", "settings.json:3: unknown key · using last good config"),
+            "settings.json:3: unknown key · using last good config"
+        );
+        assert_eq!(
+            copy(
+                "permissions",
+                "Hotkeys are not set up · run jisuno setup hyprland"
+            ),
+            "permissions: Hotkeys are not set up · run jisuno setup hyprland"
+        );
+        assert_eq!(
+            copy("Keys paused", "Input Monitoring is off"),
+            "Keys paused: Input Monitoring is off"
+        );
+        assert_eq!(
+            copy(
+                "asr-worker",
+                "speech helper exited (signal 11) · restarts on next hold"
+            ),
+            "asr-worker: speech helper exited (signal 11) · restarts on next hold"
+        );
+    }
+
     #[test]
     fn config_focus_secure_copies() {
         let m = model(&HudState::ConfigError {
-            location: "keybindings.json:12".into(),
-            message: "unknown key \"hald\"".into(),
+            location: String::new(),
+            message: "keybindings.json:12: unknown key \"hald\" · using last good config".into(),
         });
         assert_eq!(
             m.primary_text,

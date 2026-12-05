@@ -53,10 +53,12 @@ use jisuno_platform::{
 };
 use jisuno_ui::hud_model::HudState as UiHud;
 
+use crate::app::command::HookRequest;
 use crate::app::config::{mark_tap_down, read_file, stamp};
 use crate::app::model::{latency_of, model_id_part, model_ready, model_ref, ModelState};
 use crate::app::state::{AppState, Holder, LEVEL_HISTORY, TICK_MS};
 use crate::app::worker::worker_main;
+use crate::ipc::{self, Request, Window};
 
 /// Launch options for the menu bar app.
 #[derive(Debug, Clone, Default)]
@@ -69,6 +71,9 @@ pub struct AppOptions {
     /// Open a window right after launch for screenshots (hidden debug
     /// flag, `JISUNO_DEBUG_OPEN` or `--debug-open`).
     pub debug_open: Option<DebugOpen>,
+    /// Open Settings once after launch (`jisuno app --settings`). A first run
+    /// shows Welcome instead.
+    pub open_settings: bool,
 }
 
 /// Which window `--debug-open` opens after launch.
@@ -106,6 +111,7 @@ impl AppOptions {
                 debug_open: std::env::var("JISUNO_DEBUG_OPEN")
                     .ok()
                     .and_then(|s| DebugOpen::parse(&s)),
+                open_settings: false,
             }
         }
         #[cfg(not(feature = "dev"))]
@@ -117,6 +123,9 @@ impl AppOptions {
 
 pub fn run(opts: AppOptions) {
     let start = Instant::now();
+    if cfg!(target_os = "linux") {
+        hand_off_to_running_instance();
+    }
     config::redirect_stderr_to_log();
 
     let dir = match ConfigDir::resolve() {
@@ -161,12 +170,16 @@ pub fn run(opts: AppOptions) {
     let installed_at = Instant::now();
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (hook_tx, hook_rx) = mpsc::channel();
+    // Settings is the window a launcher waits for. A first run shows Welcome.
+    if opts.open_settings && !first_run {
+        let _ = hook_tx.send(HookRequest::Open(Window::Settings));
+    }
 
     let mut startup_errors: Vec<UiHud> = Vec::new();
     if let Some(message) = voice_error {
         stamp(start, &format!("config error: {message}"));
         startup_errors.push(UiHud::ConfigError {
-            location: "voice-control-config.json".to_string(),
+            location: String::new(),
             message,
         });
     }
@@ -181,7 +194,7 @@ pub fn run(opts: AppOptions) {
                 stamp(start, &format!("config error: {msg}"));
                 if settings_holder.err(msg.clone()) {
                     startup_errors.push(UiHud::ConfigError {
-                        location: "settings.json".to_string(),
+                        location: String::new(),
                         message: msg,
                     });
                 }
@@ -210,7 +223,7 @@ pub fn run(opts: AppOptions) {
                     stamp(start, &format!("config error: {msg}"));
                     if bindings_holder.err(msg.clone()) {
                         startup_errors.push(UiHud::ConfigError {
-                            location: "keybindings.json".to_string(),
+                            location: String::new(),
                             message: msg,
                         });
                     }
@@ -231,7 +244,7 @@ pub fn run(opts: AppOptions) {
                 stamp(start, &format!("config error: {full}"));
                 if theme_holder.err(full.clone()) {
                     startup_errors.push(UiHud::ConfigError {
-                        location: "theme.json".to_string(),
+                        location: String::new(),
                         message: full,
                     });
                 }
@@ -325,6 +338,9 @@ pub fn run(opts: AppOptions) {
     let socket_path = match socket::start(socket_snapshot.clone(), hook_tx.clone()) {
         Ok(path) => Some(path),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            if cfg!(target_os = "linux") {
+                hand_off_to_running_instance();
+            }
             eprintln!("jisuno app: {e}");
             std::process::exit(1);
         }
@@ -561,6 +577,21 @@ pub fn run(opts: AppOptions) {
     });
     if let Some(path) = socket_path {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Linux: a second `jisuno app` from the desktop launcher asks the running
+/// instance to open Settings and exits 0. The launcher waits for a new window
+/// and gives up after 15 s, so a window is what it needs. When no instance
+/// answers or the request fails, returns and the caller reports the usual
+/// message and exits 1.
+fn hand_off_to_running_instance() {
+    if let Ok(response) = ipc::send(&Request::Open {
+        window: Window::Settings,
+    }) {
+        if response.ok {
+            std::process::exit(0);
+        }
     }
 }
 
