@@ -71,7 +71,7 @@ difference, log-mel window difference, WER against the reference, and per-chunk 
 runner (CPU torch, Python 3.11, pins from `requirements.txt`), compares the int8
 artifacts plus `vocab.txt`, `preprocessor.json` and `streaming.json` with
 `expected-int8.sha256`, and only then publishes them to the `models-nemotron-v1`
-release as `nemotron-en-0.6b-<file>`. A mismatch stops the job with a diff and nothing is
+release as `nemotron-<file>`. A mismatch stops the job with a diff and nothing is
 uploaded. The job also needs `scripts/nemotron/NVIDIA-Open-Model-License.txt` (the
 verbatim licence text, see `MODELS_NOTICE.md`).
 

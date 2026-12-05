@@ -42,7 +42,7 @@ repositories above, per each license's terms.
   **Owner must add the verbatim Agreement text before running the workflow**:
   commit it as `scripts/nemotron/NVIDIA-Open-Model-License.txt`. The export
   workflow stops early if the file is missing.
-- **Assets**: `nemotron-en-0.6b-<file>` for each int8 file, `vocab.txt`,
+- **Assets**: `nemotron-<file>` for each int8 file, `vocab.txt`,
   `preprocessor.json`, `streaming.json`. Hashes are listed in
   `scripts/nemotron/expected-int8.sha256`.
 
