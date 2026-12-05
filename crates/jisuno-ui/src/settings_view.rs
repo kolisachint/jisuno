@@ -18,8 +18,8 @@ use crate::components::{
     tappable_row, tinted, toggle, ButtonKind, Segment, Tap, Tone,
 };
 use crate::settings_model::{
-    AppearanceModel, AudioModel, CardAction, CardStatus, FileRow, GeneralModel, KeybindingRow,
-    ModelCard, ModelPaneModel, Pane, PerfRow, SettingsIntent, SettingsModel,
+    AppearanceModel, AudioModel, CardAction, CardDownload, CardStatus, FileRow, GeneralModel,
+    KeybindingRow, ModelCard, ModelPaneModel, Pane, PerfRow, SettingsIntent, SettingsModel,
 };
 use crate::tokens::{
     parse_hex, ui_font, Theme, BODY, CARD_RADIUS, CARD_ROW_MIN_H, LABEL, RADIUS_KBD, RADIUS_WINDOW,
@@ -526,23 +526,23 @@ fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
 
 fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) -> Div {
     let file = card.id.file_id();
-    let (action_text, kind, tap) = match card.action() {
-        CardAction::Download => (
-            "Download",
-            ButtonKind::Primary,
-            emit_tap(on_intent, SettingsIntent::DownloadModel(file)),
-        ),
-        CardAction::Use => (
-            "Use",
-            ButtonKind::Secondary,
-            emit_tap(on_intent, SettingsIntent::SelectModel(card.id)),
-        ),
-        CardAction::Remove => (
-            "Remove",
-            ButtonKind::Destructive,
-            emit_tap(on_intent, SettingsIntent::RemoveModel(file)),
-        ),
+    let action = card.action();
+    let kind = match action {
+        CardAction::Download => ButtonKind::Primary,
+        CardAction::Use | CardAction::Cancel | CardAction::Cancelling => ButtonKind::Secondary,
+        CardAction::Remove => ButtonKind::Destructive,
     };
+    let intent = match action {
+        CardAction::Download => Some(SettingsIntent::DownloadModel(file)),
+        CardAction::Use => Some(SettingsIntent::SelectModel(card.id)),
+        CardAction::Remove => Some(SettingsIntent::RemoveModel(file)),
+        CardAction::Cancel => Some(SettingsIntent::CancelDownload(file)),
+        CardAction::Cancelling => None,
+    };
+    let enabled = card.action_enabled();
+    let tap = intent
+        .filter(|_| enabled)
+        .map(|intent| emit_tap(on_intent, intent));
     let mut traits = div()
         .flex()
         .flex_row()
@@ -558,7 +558,7 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         };
     }
     traits = traits.child(tag(card.size_label.clone(), theme));
-    let left = div()
+    let mut left = div()
         .flex()
         .flex_col()
         .flex_1()
@@ -566,6 +566,12 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         .gap(px(4.0))
         .child(traits)
         .child(caption(card.description.clone(), theme));
+    if let Some(line) = card.progress_line() {
+        left = left.child(caption(line, theme));
+    }
+    if let Some(line) = card.failure_line() {
+        left = left.child(notice(line, Tone::Caution, theme));
+    }
     let right = div()
         .flex()
         .flex_col()
@@ -577,7 +583,7 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
             status_tone_for(card.status),
             theme,
         ))
-        .child(button(action_text, kind, theme, true, Some(tap)));
+        .child(button(action.label(), kind, theme, enabled, tap));
     let mut root = div()
         .flex()
         .items_center()
@@ -685,7 +691,12 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
     );
     let state_tone = if model.warm {
         Tone::Ok
-    } else if model.loading || model.download_percent.is_some() {
+    } else if model.loading
+        || matches!(
+            model.download,
+            CardDownload::Running(_) | CardDownload::Cancelling
+        )
+    {
         Tone::Warning
     } else if model.downloaded {
         Tone::Soft
@@ -708,7 +719,7 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
                 .child(status_dot(state_tone, theme))
                 .child(body(model.state_line(), theme)),
         );
-    if let Some(percent) = model.download_percent {
+    if let CardDownload::Running(percent) = model.download {
         state = state.child(div().w(px(120.0)).child(progress_bar(percent, theme)));
     }
     state = state.child(

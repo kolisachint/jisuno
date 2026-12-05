@@ -4,7 +4,7 @@
 //! Split from `app.rs` with no behavior change (step 1): this file owns the
 //! data, the other modules own `impl AppState` method groups.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{atomic::AtomicBool, mpsc, Arc, Mutex};
 use std::time::Instant;
@@ -222,6 +222,9 @@ pub(crate) struct AppState {
     pub(crate) download: Option<ActiveDownload>,
     pub(crate) download_tx: mpsc::Sender<DownloadEvent>,
     pub(crate) download_rx: mpsc::Receiver<DownloadEvent>,
+    /// The reason each model's last download failed (Settings card line).
+    /// Set on failure; cleared when a download of that model starts or succeeds.
+    pub(crate) download_errors: HashMap<String, String>,
     /// Keybinding recording: the Settings Keybindings pane is waiting for
     pub(crate) debug_open: Option<DebugOpen>,
     /// Keybinding recording: the Settings Keybindings pane is waiting for
