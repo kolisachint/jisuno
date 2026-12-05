@@ -160,10 +160,25 @@ On Omarchy the bar is not Waybar, so this module does not apply. An Omarchy bar 
 Superwhisper bar panel (`superwhisper-panel` in `~/.config/omarchy/plugins`) is the closest
 reference for one. Until then, the popover (`jisuno ctl menu`) is the status surface.
 
-## 7. Start at login
+## 7. Start at login and the app launcher
 
 Turn on **Launch at login** in Settings → General. Jisuno writes `~/.config/autostart/jisuno.desktop`. Omarchy
-honours XDG autostart. Turning it off removes the file.
+honours XDG autostart. Turning it off removes the file. The login item runs `jisuno app` and stays silent.
+
+A desktop launcher waits for a new window and gives up after 15 seconds, so an entry that runs plain
+`jisuno app` shows nothing. Start the app with `--settings` instead, which opens Settings once:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Jisuno
+Exec=jisuno app --settings
+Terminal=false
+```
+
+On a first run (no `settings.json` yet) the Welcome window opens instead. When Jisuno is already running, any
+`jisuno app` (with or without `--settings`) asks the running app to open Settings and exits 0. If that request
+fails, it prints an `another Jisuno instance` error and exits 1.
 
 ## 8. Permissions
 

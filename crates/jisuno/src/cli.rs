@@ -193,6 +193,11 @@ struct AppArgs {
     #[cfg(feature = "dev")]
     #[arg(long, hide = true)]
     debug_open: Option<String>,
+    /// Open Settings once after launch, so a desktop launcher shows a window.
+    /// On Linux, a running instance is asked to open Settings instead, and
+    /// this command exits 0.
+    #[arg(long)]
+    settings: bool,
 }
 
 #[derive(Args, Clone)]
@@ -285,9 +290,10 @@ enum ModelCommand {
 /// in `dev` builds; their env twins are read by `AppOptions::from_env`.
 #[cfg(all(feature = "app", any(target_os = "macos", target_os = "linux")))]
 fn app_options(args: AppArgs) -> crate::app::AppOptions {
+    let mut opts = crate::app::AppOptions::from_env();
+    opts.open_settings = args.settings;
     #[cfg(feature = "dev")]
     {
-        let mut opts = crate::app::AppOptions::from_env();
         if args.debug_wav.is_some() {
             opts.debug_wav = args.debug_wav;
         }
@@ -297,13 +303,8 @@ fn app_options(args: AppArgs) -> crate::app::AppOptions {
         if let Some(which) = args.debug_open.as_deref() {
             opts.debug_open = crate::app::DebugOpen::parse(which);
         }
-        opts
     }
-    #[cfg(not(feature = "dev"))]
-    {
-        let _ = args;
-        crate::app::AppOptions::from_env()
-    }
+    opts
 }
 
 fn run_model(args: ModelArgs) -> i32 {
