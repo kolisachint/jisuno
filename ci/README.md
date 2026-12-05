@@ -15,7 +15,7 @@ per workflow and ref; a new run cancels the older one in progress.
 | Job | Runner | Steps |
 |--|--|--|
 | `core` | ubuntu-latest | installs `libasound2-dev` and the GPUI Linux deps (`pkg-config`, `libxkbcommon-dev`, `libwayland-dev`, `libxcb*-dev`, `libx11-dev`, `libvulkan-dev`, `libfontconfig-dev`, `libfreetype-dev`, `libdbus-1-dev`); `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p jisuno --features app --all-targets -- -D warnings` (the Linux app: Hyprland target); `cargo test --workspace`; `cargo test -p jisuno --features app` |
-| `linux-arm64` | ubuntu-24.04-arm | the same apt deps, then clippy for the workspace and the `app` feature, and `cargo test -p jisuno --features app`. Covers the aarch64 build of the Linux app. No e2e here (see `ci/e2e-linux.sh`) |
+| `linux-arm64` | ubuntu-24.04-arm | the same apt deps, then clippy for the workspace and the `app` feature, and `cargo test -p jisuno --features app`. Clippy and tests compile the aarch64 Linux app, but no release binary is built here (that is the `linux-app` job in `release.yml`). No e2e here (see `ci/e2e-linux.sh`) |
 | `macos` | macos-latest (Apple silicon) | `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p jisuno --features app --all-targets -- -D warnings`; `cargo test --workspace`; `cargo test -p jisuno --features app,dev` (debug hooks); `cargo build --release -p jisuno --features app`; `packaging/bundle.sh --version 0.0.0 --arch arm64 --out dist`; uploads the unsigned app zip as `Jisuno-app-unsigned-arm64` (7 days) |
 | `bench` | macos-latest | only on `workflow_dispatch` and on push to `main`. Restores the model cache (`jisuno-models-<model id>-v1`, `JISUNO_MODELS_DIR=$GITHUB_WORKSPACE/models`) and downloads the pinned model on a miss. Generates two `say` fixtures (converted to 16 kHz mono WAV with `afconvert`), runs `cargo run --release -p jisuno-bench -- --json --model parakeet-tdt-0.6b-v3-int8 --fixtures-dir <fixtures>`, uploads `jisuno-bench` (JSON, 7 days). Never gated: no `--gate`. |
 
@@ -77,9 +77,15 @@ Runs are queued in the `release` concurrency group and never cancelled.
    Outputs `signed` (`true`/`false`) for the cask job.
 5. **cli** — builds `jisuno` without the `app` feature (`cargo build --release
    --locked -p jisuno --target <t>`) for `aarch64-apple-darwin`,
-   `x86_64-apple-darwin` (cross-built on macos-latest) and
-   `x86_64-unknown-linux-gnu` (installs ALSA). Uploads
-   `jisuno-<version>-<target>.tar.gz` and its `.sha256`.
+   `x86_64-apple-darwin` (cross-built on macos-latest),
+   `x86_64-unknown-linux-gnu` (ubuntu-latest) and
+   `aarch64-unknown-linux-gnu` (ubuntu-24.04-arm). The Linux entries install ALSA.
+   Uploads `jisuno-<version>-<target>.tar.gz` and its `.sha256`.
+5b. **linux-app** — builds `jisuno` with the `app` feature (Hyprland app) for
+   `x86_64-unknown-linux-gnu` (ubuntu-latest) and `aarch64-unknown-linux-gnu`
+   (ubuntu-24.04-arm), after the same apt packages as `publish` (ALSA and the GPUI
+   Linux deps). Uploads `jisuno-app-<version>-<target>.tar.gz` and its `.sha256`.
+   Needs `create-release` only; it runs in parallel with `cli`.
 6. **cask** — downloads the release zip, computes its sha256, renders
    `packaging/homebrew/jisuno.rb` (`__VERSION__`, `__SHA256__`) and checks it
    with `ruby -c`. Uploads `jisuno.rb` to the release only when the app was
@@ -200,8 +206,8 @@ up as a hash mismatch, not as a silent new release.
 2. Merge the PR into `main`. `release.yml` runs.
 3. The workflow takes the version (highest `v*` tag plus the label; the
    manifest version on the first release), bumps, tags, publishes the crates,
-   creates the release, and attaches the app zip, CLI archives, the cask (signed
-   builds only) and `SHA256SUMS`.
+   creates the release, and attaches the app zip, CLI archives, Linux app
+   archives, the cask (signed builds only) and `SHA256SUMS`.
 
 Do not edit `version` in a feature PR, and do not tag by hand.
 

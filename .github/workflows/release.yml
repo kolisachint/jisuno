@@ -337,6 +337,8 @@ jobs:
             target: x86_64-apple-darwin
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
     env:
       VERSION: ${{ needs.bump-and-tag.outputs.version }}
       TAG: ${{ needs.bump-and-tag.outputs.tag }}
@@ -366,6 +368,66 @@ jobs:
         run: |
           set -euo pipefail
           name="jisuno-$VERSION-${{ matrix.target }}"
+          mkdir -p dist
+          tar -C "target/${{ matrix.target }}/release" -czf "dist/$name.tar.gz" jisuno
+          (
+            cd dist
+            if command -v sha256sum >/dev/null; then
+              sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+            else
+              shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+            fi
+            cat "$name.tar.gz.sha256"
+          )
+          gh release upload "$TAG" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256" --clobber
+
+  # ── 5b. Linux app (Hyprland, `app` feature), tar.gz per target ────────
+  linux-app:
+    name: Linux app ${{ matrix.target }}
+    needs: [bump-and-tag, create-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    env:
+      VERSION: ${{ needs.bump-and-tag.outputs.version }}
+      TAG: ${{ needs.bump-and-tag.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.bump-and-tag.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # Same GPUI Linux packages as the publish job and ci.yml.
+      - name: Install ALSA and GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libx11-dev libx11-xcb-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libdbus-1-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app-${{ matrix.target }}
+
+      - name: Build Linux app
+        run: cargo build --release --locked -p jisuno --features app --target "${{ matrix.target }}"
+
+      - name: Package and upload
+        run: |
+          set -euo pipefail
+          name="jisuno-app-$VERSION-${{ matrix.target }}"
           mkdir -p dist
           tar -C "target/${{ matrix.target }}/release" -czf "dist/$name.tar.gz" jisuno
           (
@@ -422,7 +484,7 @@ jobs:
   # ── 7. Aggregate SHA256SUMS ───────────────────────────────────────────
   checksums:
     name: Aggregate SHA256SUMS
-    needs: [bump-and-tag, macos-app, cli]
+    needs: [bump-and-tag, macos-app, cli, linux-app]
     runs-on: ubuntu-latest
     steps:
       - name: Build SHA256SUMS from per-asset checksums

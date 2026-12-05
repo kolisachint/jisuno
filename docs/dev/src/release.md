@@ -15,7 +15,10 @@ This page is the overview. The workflow, secrets and packaging details are in
    `release: v<version>` to `main`, and creates the annotated tag `v<version>`.
 4. It publishes the crates to crates.io, creates the GitHub release, and attaches:
    - `Jisuno-<version>-universal.zip` (the macOS app) and its `.sha256`;
-   - CLI archives for macOS (Apple silicon and Intel) and Linux x86_64, with `.sha256` files;
+   - CLI archives `jisuno-<version>-<target>.tar.gz` for macOS (Apple silicon and Intel) and Linux (x86_64 and
+     aarch64), with `.sha256` files;
+   - Linux app archives `jisuno-app-<version>-<target>.tar.gz` (the `app` feature) for x86_64 and aarch64,
+     with `.sha256` files;
    - the rendered Homebrew cask `jisuno.rb`;
    - `SHA256SUMS`.
 
