@@ -10,11 +10,20 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+
+/// Longest a TCP connect may take before the download fails.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Longest a single socket read or write may stall before the download fails.
+/// This is not a whole-request deadline: a large file keeps streaming for as
+/// long as bytes keep arriving.
+pub const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// User-controlled trust settings, wired up from CLI flags.
 #[derive(Default, Clone)]
@@ -28,7 +37,9 @@ pub struct TlsOptions {
 }
 
 /// Build a ureq agent with the layered trust store (and proxy-from-env, via
-/// the ureq feature flag) applied.
+/// the ureq feature flag) applied. Connect, read and write stalls are bounded
+/// by [`CONNECT_TIMEOUT`] and [`IO_TIMEOUT`] so a hung server cannot block a
+/// cancel for long.
 pub fn build_agent(opts: &TlsOptions) -> Result<ureq::Agent> {
     let mut roots = RootCertStore::empty();
 
@@ -84,6 +95,9 @@ pub fn build_agent(opts: &TlsOptions) -> Result<ureq::Agent> {
     Ok(ureq::AgentBuilder::new()
         .tls_config(Arc::new(tls_config))
         .user_agent(&format!("jisuno/{}", env!("CARGO_PKG_VERSION")))
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(IO_TIMEOUT)
+        .timeout_write(IO_TIMEOUT)
         .build())
 }
 

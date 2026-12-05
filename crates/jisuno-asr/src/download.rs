@@ -8,12 +8,14 @@
 //! file and falls through to the next source.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{anyhow, Context};
 use sha2::{Digest, Sha256};
+
+use crate::tls::IO_TIMEOUT;
 
 /// Progress update for one file inside a larger (possibly multi-file) fetch.
 pub struct Progress {
@@ -36,8 +38,11 @@ pub struct Progress {
 /// * Hashes bytes while writing (re-hashing an existing partial first), then
 ///   verifies size and sha256 before fsync + rename into place.
 /// * A size/hash mismatch deletes the partial and tries the next source.
-/// * Checks `cancel` between chunks; a set flag aborts with an error and
-///   leaves the `.part` file for a later run to resume.
+/// * Checks `cancel` before each source and between chunks; a set flag aborts
+///   with an error and leaves the `.part` file for a later run to resume.
+/// * A stalled connection or socket read fails with a timeout error (see
+///   `tls::IO_TIMEOUT`), which falls through to the next source like any
+///   other failure.
 ///
 /// The final error names the file and, on a hash mismatch, the expected and
 /// actual digests.
@@ -61,6 +66,9 @@ pub fn download_file(
     let part = part_path(dest);
     let mut last_err = None;
     for (label, url) in sources {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("{file}: download cancelled ({label})"));
+        }
         match attempt(agent, url, dest, &file, expected_size, cancel, on_progress) {
             Ok(hasher) => {
                 let actual = hex(&hasher.finalize());
@@ -139,14 +147,14 @@ fn attempt(
             Err(ureq::Error::Status(416, _)) => {
                 fs::remove_file(&part).with_context(|| format!("removing {}", part.display()))?;
             }
-            Err(e) => return Err(e).with_context(|| format!("request failed: {url}")),
+            Err(e) => return Err(request_error(e, url)),
         }
     }
 
-    let resp = agent
-        .get(url)
-        .call()
-        .with_context(|| format!("request failed: {url}"))?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("{file}: download cancelled before request"));
+    }
+    let resp = agent.get(url).call().map_err(|e| request_error(e, url))?;
     let (hasher, written) = stream(resp, &part, file, 0, cancel, Sha256::new(), on_progress)?;
     checked(hasher, written, &part, file, expected_size)
 }
@@ -203,7 +211,11 @@ fn stream(
         if cancel.load(Ordering::Relaxed) {
             return Err(anyhow!("{file}: cancelled after {written} bytes"));
         }
-        let n = reader.read(&mut buf)?;
+        let n = match reader.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if is_timeout(&e) => return Err(stalled()),
+            Err(e) => return Err(e.into()),
+        };
         if n == 0 {
             break;
         }
@@ -214,6 +226,43 @@ fn stream(
     }
     drop(out);
     Ok((hasher, written))
+}
+
+/// Error for a body read that saw no data for `IO_TIMEOUT`.
+fn stalled() -> anyhow::Error {
+    anyhow!(
+        "download timed out (no data for {} s)",
+        IO_TIMEOUT.as_secs()
+    )
+}
+
+/// Map a failed request (connect, headers) to a readable error. A timeout
+/// gets its own message; anything else keeps the `request failed` context.
+fn request_error(err: ureq::Error, url: &str) -> anyhow::Error {
+    if is_timeout(&err) {
+        anyhow!("request timed out: {url}")
+    } else {
+        anyhow::Error::new(err).context(format!("request failed: {url}"))
+    }
+}
+
+/// True when `err` or any error in its `source()` chain is an I/O timeout.
+/// ureq reports socket timeouts as `TimedOut`, or `WouldBlock` on unix
+/// (`SO_RCVTIMEO` expiry), and wraps connect errors in its own type.
+fn is_timeout(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(err);
+    while let Some(e) = cur {
+        if let Some(io_err) = e.downcast_ref::<io::Error>() {
+            if matches!(
+                io_err.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) {
+                return true;
+            }
+        }
+        cur = e.source();
+    }
+    false
 }
 
 /// `<dest>.part` sidecar path.
@@ -688,6 +737,49 @@ mod tests {
         assert!(!dest.exists(), "dest never finalized");
         assert!(part_path(&dest).exists(), ".part kept for resume");
         server.join().expect("server");
+    }
+
+    #[test]
+    fn cancel_before_first_source_skips_network() {
+        // Nothing listens on port 9: a request would fail with `request
+        // failed`, not `cancelled`, so the error proves no request was made.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.onnx");
+        let cancel = AtomicBool::new(true);
+        let err = download_file(
+            &agent(),
+            &[("test", "http://127.0.0.1:9/file")],
+            &dest,
+            &digest(b"x"),
+            1,
+            &cancel,
+            &mut no_progress,
+        )
+        .expect_err("must cancel");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("cancelled"), "{msg}");
+        assert!(!msg.contains("request failed"), "{msg}");
+        assert!(!dest.exists() && !part_path(&dest).exists());
+    }
+
+    #[test]
+    fn timeout_kinds_are_classified() {
+        let timed_out = io::Error::new(io::ErrorKind::TimedOut, "slow");
+        let would_block = io::Error::from(io::ErrorKind::WouldBlock);
+        let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+        assert!(is_timeout(&timed_out));
+        assert!(is_timeout(&would_block));
+        assert!(!is_timeout(&reset));
+    }
+
+    #[test]
+    fn stall_message_names_the_limit() {
+        let msg = format!("{:#}", stalled());
+        assert!(msg.contains("timed out"), "{msg}");
+        assert!(
+            msg.contains(&format!("{} s", IO_TIMEOUT.as_secs())),
+            "{msg}"
+        );
     }
 
     #[test]
