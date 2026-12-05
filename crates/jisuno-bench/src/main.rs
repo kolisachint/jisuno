@@ -8,9 +8,24 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(name = "jisuno-bench", about = "ASR latency/memory/WER harness")]
 struct Args {
-    /// Model to use (parakeet-v3, parakeet-v2).
+    /// Model to use: parakeet-v3, parakeet-v2 or nemotron (the registry ids
+    /// work too).
     #[arg(long, default_value = "parakeet-v3")]
     model: String,
+    /// Nemotron chunk latency in ms (80, 160, 560 or 1120). Default: the
+    /// model default. Ignored by Parakeet.
+    #[arg(long)]
+    latency_ms: Option<u32>,
+    /// Stream at real time (sleep before each push): records time to first
+    /// partial and key-up-to-final after paced pushes. Implies --streaming.
+    #[arg(long)]
+    paced: bool,
+    /// Compare parakeet-v3, parakeet-v2 and nemotron at 80/160/560/1120 ms,
+    /// one child process each, paced streaming. Table on stdout; with
+    /// --json the JSON goes to stdout and the table to stderr. Needs
+    /// --fixtures-dir.
+    #[arg(long)]
+    compare: bool,
     /// Directory holding fixture pairs (name.wav + name.txt).
     #[arg(long)]
     fixtures_dir: Option<PathBuf>,
@@ -62,6 +77,7 @@ fn main() -> anyhow::Result<()> {
     let model = match args.model.trim().to_lowercase().as_str() {
         "parakeet-v3" => "parakeet-tdt-0.6b-v3-int8".to_string(),
         "parakeet-v2" => "parakeet-tdt-0.6b-v2-int8".to_string(),
+        "nemotron" => "nemotron-speech-streaming-en-0.6b-int8".to_string(),
         _ => args.model,
     };
     let stream_config = args
@@ -79,7 +95,33 @@ fn main() -> anyhow::Result<()> {
         streaming: args.streaming,
         stream_push_ms: args.stream_push_ms.max(1),
         stream_config,
+        latency_ms: args.latency_ms,
+        paced: args.paced,
     };
+    if args.compare {
+        match jisuno_bench::run_compare(&config) {
+            Ok(report) => {
+                let table = jisuno_bench::format_compare(&report);
+                if config.json {
+                    match serde_json::to_string_pretty(&report) {
+                        Ok(json) => println!("{json}"),
+                        Err(e) => {
+                            eprintln!("error: failed to render JSON: {e:#}");
+                            std::process::exit(1);
+                        }
+                    }
+                    eprint!("{table}");
+                } else {
+                    print!("{table}");
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     match jisuno_bench::run(&config) {
         Ok(report) => {
             if config.json {

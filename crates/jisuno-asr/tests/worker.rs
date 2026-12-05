@@ -191,7 +191,15 @@ fn helper_process_matches_in_process() {
         .expect("partial")
         .text;
     w.cancel(id).expect("cancel");
-    assert_eq!(partial_text, worker_text, "partial must match finish");
+    // PARTIAL is the pause-bounded segments finished so far. The tail since
+    // the last cut (or the whole clip when there was no cut) only arrives
+    // with FINAL, so PARTIAL is an empty or word-prefix of FINAL.
+    assert!(
+        partial_text.is_empty()
+            || worker_text == partial_text
+            || worker_text.starts_with(&format!("{partial_text} ")),
+        "partial {partial_text:?} must be a word prefix of finish {worker_text:?}"
+    );
     let t0 = Instant::now();
     w.unload().expect("unload");
     let unload_ms = t0.elapsed().as_secs_f64() * 1000.0;

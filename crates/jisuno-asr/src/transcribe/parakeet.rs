@@ -337,16 +337,45 @@ impl Segment {
     }
 }
 
-/// Join pause-bounded segments: text through [`join_segments`], word
-/// confidences concatenated (each segment's list matches its own words, and
-/// joining adds no whitespace pieces), token sums merged.
+/// Most words two adjacent segments can share at their join.
+const MAX_OVERLAP_WORDS: usize = 2;
+
+/// How many leading words of `next` repeat the trailing words of `prev`.
+///
+/// Segments are padded by `pad_secs` on both sides, so a word that straddles
+/// a forced cut is decoded in both neighbours ("forth forth"). The largest
+/// overlap of at most [`MAX_OVERLAP_WORDS`] words wins. Comparison ignores
+/// letter case. A genuine repeat across a cut ("that that") is dropped too:
+/// the cut cannot tell the two apart, and the padding overlap is the likelier
+/// cause.
+fn overlap_words(prev: &[&str], next: &[&str]) -> usize {
+    let max = MAX_OVERLAP_WORDS.min(prev.len()).min(next.len());
+    (1..=max)
+        .rev()
+        .find(|&k| {
+            prev[prev.len() - k..]
+                .iter()
+                .zip(&next[..k])
+                .all(|(a, b)| a.to_lowercase() == b.to_lowercase())
+        })
+        .unwrap_or(0)
+}
+
+/// Join pause-bounded segments: overlapping words dropped (see
+/// [`overlap_words`]), text through [`join_segments`], word confidences
+/// concatenated in step with the words kept, token sums merged.
 fn join_span(segments: &[Segment]) -> Segment {
-    let texts: Vec<String> = segments.iter().map(|s| s.text.clone()).collect();
-    let mut ln = LnSum::default();
+    let mut texts: Vec<String> = Vec::with_capacity(segments.len());
+    let mut out_words: Vec<&str> = Vec::new();
     let mut word_conf = Vec::new();
+    let mut ln = LnSum::default();
     for s in segments {
         ln.merge(s.ln);
-        word_conf.extend_from_slice(&s.word_confidence);
+        let words: Vec<&str> = s.text.split_whitespace().collect();
+        let skip = overlap_words(&out_words, &words);
+        texts.push(words[skip..].join(" "));
+        out_words.extend_from_slice(&words[skip..]);
+        word_conf.extend_from_slice(&s.word_confidence[skip.min(s.word_confidence.len())..]);
     }
     Segment {
         text: join_segments(&texts),
@@ -1362,6 +1391,60 @@ mod tests {
         let hyp = seg.into_hypothesis();
         assert_eq!(hyp.confidence, None);
         assert!(hyp.word_confidence.is_empty());
+    }
+
+    #[test]
+    fn overlap_is_the_longest_repeat_of_at_most_two_words() {
+        let prev = ["went", "forth"];
+        assert_eq!(overlap_words(&prev, &["forth", "the"]), 1);
+        assert_eq!(
+            overlap_words(&prev, &["Forth", "the"]),
+            1,
+            "case-insensitive"
+        );
+        assert_eq!(overlap_words(&prev, &["went", "forth", "the"]), 2);
+        assert_eq!(overlap_words(&prev, &["the", "end"]), 0);
+        // Only the last two words of `prev` can overlap: a three-word repeat
+        // is left alone, the two-word one at the seam is dropped.
+        assert_eq!(overlap_words(&["a", "b", "c"], &["b", "c", "d"]), 2);
+        assert_eq!(overlap_words(&["a", "b", "c"], &["a", "b", "c", "d"]), 0);
+        assert_eq!(overlap_words(&[], &["x"]), 0);
+        assert_eq!(overlap_words(&["x"], &[]), 0);
+    }
+
+    #[test]
+    fn join_drops_the_pad_overlap_at_a_forced_cut() {
+        // A word straddling the cut is decoded by both neighbours.
+        let a = Segment::from_words(
+            &[
+                ("we".to_string(), 0.9),
+                ("went".to_string(), 0.8),
+                ("forth".to_string(), 0.7),
+            ],
+            LnSum::default(),
+        );
+        let b = Segment::from_words(
+            &[
+                ("forth".to_string(), 0.5),
+                ("the".to_string(), 0.6),
+                ("end".to_string(), 0.4),
+            ],
+            LnSum::default(),
+        );
+        let joined = join_span(&[a, b]);
+        assert_eq!(joined.text, "we went forth the end");
+        // Confidences follow the kept words: the dropped copy's 0.5 is gone.
+        assert_eq!(joined.word_confidence, vec![0.9, 0.8, 0.7, 0.6, 0.4]);
+    }
+
+    #[test]
+    fn join_keeps_a_repeat_that_is_not_at_the_seam() {
+        let a = Segment::from_words(&[("very".to_string(), 0.9)], LnSum::default());
+        let b = Segment::from_words(
+            &[("big".to_string(), 0.9), ("very".to_string(), 0.9)],
+            LnSum::default(),
+        );
+        assert_eq!(join_span(&[a, b]).text, "very big very");
     }
 
     #[test]

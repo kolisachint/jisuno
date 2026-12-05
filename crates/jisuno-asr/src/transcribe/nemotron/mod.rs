@@ -92,6 +92,12 @@ const ENCODER_DIM: usize = 1024;
 /// Number of log-mel bins the encoder takes (`audio_signal` channels).
 const N_MELS: usize = 128;
 
+/// Silent mel frames counted as valid right context after the last real
+/// frame at finish. 0: no word was lost without them (tail experiment,
+/// PERF.md). Extra frames fixed only some final punctuation and cost an
+/// encoder call per chunk they cross.
+const TAIL_RIGHT_FRAMES: usize = 0;
+
 /// Encoder caches carried between chunks of one utterance.
 struct EncCache {
     channel: ArrayD<f32>,
@@ -549,7 +555,7 @@ impl NemotronSession {
         // windows end at a chunk boundary, with `right` frames of silent
         // right context counted as valid.
         let n_real = self.mel.real_frames();
-        let right = tail_right_frames();
+        let right = TAIL_RIGHT_FRAMES;
         let valid = n_real + right;
         self.mel.finish(tail_end(self.geo, n_real, right));
         self.finalized = true;
@@ -676,14 +682,6 @@ pub fn load(
     opts: &LoadOptions,
 ) -> anyhow::Result<Box<dyn AsrSession>> {
     Ok(Box::new(NemotronSession::load(info, dir, opts.latency_ms)?))
-}
-
-/// EXPERIMENT: silent right-context frames at the tail (env override).
-fn tail_right_frames() -> usize {
-    std::env::var("JISUNO_TAIL_RIGHT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
 }
 
 /// True when `JISUNO_PROFILE` is set: per-chunk encoder and decoder ms go to
