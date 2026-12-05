@@ -510,6 +510,20 @@ fn shortcuts_lua_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> 
     let mut out = String::new();
     if binding.hold {
         let id = omarchy_compact_id(binding);
+        // Omarchy's own push-to-talk owns Right Alt on releases without
+        // `o.dictation_keys`. Clear the key BEFORE registering ours: `unbind`
+        // removes every bind on the key, including ones already registered.
+        // Scoped to the legacy key only; the registry loop above covers
+        // newer Omarchy releases.
+        if id == "ALT+ALT_R" {
+            out.push_str("-- Right Alt still starts Omarchy's previous dictation\n");
+            out.push_str("-- path here; clear it before registering ours.\n");
+            out.push_str("if type(hl) == \"table\" and type(hl.unbind) == \"function\" then\n");
+            out.push_str(&format!(
+                "  pcall(hl.unbind, \"{}\")\nend\n",
+                omarchy_keys(binding),
+            ));
+        }
         out.push_str("-- Take over Omarchy's dictation key when it owns this one,\n");
         out.push_str("-- so press and release reach the app instead of firing both.\n");
         out.push_str("if type(o) == \"table\" and type(o.dictation_keys) == \"table\" then\n");
@@ -930,6 +944,17 @@ bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
         ));
         // Runtime-only binds stay comments.
         assert!(text.contains("voice.pause (Ctrl+Alt+P, when listening) is added at runtime"));
+        // Right Alt is handed over from Omarchy's previous dictation path.
+        assert!(text.contains("pcall(hl.unbind, \"ALT + Alt_R\")"));
+    }
+
+    #[test]
+    fn shortcuts_lua_without_dictate_hold_keeps_omarchy_keys() {
+        let text = r#"{"bindings": [{"key": "ctrl+option+w", "command": "model.warm"}]}"#;
+        let bindings = keybindings::parse(text).expect("valid");
+        let text = generate_shortcuts_lua(&bindings, Path::new("/home/u/.local/bin/jisuno"))
+            .expect("valid");
+        assert!(!text.contains("hl.unbind"));
     }
 
     #[test]
