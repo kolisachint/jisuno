@@ -779,13 +779,15 @@ fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
     )
 }
 
-/// Linux Keybindings: the config write and the source line for `hyprland.conf`.
+/// Linux Keybindings: the config write and the bindings row. Stock shows
+/// the `source = …` line for `hyprland.conf`; Omarchy shows the bare
+/// `shortcuts.lua` path (it loads itself). The status derives from the
+/// model path, so custom `XDG_CONFIG_HOME` layouts read correctly.
 fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Vec<Div> {
-    let status = match (model.hyprland_omarchy, model.hyprland_conf_written) {
-        (true, true) => "Written to ~/.config/jisuno/shortcuts.lua",
-        (true, false) => "Not written yet",
-        (false, true) => "Written to ~/.config/hypr/jisuno.conf",
-        (false, false) => "Not written yet",
+    let status = if model.hyprland_conf_written {
+        format!("Written to {}", model.hyprland_source)
+    } else {
+        "Not written yet".to_string()
     };
     let write = button(
         "Write Hyprland config",
@@ -794,9 +796,9 @@ fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit)
         true,
         Some(emit_tap(on_intent, SettingsIntent::WriteHyprlandConfig)),
     );
-    let source = model.hyprland_source.clone();
+    let line = model.hyprland_source_display();
     vec![
-        card_row("Hyprland config", Some(status), write, theme),
+        card_row("Hyprland config", Some(status.as_str()), write, theme),
         div()
             .flex()
             .items_center()
@@ -810,22 +812,15 @@ fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit)
                     .flex_col()
                     .gap(px(4.0))
                     .min_w(px(0.0))
-                    .child(mono(source.clone(), theme))
-                    .child(caption(
-                        if model.hyprland_omarchy {
-                            "Omarchy loads this file when jisuno is the default dictation backend."
-                        } else {
-                            "Add this line to hyprland.conf. Jisuno does not edit it."
-                        },
-                        theme,
-                    )),
+                    .child(mono(line.clone(), theme))
+                    .child(caption(model.hyprland_source_detail.clone(), theme)),
             )
             .child(button(
                 "Copy",
                 ButtonKind::Secondary,
                 theme,
                 true,
-                Some(emit_tap(on_intent, SettingsIntent::CopyText(source))),
+                Some(emit_tap(on_intent, SettingsIntent::CopyText(line))),
             )),
     ]
 }

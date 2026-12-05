@@ -103,12 +103,17 @@ impl PermissionPane {
         self.name_on(Platform::current())
     }
 
-    /// The System Settings deep link (§6). Unverified on macOS 27.3 (§12).
-    pub fn settings_link(self) -> &'static str {
-        match self {
-            Self::Microphone => "Privacy_Microphone",
-            Self::Accessibility => "Privacy_Accessibility",
-            Self::InputMonitoring => "Privacy_ListenEvent",
+    /// The System Settings deep link on macOS (§6). Unverified on macOS
+    /// 27.3 (§12). Linux has no System Settings panes to deep-link to, so
+    /// this is `None` there and the popover row stays inert (no tap).
+    pub fn settings_link(self, platform: Platform) -> Option<&'static str> {
+        match platform {
+            Platform::Linux => None,
+            Platform::MacOs => Some(match self {
+                Self::Microphone => "Privacy_Microphone",
+                Self::Accessibility => "Privacy_Accessibility",
+                Self::InputMonitoring => "Privacy_ListenEvent",
+            }),
         }
     }
 }
@@ -366,17 +371,33 @@ mod tests {
         assert!(all.all_allowed());
         assert_eq!(all.rows().len(), 3);
         assert_eq!(
-            PermissionPane::Microphone.settings_link(),
-            "Privacy_Microphone"
+            PermissionPane::Microphone.settings_link(Platform::MacOs),
+            Some("Privacy_Microphone")
         );
         assert_eq!(
-            PermissionPane::Accessibility.settings_link(),
-            "Privacy_Accessibility"
+            PermissionPane::Accessibility.settings_link(Platform::MacOs),
+            Some("Privacy_Accessibility")
         );
         assert_eq!(
-            PermissionPane::InputMonitoring.settings_link(),
-            "Privacy_ListenEvent"
+            PermissionPane::InputMonitoring.settings_link(Platform::MacOs),
+            Some("Privacy_ListenEvent")
         );
+    }
+
+    #[test]
+    fn permission_deep_links_are_macos_only() {
+        // Without a deep link the popover row renders inert (no tap), so
+        // Linux never fires `OpenPermissionPane` at macOS System Settings.
+        use jisuno_logic::keybindings::Platform;
+
+        for pane in [
+            PermissionPane::Microphone,
+            PermissionPane::Accessibility,
+            PermissionPane::InputMonitoring,
+        ] {
+            assert!(pane.settings_link(Platform::Linux).is_none());
+            assert!(pane.settings_link(Platform::MacOs).is_some());
+        }
     }
 
     #[test]
