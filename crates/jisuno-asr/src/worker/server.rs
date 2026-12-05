@@ -34,6 +34,9 @@ trait Backend {
     fn cancel(&mut self, id: u64);
     /// Full-clip one-shot decode (TRANSCRIBE path).
     fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis>;
+    /// True while an utterance is live. A one-shot decode would reset the
+    /// shared session and wipe it, so TRANSCRIBE is refused meanwhile.
+    fn has_stream(&self) -> bool;
 }
 
 /// Parakeet backend: one session serves both the utterance path
@@ -99,6 +102,10 @@ impl Backend for StreamingBackend {
 
     fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis> {
         self.session.transcribe(pcm, &mut |_: &str| {})
+    }
+
+    fn has_stream(&self) -> bool {
+        self.active.is_some()
     }
 }
 
@@ -166,6 +173,10 @@ impl Backend for FakeBackend {
 
     fn transcribe(&mut self, pcm: &[f32]) -> anyhow::Result<Hypothesis> {
         Ok(text_only(format!("samples={}", pcm.len())))
+    }
+
+    fn has_stream(&self) -> bool {
+        !self.buffers.is_empty()
     }
 }
 
@@ -347,6 +358,15 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
                 // Full-clip one-shot on the same session as streaming.
                 let samples = decode_samples(&payload)?;
                 match server.backend.as_mut() {
+                    // Refused, not run: the one-shot would reset the live
+                    // utterance's session state. The utterance stays intact.
+                    Some(b) if b.has_stream() => {
+                        write_frame(
+                            output,
+                            REP_ERROR,
+                            &encode_id_text(0, "busy: a stream is active"),
+                        )?;
+                    }
                     Some(b) => match b.transcribe(&samples) {
                         Ok(hyp) => write_frame(output, REP_FINAL, &encode_hypothesis(0, &hyp))?,
                         Err(e) => {
@@ -507,6 +527,42 @@ mod tests {
             true,
         );
         assert_eq!(replies[replies.len() - 1].0, REP_ERROR);
+    }
+
+    /// TRANSCRIBE during a live utterance is refused and leaves it intact:
+    /// the later PUSH and FINISH still see utterance 1 (samples=320).
+    #[test]
+    fn transcribe_is_refused_while_a_stream_is_active() {
+        let pcm = vec![0.1f32; 160];
+        let replies = drive(
+            &[
+                req(REQ_LOAD, b"x".to_vec()),
+                req(REQ_BEGIN, encode_id(1)),
+                req(REQ_PUSH, encode_push(1, &pcm)),
+                req(REQ_TRANSCRIBE, encode_samples(&pcm)),
+                req(REQ_PUSH, encode_push(1, &pcm)),
+                req(REQ_FINISH, encode_id(1).to_vec()),
+                req(REQ_TRANSCRIBE, encode_samples(&pcm)),
+            ],
+            true,
+        );
+        // LOADED, ERROR (refused), FINAL for utterance 1, FINAL for the
+        // one-shot once the stream has ended.
+        assert_eq!(replies.len(), 4);
+        assert_eq!(replies[1].0, REP_ERROR);
+        let (id, text) = decode_id_text(&replies[1].1).unwrap();
+        assert_eq!(id, 0);
+        assert!(text.contains("busy"), "{text}");
+        assert_eq!(replies[2].0, REP_FINAL);
+        assert_eq!(
+            decode_hypothesis(&replies[2].1).unwrap(),
+            (1, text_only("samples=320".into()))
+        );
+        assert_eq!(replies[3].0, REP_FINAL);
+        assert_eq!(
+            decode_hypothesis(&replies[3].1).unwrap(),
+            (0, text_only("samples=160".into()))
+        );
     }
 
     /// Serum helper coverage without stdio: backend + status JSON shapes.

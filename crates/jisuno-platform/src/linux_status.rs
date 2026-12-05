@@ -1,15 +1,17 @@
 //! Linux status surface: no tray, so the app publishes its state as
-//! `status.json` under `$XDG_RUNTIME_DIR/jisuno/` and pokes waybar.
+//! `status.json` under `$XDG_RUNTIME_DIR/jisuno/` (or `~/.local/state/jisuno/`
+//! when that is unset) and pokes waybar.
 //!
-//! The waybar custom module reads `jisuno ctl status --waybar` (the same
-//! JSON as `status.json`: `{"text", "tooltip", "class"}`) and refreshes on
-//! `SIGRTMIN+8`, which [`signal_waybar`] sends after every write. A failed
-//! signal is ignored: waybar may simply not be running.
+//! `jisuno ctl status --waybar` prints the same file (`{"text", "tooltip",
+//! "class"}`; `class` is an array of CSS classes). The waybar custom module
+//! refreshes on `SIGRTMIN+8`, which [`signal_waybar`] sends after every write.
+//! A failed signal is ignored: waybar may simply not be running.
 //!
 //! The pure mapping ([`waybar_status`]) reuses the macOS icon vocabulary from
 //! [`crate::status_item`] (state labels, badge suffixes), so both platforms
 //! say the same things.
 
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -54,7 +56,9 @@ impl StatusSnapshot {
 pub struct WaybarStatus {
     pub text: String,
     pub tooltip: String,
-    pub class: String,
+    /// CSS classes, written as a JSON array: the state class, then `warning`
+    /// and/or `secure` when those apply.
+    pub classes: Vec<String>,
 }
 
 /// Short text and CSS class per state.
@@ -98,7 +102,7 @@ pub fn waybar_status(snapshot: &StatusSnapshot) -> WaybarStatus {
     WaybarStatus {
         text,
         tooltip: lines.join("\n"),
-        class: classes.join(" "),
+        classes,
     }
 }
 
@@ -107,18 +111,41 @@ pub fn to_json(status: &WaybarStatus) -> Value {
     json!({
         "text": status.text,
         "tooltip": status.tooltip,
-        "class": status.class,
+        "class": status.classes,
     })
 }
 
-/// `$XDG_RUNTIME_DIR/jisuno/status.json`, or under the temp dir when the
-/// runtime dir is unset (no session manager).
-pub fn status_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("jisuno").join("status.json")
+/// `$XDG_RUNTIME_DIR/jisuno/status.json`, else `~/.local/state/jisuno/status.json`
+/// (the fallback `ipc.rs` uses for its socket). `None` when neither
+/// `XDG_RUNTIME_DIR` nor `HOME` is set. The temp dir is never used: other
+/// users can plant files there.
+pub fn status_path() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    status_path_for(runtime.as_deref(), home.as_deref())
+}
+
+/// Pure form of [`status_path`].
+fn status_path_for(runtime_dir: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    match runtime_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        Some(dir) => Some(dir.join("jisuno").join("status.json")),
+        None => home
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map(|dir| dir.join(".local/state/jisuno/status.json")),
+    }
+}
+
+/// Create `dir` (and its missing parent) if needed. The directory itself is
+/// created with mode 0700, so no other user can write into it.
+fn ensure_private_dir(dir: &Path) -> Result<()> {
+    if let Some(base) = dir.parent() {
+        std::fs::create_dir_all(base).with_context(|| format!("creating {}", base.display()))?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("creating {}", dir.display())),
+    }
 }
 
 /// Write `status` to `path` atomically (temp file, then rename), so a reader
@@ -127,7 +154,7 @@ pub fn write_status(path: &Path, status: &WaybarStatus) -> Result<()> {
     let parent = path
         .parent()
         .context("status path has no parent directory")?;
-    std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    ensure_private_dir(parent)?;
     let tmp = path.with_extension("json.tmp");
     let body = serde_json::to_string(&to_json(status)).context("serializing status")?;
     std::fs::write(&tmp, body).with_context(|| format!("writing {}", tmp.display()))?;
@@ -142,7 +169,8 @@ pub fn signal_waybar() {
 
 /// Holds the snapshot and publishes it on every change.
 pub struct Reporter {
-    path: PathBuf,
+    /// `None` when no status path exists (no `XDG_RUNTIME_DIR` or `HOME`).
+    path: Option<PathBuf>,
     snapshot: std::sync::Mutex<StatusSnapshot>,
 }
 
@@ -201,8 +229,15 @@ impl Reporter {
             let snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
             waybar_status(&snapshot)
         };
-        if let Err(error) = write_status(&self.path, &status) {
-            eprintln!("jisuno: status.json not written: {error:#}");
+        match &self.path {
+            Some(path) => {
+                if let Err(error) = write_status(path, &status) {
+                    eprintln!("jisuno: status.json not written: {error:#}");
+                }
+            }
+            None => eprintln!(
+                "jisuno: status.json not written: neither XDG_RUNTIME_DIR nor HOME is set"
+            ),
         }
         signal_waybar();
     }
@@ -239,7 +274,7 @@ mod tests {
             false,
         ));
         assert_eq!(status.text, "idle");
-        assert_eq!(status.class, "idle");
+        assert_eq!(status.classes, ["idle"]);
         assert_eq!(
             status.tooltip,
             "Jisuno, idle\nWarm · ~0.9 GB · unloads in 10 min\n\
@@ -250,15 +285,11 @@ mod tests {
     #[test]
     fn listening_states_map_to_their_classes() {
         let dictate = waybar_status(&snapshot(IconState::ListeningDictate, false, false));
-        assert_eq!(
-            (dictate.text.as_str(), dictate.class.as_str()),
-            ("dictating", "dictate")
-        );
+        assert_eq!(dictate.text, "dictating");
+        assert_eq!(dictate.classes, ["dictate"]);
         let command = waybar_status(&snapshot(IconState::ListeningCommand, false, false));
-        assert_eq!(
-            (command.text.as_str(), command.class.as_str()),
-            ("command", "command")
-        );
+        assert_eq!(command.text, "command");
+        assert_eq!(command.classes, ["command"]);
         assert_eq!(
             state_text_and_class(IconState::Loading),
             ("loading", "loading")
@@ -270,7 +301,7 @@ mod tests {
     fn badges_add_text_and_classes() {
         let status = waybar_status(&snapshot(IconState::Error, true, true));
         assert_eq!(status.text, "error ! (secure input)");
-        assert_eq!(status.class, "error warning secure");
+        assert_eq!(status.classes, ["error", "warning", "secure"]);
         assert!(status
             .tooltip
             .starts_with("Jisuno, needs attention, secure input on"));
@@ -281,15 +312,46 @@ mod tests {
         let status = waybar_status(&snapshot(IconState::ListeningDictate, false, false));
         let value = to_json(&status);
         assert_eq!(value["text"], "dictating");
-        assert_eq!(value["class"], "dictate");
+        assert_eq!(value["class"], json!(["dictate"]));
         assert!(value["tooltip"].as_str().unwrap().contains("Microphone"));
         assert_eq!(value.as_object().unwrap().len(), 3);
     }
 
     #[test]
-    fn status_path_lives_under_the_runtime_dir() {
-        let path = status_path();
-        assert!(path.ends_with("jisuno/status.json"));
+    fn status_path_prefers_runtime_dir_then_state_dir() {
+        assert_eq!(
+            status_path_for(
+                Some(Path::new("/run/user/1000")),
+                Some(Path::new("/home/u"))
+            ),
+            Some(PathBuf::from("/run/user/1000/jisuno/status.json"))
+        );
+        assert_eq!(
+            status_path_for(None, Some(Path::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.local/state/jisuno/status.json"))
+        );
+        assert_eq!(
+            status_path_for(Some(Path::new("")), Some(Path::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.local/state/jisuno/status.json"))
+        );
+        assert_eq!(status_path_for(None, None), None);
+        assert_eq!(status_path_for(None, Some(Path::new(""))), None);
+    }
+
+    #[test]
+    fn status_dir_is_created_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("jisuno-mode-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let path = dir.join("jisuno").join("status.json");
+        write_status(&path, &waybar_status(&StatusSnapshot::initial())).unwrap();
+        let mode = std::fs::metadata(path.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -309,7 +371,9 @@ mod tests {
     #[test]
     fn reporter_rows_update_in_place() {
         let reporter = Reporter {
-            path: std::env::temp_dir().join(format!("jisuno-reporter-test-{}", std::process::id())),
+            path: Some(
+                std::env::temp_dir().join(format!("jisuno-reporter-test-{}", std::process::id())),
+            ),
             snapshot: std::sync::Mutex::new(StatusSnapshot::initial()),
         };
         reporter.set_permission("Hotkeys", false);
@@ -320,6 +384,8 @@ mod tests {
         assert_eq!(snapshot.permissions, vec![("Hotkeys".to_string(), true)]);
         assert!(snapshot.secure);
         assert_eq!(snapshot.state, IconState::Loading);
-        std::fs::remove_file(&reporter.path).ok();
+        if let Some(path) = &reporter.path {
+            std::fs::remove_file(path).ok();
+        }
     }
 }

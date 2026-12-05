@@ -44,7 +44,8 @@ jisuno-ui = { workspace = true, optional = true }
 cpal = { workspace = true, optional = true }
 gpui = { package = "gpui-pre", version = "=0.3.14", optional = true }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland", "x11"], optional = true }
-jisuno-platform = { workspace = true, optional = true }
+# Not optional: `ctl status --waybar` reads status.json through it in the CLI-only build.
+jisuno-platform = { workspace = true }
 jisuno-ui = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -43,6 +43,33 @@ static TAP_WELCOME_SHOWN: AtomicBool = AtomicBool::new(false);
 /// Retry cadence while the event tap is down.
 pub(crate) const TAP_RETRY: Duration = Duration::from_secs(2);
 
+/// Linux only: how long the last Input Monitoring answer is reused. The
+/// check shells out to `hyprctl binds -j` (2 s timeout), and the secure poll
+/// runs every second on the UI thread.
+const INPUT_MONITORING_LINUX_EVERY: Duration = Duration::from_secs(10);
+
+/// Linux only: the last Input Monitoring check and its answer.
+static INPUT_MONITORING_CACHE: Mutex<Option<(Instant, PermissionState)>> = Mutex::new(None);
+
+/// Input Monitoring state for the secure poll. macOS asks the system every
+/// time, unchanged. Linux reuses the answer for `INPUT_MONITORING_LINUX_EVERY`.
+fn input_monitoring_polled() -> PermissionState {
+    if !cfg!(target_os = "linux") {
+        return permissions::input_monitoring();
+    }
+    let mut cache = INPUT_MONITORING_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((at, state)) = *cache {
+        if at.elapsed() < INPUT_MONITORING_LINUX_EVERY {
+            return state;
+        }
+    }
+    let state = permissions::input_monitoring();
+    *cache = Some((Instant::now(), state));
+    state
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TapDown {
     next_try: Instant,
@@ -556,7 +583,7 @@ impl AppState {
         self.perm_granted = [
             self.mic_satisfied || permissions::microphone() == PermissionState::Granted,
             permissions::accessibility() == PermissionState::Granted,
-            permissions::input_monitoring() == PermissionState::Granted && !tap_is_down(),
+            input_monitoring_polled() == PermissionState::Granted && !tap_is_down(),
         ];
         self.model_present = self.model_files_present();
         let on = secure_input::is_secure_input_enabled();
@@ -580,6 +607,7 @@ impl AppState {
         }
         let machine_w = Arc::clone(&self.machine);
         let tap_capture_w = Arc::clone(&self.tap_capture);
+        let pause_chords = super::pause_chords_for(&self.bindings);
         let should_capture: ShouldCapture = Arc::new(move |captured: Captured| {
             if tap_capture_w.load(Ordering::SeqCst) {
                 return true;
@@ -588,7 +616,9 @@ impl AppState {
             match captured {
                 Captured::Escape => machine.captures(CapturedKey::Escape),
                 Captured::Return => machine.captures(CapturedKey::Return),
-                Captured::Chord(_) => true,
+                Captured::Chord(key) => {
+                    !pause_chords.contains(&key) || machine.captures(CapturedKey::Pause)
+                }
             }
         });
         let (tap, rx) = KeyTap::start(

@@ -11,6 +11,7 @@
 //! `wtype -M <mod> -k <keysym> -m <mod>`; the argument list is built by the
 //! pure [`wtype_args`].
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use jisuno_logic::keybindings::{HoldSide, Key, Modifier};
 
 /// Modifier flag bits for `CGEventFlags` (same as `NSEvent` masks).
@@ -81,22 +82,20 @@ pub(crate) fn send_keys(keys: &str) -> Result<(), String> {
     }
 }
 
-/// Post `keys` to the focused app.
-#[cfg(not(target_os = "linux"))]
+/// Post `keys` to the focused app (macOS: CGEvent to the frontmost app).
+#[cfg(target_os = "macos")]
 pub(crate) fn send_keys(keys: &str) -> Result<(), String> {
     let key = Key::parse(keys).map_err(|error| error.to_string())?;
     let Some((keycode, flags)) = chord_keycode_flags(&key) else {
         return Err(format!("unknown key \"{keys}\""));
     };
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (keycode, flags);
-        Err("jisuno-platform: macOS only".to_string())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        macos::post_key(keycode, flags)
-    }
+    macos::post_key(keycode, flags)
+}
+
+/// No keys backend on this OS.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn send_keys(_keys: &str) -> Result<(), String> {
+    Err("keys.send is not available on this platform".to_string())
 }
 
 /// wtype arguments for `key`: hold the modifiers (`-M`), press the key
@@ -284,7 +283,7 @@ mod tests {
     fn stub_on_other_oses() {
         assert_eq!(
             send_keys("cmd+c"),
-            Err("jisuno-platform: macOS only".to_string())
+            Err("keys.send is not available on this platform".to_string())
         );
     }
 }

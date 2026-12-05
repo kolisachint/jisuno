@@ -147,6 +147,9 @@ pub enum Effect {
 pub enum CapturedKey {
     Escape,
     Return,
+    /// The `voice.pause` chord (`when: listening`): only meaningful in a
+    /// hands-free session, so it passes through to the app everywhere else.
+    Pause,
 }
 
 /// Tunable thresholds. Defaults are the signed design values.
@@ -289,8 +292,9 @@ impl HoldMachine {
     }
 
     /// Whether the tap must capture `key` right now (`keybindings.md` §5):
-    /// Esc only in `listening`/`confirming`, Return only in `confirming`.
-    /// Everywhere else both pass through to the app untouched.
+    /// Esc only in `listening`/`confirming`, Return only in `confirming`,
+    /// the pause chord only in a hands-free session (paused or not).
+    /// Everywhere else they pass through to the app untouched.
     pub fn captures(&self, key: CapturedKey) -> bool {
         match key {
             CapturedKey::Escape => matches!(
@@ -298,6 +302,7 @@ impl HoldMachine {
                 State::Listening { .. } | State::HandsFree { .. } | State::Confirming { .. }
             ),
             CapturedKey::Return => matches!(self.state, State::Confirming { .. }),
+            CapturedKey::Pause => matches!(self.state, State::HandsFree { .. }),
         }
     }
 
@@ -1232,6 +1237,10 @@ mod tests {
         m.tick(200);
         assert!(m.captures(CapturedKey::Escape));
         assert!(!m.captures(CapturedKey::Return));
+        assert!(
+            !m.captures(CapturedKey::Pause),
+            "hold sessions have no pause"
+        );
 
         m.handle(Input::HoldUp(HoldKind::Dictate), 300);
         assert!(
@@ -1240,9 +1249,16 @@ mod tests {
         );
 
         let mut m = warm();
+        assert!(
+            !m.captures(CapturedKey::Pause),
+            "idle passes the pause chord"
+        );
         m.handle(Input::HandsFreeToggle, 0);
         assert!(m.captures(CapturedKey::Escape));
         assert!(!m.captures(CapturedKey::Return));
+        assert!(m.captures(CapturedKey::Pause));
+        m.handle(Input::Pause, 100);
+        assert!(m.captures(CapturedKey::Pause), "paused still captures it");
     }
 
     #[test]

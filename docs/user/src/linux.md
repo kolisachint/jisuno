@@ -76,15 +76,20 @@ The default binds:
 | Ctrl+Alt+, | open Settings |
 
 Esc and Return are bound only while a session is listening or a command is waiting for confirmation. The app adds
-those binds when the state starts and removes them when it ends.
+those binds when the state starts and removes them when it ends. Ctrl+Alt+P is bound the same way while a
+hands-free session is listening.
+
+Hyprland unbinds a key completely, so a bind you have on Esc, Return or Ctrl+Alt+P is removed too when a session
+ends. After the first session, re-add your own binds, for example with `hyprctl reload`.
 
 Hold keys follow the same rules as on macOS: a hold counts only when no other key is pressed during it, and a
 release under 150 ms is a tap. See [Dictation](dictation.md).
 
 ## 5. The `jisuno ctl` command
 
-`jisuno ctl` sends one command to the running app over its socket, `$XDG_RUNTIME_DIR/jisuno/jisuno.sock`. The
-Hyprland binds call it. You can also call it from scripts:
+`jisuno ctl` sends one command to the running app over its socket, `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` (or
+`~/.local/state/jisuno/jisuno.sock` when `XDG_RUNTIME_DIR` is unset). The Hyprland binds call it. You can also call
+it from scripts:
 
 | Command | Effect |
 |---|---|
@@ -104,9 +109,11 @@ exits 0, so Waybar keeps the module.
 
 ## 6. Waybar
 
-Add a custom module. `jisuno ctl status --waybar` prints `{"text", "tooltip", "class"}` and exits 0 even when
-the app is not running. The app sends `SIGRTMIN+8` to Waybar after each state change, so `signal: 8` refreshes
-the module at once:
+Add a custom module. `jisuno ctl status --waybar` prints the `status.json` the app writes, `{"text", "tooltip",
+"class"}`. The app keeps that file in `$XDG_RUNTIME_DIR/jisuno/` (or `~/.local/state/jisuno/` when it is unset).
+If the file is missing, the app is not running: the command then prints
+`{"text":"","tooltip":"jisuno is not running","class":"off"}` and exits 0, so Waybar keeps the module. The app sends
+`SIGRTMIN+8` to Waybar after each state change, so `signal: 8` refreshes the module at once:
 
 ```jsonc
 "custom/jisuno": {
@@ -118,8 +125,11 @@ the module at once:
 }
 ```
 
-Add `"custom/jisuno"` to `modules-right` and restart Waybar. The `class` is one of `idle`, `dictate`,
-`command`, `loading` or `error`, with `warning` or `secure` added when those apply. Style them in Waybar's CSS.
+Add `"custom/jisuno"` to `modules-right` and restart Waybar. `class` is an array of CSS classes. The first is the
+state: `idle`, `dictate` (text `dictating`), `command`, `loading` or `error`. `warning` is added when the app needs
+attention (the text gets ` !`). `secure` is added when secure input is on (text ` (secure input)`); the Linux app
+never reports secure input, so it does not appear there. `off` is the class of the not-running fallback. Style
+them in Waybar's CSS, for example `#custom-jisuno.dictate { ... }`.
 
 ## 7. Start at login
 

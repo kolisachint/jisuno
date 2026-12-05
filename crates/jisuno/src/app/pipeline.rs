@@ -320,7 +320,17 @@ impl AppState {
             Some(Command::Settings) => self.open_settings(cx),
             Some(Command::Menu) => self.toggle_popover(cx),
             Some(command) => self.log(&format!("chord for {command:?} — no app action yet")),
-            None => {}
+            None => {
+                // `voice.pause` is `when: listening`, so only the listening
+                // context finds it. Outside a hands-free session the machine
+                // ignores the input (`on_pause` is a no-op there).
+                if matches!(
+                    self.bindings.lookup(key, Some(KeyWhen::Listening)),
+                    Some(Command::Pause)
+                ) {
+                    self.input(cx, Input::Pause, "pause (chord)");
+                }
+            }
         }
     }
 
@@ -975,8 +985,12 @@ impl AppState {
             if !active {
                 continue;
             }
-            let Some(bind) = session_bind_argv(binding, &exe) else {
-                continue;
+            let bind = match session_bind_argv(binding, &exe) {
+                Ok(Some(bind)) => bind,
+                Ok(None) => continue,
+                // Only an exe path Hyprland cannot hold (`#`, `,`, newline)
+                // fails here; `jisuno setup hyprland` reports the same error.
+                Err(_) => continue,
             };
             let entry = SessionBind {
                 bind,

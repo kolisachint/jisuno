@@ -332,10 +332,14 @@ pub fn parse_binds(text: &str) -> Result<Vec<Bind>> {
 }
 
 /// True when some bind runs `jisuno ctl ...` (the Hyprland hotkey wiring).
+/// The executable may be quoted (`'/usr/bin/jisuno' ctl toggle`, as
+/// `jisuno setup hyprland` writes it), so match `jisuno` followed by ` ctl`.
 pub fn binds_run_jisuno_ctl(binds: &[Bind]) -> bool {
-    binds
-        .iter()
-        .any(|bind| bind.dispatcher == "exec" && bind.arg.contains("jisuno ctl"))
+    binds.iter().any(|bind| {
+        bind.dispatcher == "exec"
+            && bind.arg.contains("jisuno")
+            && (bind.arg.contains(" ctl ") || bind.arg.ends_with(" ctl"))
+    })
 }
 
 /// First client whose class is `class` and, when given, whose title contains
@@ -569,6 +573,23 @@ mod tests {
             arg: "jisuno ctl toggle".into(),
         }];
         assert!(!binds_run_jisuno_ctl(&wrong_kind));
+    }
+
+    #[test]
+    fn quoted_jisuno_ctl_bind_is_detected() {
+        let bind = |arg: &str| {
+            vec![Bind {
+                dispatcher: "exec".into(),
+                arg: arg.into(),
+            }]
+        };
+        assert!(binds_run_jisuno_ctl(&bind("'/usr/bin/jisuno' ctl toggle")));
+        assert!(binds_run_jisuno_ctl(&bind(
+            "'/opt/my apps/jisuno' ctl dictate-start"
+        )));
+        assert!(binds_run_jisuno_ctl(&bind("/usr/bin/jisuno ctl")));
+        assert!(!binds_run_jisuno_ctl(&bind("'/usr/bin/firefox' --new")));
+        assert!(!binds_run_jisuno_ctl(&bind("jisuno-old-ctl-tool")));
     }
 
     #[test]

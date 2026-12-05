@@ -171,8 +171,10 @@ fn socket_path_for(macos: bool, home: &Path, runtime_dir: Option<&Path>) -> Path
     }
 }
 
-/// `jisuno ctl status --waybar` JSON for a Waybar `custom` module. Always a
-/// line of JSON, including when the app is down (waybar polls this).
+/// `jisuno ctl status --waybar` JSON from the socket, for builds that are not
+/// Linux (Linux reads `status.json`; see `cli::run_ctl`). Always a line of
+/// JSON, including when the app is down (waybar polls this).
+#[cfg(not(target_os = "linux"))]
 pub fn waybar_json(status: &Result<Response, ClientError>) -> String {
     let (text, class, tooltip) = match status {
         Ok(response) if response.ok => {
@@ -384,6 +386,7 @@ mod tests {
         assert!(Request::decode_line("{\"cmd\":\"key\",\"key\":\"dictate\"}").is_err());
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn waybar_json_shapes() {
         let value = |line: String| -> serde_json::Value {

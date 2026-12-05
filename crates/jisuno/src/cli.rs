@@ -380,18 +380,43 @@ fn ctl_request(command: CtlCommand) -> crate::ipc::Request {
     }
 }
 
+/// Printed by `ctl status --waybar` when the app has not written its status file.
+#[cfg(target_os = "linux")]
+const WAYBAR_NOT_RUNNING: &str = r#"{"text":"","tooltip":"jisuno is not running","class":"off"}"#;
+
+/// The `ctl status --waybar` line. On Linux it is the `status.json` the app
+/// writes (`jisuno_platform::linux_status`); no file means the app is not
+/// running. Other builds ask the app over the socket.
+#[cfg(target_os = "linux")]
+fn waybar_line(_command: CtlCommand) -> String {
+    read_waybar_status().unwrap_or_else(|| WAYBAR_NOT_RUNNING.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn read_waybar_status() -> Option<String> {
+    let path = jisuno_platform::linux_status::status_path()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    // Only print a document Waybar can parse.
+    serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    Some(text.trim().to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn waybar_line(command: CtlCommand) -> String {
+    crate::ipc::waybar_json(&crate::ipc::send(&ctl_request(command)))
+}
+
 /// `jisuno ctl ...`: one socket round-trip. Actions print nothing on success;
 /// `status` prints the state. Exit 1 with `error: Jisuno is not running` when
 /// the app is down, except `status --waybar`, which always prints JSON.
 fn run_ctl(args: CtlArgs) -> i32 {
     use crate::ipc::{self, ClientError};
 
-    let result = ipc::send(&ctl_request(args.command));
     if let CtlCommand::Status { waybar: true } = args.command {
-        println!("{}", ipc::waybar_json(&result));
+        println!("{}", waybar_line(args.command));
         return 0;
     }
-    let response = match result {
+    let response = match ipc::send(&ctl_request(args.command)) {
         Err(ClientError::NotRunning) => {
             eprintln!("error: Jisuno is not running");
             return 1;
@@ -468,7 +493,7 @@ pub(crate) fn write_hyprland_config() -> anyhow::Result<PathBuf> {
     // The binds run this binary by absolute path (Hyprland's exec has no
     // PATH guarantee for the session), so write the path that generated them.
     let exe = std::env::current_exe().context("finding the jisuno binary")?;
-    write_atomic(&path, &hyprland::generate(&bindings, &exe))?;
+    write_atomic(&path, &hyprland::generate(&bindings, &exe)?)?;
     Ok(path)
 }
 

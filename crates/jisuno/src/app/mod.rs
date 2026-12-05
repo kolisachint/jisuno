@@ -378,6 +378,7 @@ pub fn run(opts: AppOptions) {
         let machine_w = Arc::clone(&machine);
         let tap_capture = Arc::new(AtomicBool::new(false));
         let tap_capture_w = Arc::clone(&tap_capture);
+        let pause_chords = pause_chords_for(&bindings_holder.current);
         let should_capture: ShouldCapture = Arc::new(move |captured: Captured| {
             if tap_capture_w.load(Ordering::SeqCst) {
                 return true;
@@ -386,7 +387,9 @@ pub fn run(opts: AppOptions) {
             match captured {
                 Captured::Escape => machine.captures(CapturedKey::Escape),
                 Captured::Return => machine.captures(CapturedKey::Return),
-                Captured::Chord(_) => true,
+                Captured::Chord(key) => {
+                    !pause_chords.contains(&key) || machine.captures(CapturedKey::Pause)
+                }
             }
         });
         let tap_started = if cfg!(target_os = "linux") {
@@ -577,6 +580,17 @@ fn hotkeys_missing_message() -> &'static str {
     }
 }
 
+/// The `voice.pause` chords. The tap reports them always but swallows them
+/// only in a hands-free session, so ⌃⌥P reaches other apps otherwise.
+pub(crate) fn pause_chords_for(bindings: &Keybindings) -> Vec<Key> {
+    bindings
+        .bindings
+        .iter()
+        .filter(|b| !b.hold && matches!(b.command, Command::Pause))
+        .map(|b| b.key.clone())
+        .collect()
+}
+
 pub(crate) fn tap_config_for(bindings: &Keybindings, capturing: bool) -> TapConfig {
     let mut holds = Vec::new();
     let mut chords = Vec::new();
@@ -585,7 +599,9 @@ pub(crate) fn tap_config_for(bindings: &Keybindings, capturing: bool) -> TapConf
             if let Key::Hold(side) = binding.key {
                 holds.push(RightKey::from(side));
             }
-        } else if binding.when.is_none() {
+        } else if binding.when.is_none() || matches!(binding.command, Command::Pause) {
+            // The pause chord is `when: listening` by default, but it must
+            // reach the tap during a session: `on_chord` routes it.
             if let Key::Chord { .. } = binding.key {
                 chords.push(binding.key.clone());
             }
@@ -658,4 +674,26 @@ pub(crate) fn hold_kind_for(bindings: &Keybindings, key: RightKey) -> Option<Hol
             Command::VoiceCommand => Some(HoldKind::Command),
             _ => None,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pause_chords_for, tap_config_for};
+    use jisuno_logic::embedded;
+    use jisuno_logic::keybindings::{self, Command};
+
+    /// The default pause chord is `when: listening`, yet the tap must report
+    /// it (the global chord filter skips listening-only bindings otherwise).
+    #[test]
+    fn tap_reports_listening_only_pause_chord() {
+        let bindings = keybindings::parse(embedded::KEYBINDINGS_DEFAULTS).expect("defaults parse");
+        let pause = bindings
+            .bindings
+            .iter()
+            .find(|b| b.command == Command::Pause)
+            .map(|b| b.key.clone())
+            .expect("default bindings include voice.pause");
+        assert!(tap_config_for(&bindings, false).chords.contains(&pause));
+        assert_eq!(pause_chords_for(&bindings), vec![pause]);
+    }
 }

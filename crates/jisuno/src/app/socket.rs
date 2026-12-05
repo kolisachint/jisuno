@@ -4,8 +4,9 @@
 //!
 //! The listener runs on its own thread with a [`SocketSnapshot`] refreshed by
 //! the tick; `warm`/`unload` travel back as [`HookRequest`] so the tick owns
-//! the model bookkeeping. One connection per thread; the socket is `0600`,
-//! removed on quit, and a stale file is replaced at startup.
+//! the model bookkeeping. Connections are served one at a time, in accept
+//! order, on the listener thread; the socket is `0600`, removed on quit, and
+//! a stale file is replaced at startup.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -19,8 +20,8 @@ use crate::app::model::ModelState;
 use crate::ipc::{self, ClientError, HoldKey, Request, Response, Window};
 use jisuno_logic::hold::HoldKind;
 
-/// Read and write timeout per connection: a client that stalls cannot pin a
-/// thread for longer than this.
+/// Read and write timeout per connection: a client that stalls cannot hold
+/// up the listener for longer than this.
 const CONN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Longest request line accepted, in bytes (newline included). A longer line
@@ -181,12 +182,13 @@ pub(crate) fn start(
             let Ok(stream) = conn else {
                 break;
             };
-            let snapshot = snapshot.clone();
-            let hook_tx = hook_tx.clone();
-            std::thread::spawn(move || {
-                let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                handle(stream, &guard, &hook_tx);
-            });
+            // Handled inline, never on a thread per connection: hold edges
+            // (`dictate-start` then `dictate-stop`) must reach `hook_tx` in the
+            // order the clients sent them, or the mic can be left recording.
+            // `handle` bounds each connection by CONN_TIMEOUT, so a stalled
+            // client delays the queue for at most that long.
+            let guard = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            handle(stream, &guard, &hook_tx);
         }
     });
     Ok(path)
