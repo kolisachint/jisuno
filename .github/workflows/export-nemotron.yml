@@ -15,8 +15,6 @@ permissions:
   contents: write
 
 env:
-  OUT: ${{ runner.temp }}/nemotron-out
-  ASSETS: ${{ runner.temp }}/nemotron-assets
   TAG: models-nemotron-v1
 
 jobs:
@@ -31,6 +29,12 @@ jobs:
           df -h /
 
       - uses: actions/checkout@v7
+
+      # `runner.temp` is not available in workflow-level env, so set the paths here.
+      - name: Set output paths
+        run: |
+          echo "OUT=$RUNNER_TEMP/nemotron-out" >> "$GITHUB_ENV"
+          echo "ASSETS=$RUNNER_TEMP/nemotron-assets" >> "$GITHUB_ENV"
 
       - name: Check licence file
         run: |
