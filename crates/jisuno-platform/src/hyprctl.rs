@@ -336,15 +336,17 @@ pub fn parse_binds(text: &str) -> Result<Vec<Bind>> {
 /// True when some bind runs `jisuno ctl ...` (the Hyprland hotkey wiring).
 /// The executable may be quoted (`'/usr/bin/jisuno' ctl toggle`, as
 /// `jisuno setup hyprland` writes it), so match `jisuno` followed by ` ctl`.
-/// Omarchy `o.bind` lines load as `__lua` binds whose command is opaque to
-/// `hyprctl`; those count when their description is a jisuno command id
-/// (the release edge of a hold appends ` (release)`).
+/// Newer Hyprland interns bind commands (`HL.Dispatcher(exec_cmd)` with a
+/// numeric arg), hiding the command entirely; the binds `setup hyprland`
+/// writes for Omarchy carry the command id as their description instead, so
+/// a jisuno description counts on any dispatcher. (Stock `.conf` binds have
+/// no description and stay invisible to newer Hyprland; see the docs.)
 pub fn binds_run_jisuno_ctl(binds: &[Bind]) -> bool {
     binds.iter().any(|bind| {
         (bind.dispatcher == "exec"
             && bind.arg.contains("jisuno")
             && (bind.arg.contains(" ctl ") || bind.arg.ends_with(" ctl")))
-            || (bind.dispatcher == "__lua" && is_jisuno_command_description(&bind.description))
+            || is_jisuno_command_description(&bind.description)
     })
 }
 
@@ -620,6 +622,22 @@ mod tests {
         assert!(binds_run_jisuno_ctl(&bind("/usr/bin/jisuno ctl")));
         assert!(!binds_run_jisuno_ctl(&bind("'/usr/bin/firefox' --new")));
         assert!(!binds_run_jisuno_ctl(&bind("jisuno-old-ctl-tool")));
+    }
+
+    #[test]
+    fn interned_args_count_by_description() {
+        // Hyprland 0.57 interns bind commands: numeric arg, command invisible.
+        let interned = |description: &str| {
+            vec![Bind {
+                dispatcher: "HL.Dispatcher(exec_cmd)".into(),
+                arg: "319".into(),
+                description: description.into(),
+            }]
+        };
+        assert!(binds_run_jisuno_ctl(&interned("voice.dictate (release)")));
+        assert!(binds_run_jisuno_ctl(&interned("jisuno.menu")));
+        assert!(!binds_run_jisuno_ctl(&interned("Toggle dictation")));
+        assert!(!binds_run_jisuno_ctl(&interned("")));
     }
 
     #[test]
