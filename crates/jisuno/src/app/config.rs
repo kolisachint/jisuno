@@ -564,11 +564,10 @@ impl AppState {
         }
         self.last_config_error = Some(msg.to_string());
         self.log(&format!("config error: {msg}"));
-        let location = msg.split(':').next().unwrap_or("config").to_string();
         self.show_ephemeral(
             cx,
             UiHud::ConfigError {
-                location,
+                location: String::new(),
                 message: msg.to_string(),
             },
             "config error",

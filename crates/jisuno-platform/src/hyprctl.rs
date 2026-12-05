@@ -225,6 +225,7 @@ impl Monitor {
 pub struct Bind {
     pub dispatcher: String,
     pub arg: String,
+    pub description: String,
 }
 
 /// Pure: parse `hyprctl activewindow -j`. `None` when no window has focus
@@ -327,6 +328,7 @@ pub fn parse_binds(text: &str) -> Result<Vec<Bind>> {
         .map(|item| Bind {
             dispatcher: str_field(item, "dispatcher").unwrap_or_default(),
             arg: str_field(item, "arg").unwrap_or_default(),
+            description: str_field(item, "description").unwrap_or_default(),
         })
         .collect())
 }
@@ -334,12 +336,39 @@ pub fn parse_binds(text: &str) -> Result<Vec<Bind>> {
 /// True when some bind runs `jisuno ctl ...` (the Hyprland hotkey wiring).
 /// The executable may be quoted (`'/usr/bin/jisuno' ctl toggle`, as
 /// `jisuno setup hyprland` writes it), so match `jisuno` followed by ` ctl`.
+/// Newer Hyprland interns bind commands (`HL.Dispatcher(exec_cmd)` with a
+/// numeric arg), hiding the command entirely; the binds `setup hyprland`
+/// writes for Omarchy carry the command id as their description instead, so
+/// a jisuno description counts on any dispatcher. (Stock `.conf` binds have
+/// no description and stay invisible to newer Hyprland; see the docs.)
 pub fn binds_run_jisuno_ctl(binds: &[Bind]) -> bool {
     binds.iter().any(|bind| {
-        bind.dispatcher == "exec"
+        (bind.dispatcher == "exec"
             && bind.arg.contains("jisuno")
-            && (bind.arg.contains(" ctl ") || bind.arg.ends_with(" ctl"))
+            && (bind.arg.contains(" ctl ") || bind.arg.ends_with(" ctl")))
+            || is_jisuno_command_description(&bind.description)
     })
+}
+
+/// Whether an Omarchy `o.bind` description names a jisuno command: the
+/// command id, or the id with ` (release)` for a hold release edge.
+fn is_jisuno_command_description(description: &str) -> bool {
+    const IDS: &[&str] = &[
+        "voice.dictate",
+        "voice.command",
+        "voice.cancel",
+        "voice.confirm",
+        "voice.hands_free_toggle",
+        "voice.pause",
+        "model.warm",
+        "model.unload",
+        "jisuno.settings",
+        "jisuno.menu",
+    ];
+    let base = description
+        .strip_suffix(" (release)")
+        .unwrap_or(description);
+    IDS.contains(&base)
 }
 
 /// First client whose class is `class` and, when given, whose title contains
@@ -565,12 +594,14 @@ mod tests {
         let others = vec![Bind {
             dispatcher: "exec".into(),
             arg: "firefox".into(),
+            description: String::new(),
         }];
         assert!(!binds_run_jisuno_ctl(&others));
         // A jisuno line that is not an exec dispatch does not count.
         let wrong_kind = vec![Bind {
             dispatcher: "killactive".into(),
             arg: "jisuno ctl toggle".into(),
+            description: String::new(),
         }];
         assert!(!binds_run_jisuno_ctl(&wrong_kind));
     }
@@ -581,6 +612,7 @@ mod tests {
             vec![Bind {
                 dispatcher: "exec".into(),
                 arg: arg.into(),
+                description: String::new(),
             }]
         };
         assert!(binds_run_jisuno_ctl(&bind("'/usr/bin/jisuno' ctl toggle")));
@@ -590,6 +622,65 @@ mod tests {
         assert!(binds_run_jisuno_ctl(&bind("/usr/bin/jisuno ctl")));
         assert!(!binds_run_jisuno_ctl(&bind("'/usr/bin/firefox' --new")));
         assert!(!binds_run_jisuno_ctl(&bind("jisuno-old-ctl-tool")));
+    }
+
+    #[test]
+    fn interned_args_count_by_description() {
+        // Hyprland 0.57 interns bind commands: numeric arg, command invisible.
+        let interned = |description: &str| {
+            vec![Bind {
+                dispatcher: "HL.Dispatcher(exec_cmd)".into(),
+                arg: "319".into(),
+                description: description.into(),
+            }]
+        };
+        assert!(binds_run_jisuno_ctl(&interned("voice.dictate (release)")));
+        assert!(binds_run_jisuno_ctl(&interned("jisuno.menu")));
+        assert!(!binds_run_jisuno_ctl(&interned("Toggle dictation")));
+        assert!(!binds_run_jisuno_ctl(&interned("")));
+    }
+
+    #[test]
+    fn omarchy_lua_binds_count_by_description() {
+        let lua = |description: &str| {
+            vec![Bind {
+                dispatcher: "__lua".into(),
+                arg: String::new(),
+                description: description.into(),
+            }]
+        };
+        assert!(binds_run_jisuno_ctl(&lua("voice.dictate")));
+        assert!(binds_run_jisuno_ctl(&lua("voice.dictate (release)")));
+        assert!(binds_run_jisuno_ctl(&lua("jisuno.settings")));
+        assert!(!binds_run_jisuno_ctl(&lua(
+            "Start dictation (push-to-talk)"
+        )));
+        assert!(!binds_run_jisuno_ctl(&lua("")));
+        assert!(!binds_run_jisuno_ctl(&lua("voice.dictate (release")));
+    }
+
+    #[test]
+    fn lua_description_ids_match_command_ids() {
+        use jisuno_logic::keybindings::Command::*;
+        let ids = [
+            Dictate,
+            VoiceCommand,
+            Cancel,
+            Confirm,
+            HandsFreeToggle,
+            Pause,
+            Warm,
+            Unload,
+            Settings,
+            Menu,
+        ]
+        .map(|command| command.id());
+        for id in ids {
+            assert!(
+                is_jisuno_command_description(id),
+                "{id} from Command::id has no lua description match"
+            );
+        }
     }
 
     #[test]

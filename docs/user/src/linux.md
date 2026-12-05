@@ -75,14 +75,18 @@ Generate the binds from `keybindings.json`:
 jisuno setup hyprland
 ```
 
-This writes `~/.config/hypr/jisuno.conf` and prints the line to add:
+On stock Hyprland this writes `~/.config/hypr/jisuno.conf` and prints the line to add:
 
 ```
 source = ~/.config/hypr/jisuno.conf
 ```
 
-Add that line to `~/.config/hypr/hyprland.conf` yourself. Jisuno never edits `hyprland.conf`. Run
-`jisuno setup hyprland` again after you change `keybindings.json`. The file says it is overwritten on each run.
+Add that line to `~/.config/hypr/hyprland.conf` yourself. Jisuno never edits `hyprland.conf`.
+
+On Omarchy (lua layout, no `hyprland.conf`) it writes `~/.config/jisuno/shortcuts.lua` instead, which Omarchy
+loads itself when jisuno is the default dictation backend (`omarchy-default-dictation` prints `jisuno`).
+Reload Hyprland (`hyprctl reload`) after running it. Run `jisuno setup hyprland` again after you change
+`keybindings.json`. Both files say they are overwritten on each run.
 
 The default binds:
 
@@ -151,10 +155,30 @@ attention (the text gets ` !`). `secure` is added when secure input is on (text 
 never reports secure input, so it does not appear there. `off` is the class of the not-running fallback. Style
 them in Waybar's CSS, for example `#custom-jisuno.dictate { ... }`.
 
-## 7. Start at login
+On Omarchy the bar is not Waybar, so this module does not apply. An Omarchy bar widget
+(`bar-widget` plugin, polling `jisuno ctl status --waybar`) does not ship yet; the
+Superwhisper bar panel (`superwhisper-panel` in `~/.config/omarchy/plugins`) is the closest
+reference for one. Until then, the popover (`jisuno ctl menu`) is the status surface.
+
+## 7. Start at login and the app launcher
 
 Turn on **Launch at login** in Settings → General. Jisuno writes `~/.config/autostart/jisuno.desktop`. Omarchy
-honours XDG autostart. Turning it off removes the file.
+honours XDG autostart. Turning it off removes the file. The login item runs `jisuno app` and stays silent.
+
+A desktop launcher waits for a new window and gives up after 15 seconds, so an entry that runs plain
+`jisuno app` shows nothing. Start the app with `--settings` instead, which opens Settings once:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Jisuno
+Exec=jisuno app --settings
+Terminal=false
+```
+
+On a first run (no `settings.json` yet) the Welcome window opens instead. When Jisuno is already running, any
+`jisuno app` (with or without `--settings`) asks the running app to open Settings and exits 0. If that request
+fails, it prints an `another Jisuno instance` error and exits 1.
 
 ## 8. Permissions
 
@@ -163,13 +187,15 @@ The Linux permission rows are not the macOS ones. The Welcome window and the pop
 - **Microphone**: allowed when a default input device exists.
 - **Text insertion**: allowed when `wtype` or `ydotool` is on `PATH`.
 - **Hotkeys**: allowed when `hyprctl binds` lists the `jisuno ctl` binds. Until you have run
-  `jisuno setup hyprland` and added the `source` line, it shows not allowed. The app also says
+  `jisuno setup hyprland` and enabled the binds (the `source` line on stock Hyprland, a reload
+  on Omarchy), it shows not allowed. The app also says
   `Hotkeys are not set up · run jisuno setup hyprland` on a notice.
 
 ## 9. Troubleshooting
 
 - **Nothing happens on a key press.** Check the Hotkeys row. Run `hyprctl binds | grep jisuno`. If it is empty,
-  add the `source` line and reload Hyprland (`hyprctl reload`).
+on stock Hyprland add the `source` line and reload; on Omarchy check that `~/.config/jisuno/shortcuts.lua`
+exists, that `omarchy-default-dictation` prints `jisuno`, and that you reloaded Hyprland after writing it.
 - **Text does not appear, or the first character is lost.** Check that `wtype` is installed. Jisuno waits a
   short moment before typing to let the virtual keyboard settle. If the first character still drops, use paste
   mode (`insert` = `paste` in `settings.json`).
@@ -177,3 +203,10 @@ The Linux permission rows are not the macOS ones. The Welcome window and the pop
   monitor. The HUD is a layer-shell overlay, so it needs a compositor with layer-shell support (Hyprland has it).
 - **`jisuno ctl` says the socket is missing.** The app is not running, or `XDG_RUNTIME_DIR` differs between your
   session and the bind. Start the app from Hyprland or from the same session.
+
+## 10. Migrating from `jisuno-serve-daemon`
+
+If you previously dictated through `jisuno-serve-daemon` (the `omarchy-dictation-jisuno` adapter), the app
+replaces it: the model now lives in the app's `asr-worker` child instead of a separate `jisuno serve` process.
+Running both doubles resident memory (about 1 GB each). Once the app binds are live (§4), stop and disable the
+daemon (`systemctl --user disable --now jisuno-serve.service`) and let the app own dictation.

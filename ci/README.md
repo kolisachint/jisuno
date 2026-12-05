@@ -190,7 +190,7 @@ Steps:
 4. Compares the sha256 of the 9 int8 files (4 encoder graphs, the shared encoder data file,
    the decoder/joint graph) and of `vocab.txt`, `preprocessor.json` and `streaming.json` with
    `scripts/nemotron/expected-int8.sha256`. A mismatch prints a `diff` and stops before any upload.
-5. Copies the files to `nemotron-en-0.6b-<file>` names, plus `NVIDIA-Open-Model-License.txt`. Creates
+5. Copies the files to `nemotron-<file>` names, plus `NVIDIA-Open-Model-License.txt`. Creates
    the release (`--notes-file MODELS_NOTICE.md`, not marked latest) if missing, and uploads with
    `--clobber`.
 

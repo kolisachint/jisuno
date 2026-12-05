@@ -615,11 +615,7 @@ impl AppState {
             AppModelState::Loading { .. } => (false, loaded_id == selected_file_id),
             _ => (false, false),
         };
-        let download_percent = self
-            .download
-            .as_ref()
-            .filter(|active| active.model_id == selected_file_id)
-            .map(|active| active.percent);
+        let (selected_download, _) = self.card_download(selected_file_id);
         let (builtin_commands, agent_commands) = command_rows(&self.voice_config);
         let workspaces: Vec<WorkspaceRow> = self
             .voice_config
@@ -646,12 +642,25 @@ impl AppState {
             })
             .into_iter()
             .collect();
+        let mut cards = ModelPaneModel::cards_for(selected, &model_facts(), |id| {
+            let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
+                .map(|m| m.is_ready())
+                .unwrap_or(false);
+            match (id == selected && warm, on_disk) {
+                (true, _) => CardStatus::Loaded,
+                (false, true) => CardStatus::Downloaded,
+                (false, false) => CardStatus::NotDownloaded,
+            }
+        });
+        for card in &mut cards {
+            (card.download, card.error) = self.card_download(card.id.file_id());
+        }
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
         let platform = Platform::current();
-        let (hyprland_conf_written, hyprland_source) = if platform == Platform::Linux {
+        let hyprland = if platform == Platform::Linux {
             hyprland_conf_facts()
         } else {
-            (false, String::new())
+            HyprlandConfFacts::default()
         };
         SettingsModel {
             pane: keep
@@ -693,22 +702,13 @@ impl AppState {
                 downloaded,
                 warm,
                 loading,
-                download_percent,
+                download: selected_download,
                 load_policy: match s.model_load {
                     settings::ModelLoad::OnDemand => "on_demand".into(),
                     settings::ModelLoad::AtLogin => "at_login".into(),
                 },
                 unload_after_idle_min: s.unload_after_idle_min,
-                cards: ModelPaneModel::cards_for(selected, &model_facts(), |id| {
-                    let on_disk = jisuno_asr::setup::Model::parse(id.file_id())
-                        .map(|m| m.is_ready())
-                        .unwrap_or(false);
-                    match (id == selected && warm, on_disk) {
-                        (true, _) => CardStatus::Loaded,
-                        (false, true) => CardStatus::Downloaded,
-                        (false, false) => CardStatus::NotDownloaded,
-                    }
-                }),
+                cards,
                 // The latency card shows for the cache-aware model, at the
                 // setting (or its default when null).
                 latency: latency_of(&model_ref(s))
@@ -737,8 +737,10 @@ impl AppState {
             bench_running: self.bench_running,
             files: file_rows(&dir, &file_errors),
             platform,
-            hyprland_conf_written,
-            hyprland_source,
+            hyprland_conf_written: hyprland.written,
+            hyprland_source: hyprland.path.clone(),
+            hyprland_source_detail: hyprland.settings_detail().to_string(),
+            hyprland_omarchy: hyprland.omarchy,
         }
     }
 
@@ -805,6 +807,7 @@ impl AppState {
                 }
             }
             SettingsIntent::DownloadModel(file_id) => self.start_download(file_id.to_string()),
+            SettingsIntent::CancelDownload(file_id) => self.cancel_download(file_id, "settings"),
             SettingsIntent::RemoveModel(file_id) => self.remove_model(file_id),
             SettingsIntent::WarmModel => self.start_load(cx, "settings"),
             SettingsIntent::UnloadModel => self.unload_model("settings"),
@@ -979,12 +982,12 @@ impl AppState {
         }
     }
 
-    /// Linux: write `~/.config/hypr/jisuno.conf` with the `setup hyprland`
-    /// generator. The Welcome and Keybindings windows show the result on
-    /// their next refresh (the file exists).
+    /// Linux: write the bindings file with the `setup hyprland` generator
+    /// (`jisuno.conf`, or `shortcuts.lua` on Omarchy). The Welcome and
+    /// Keybindings windows show the result on their next refresh.
     fn write_hyprland_config_file(&self) {
         match crate::cli::write_hyprland_config() {
-            Ok(path) => self.log(&format!("wrote {}", path.display())),
+            Ok((path, _)) => self.log(&format!("wrote {}", path.display())),
             Err(e) => self.log(&format!("write hyprland config: {e:#}")),
         }
     }
@@ -1390,26 +1393,90 @@ impl AppState {
 /// Linux Welcome steps from the live checks. `allowed` is the
 /// `perm_granted` triple: microphone, text insertion, hotkeys.
 fn linux_welcome_steps(allowed: [bool; 3]) -> LinuxSteps {
-    let (conf_written, source_line) = hyprland_conf_facts();
+    let facts = hyprland_conf_facts();
     LinuxSteps {
         microphone: allowed[0],
         text_insertion: allowed[1],
         hotkeys: allowed[2],
         hyprland: std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some(),
-        conf_written,
-        source_line,
+        conf_written: facts.written,
+        source_line: facts.path.clone(),
+        source_detail: facts.welcome_detail().to_string(),
+        omarchy: facts.omarchy,
     }
 }
 
-/// Linux: whether `~/.config/hypr/jisuno.conf` exists, and the `source = …`
-/// line for it (`~` for `$HOME`). Empty line when no path can be resolved.
-fn hyprland_conf_facts() -> (bool, String) {
-    let Ok(path) = crate::cli::hyprland_conf_path() else {
-        return (false, String::new());
-    };
+/// Linux Hyprland facts feeding the Welcome Hotkeys step and the Settings
+/// Keybindings pane: whether the bindings file exists, its path (`~` for
+/// `$HOME`), and whether the Omarchy lua layout is in use. The path is
+/// bare — the views add `source = ` on stock Hyprland; the old Omarchy
+/// `(loads automatically; …)` suffix leaked into the Copy button. Empty
+/// path when no path can be resolved.
+#[derive(Debug, Clone, Default)]
+struct HyprlandConfFacts {
+    written: bool,
+    path: String,
+    omarchy: bool,
+}
+
+impl HyprlandConfFacts {
+    /// The caption under the Welcome Hotkeys mono row.
+    fn welcome_detail(&self) -> &'static str {
+        if self.omarchy {
+            if self.written {
+                "Written. Reload Hyprland to pick up the binds."
+            } else {
+                "Write the config, then reload Hyprland."
+            }
+        } else if self.written {
+            "Written. Add this line to hyprland.conf, then reload Hyprland."
+        } else {
+            "Add this line to hyprland.conf after writing the config."
+        }
+    }
+
+    /// The caption under the Settings Keybindings mono row.
+    fn settings_detail(&self) -> &'static str {
+        if self.omarchy {
+            "Omarchy loads this file when jisuno is the default dictation backend."
+        } else {
+            "Add this line to hyprland.conf. Jisuno does not edit it."
+        }
+    }
+}
+
+fn hyprland_conf_facts() -> HyprlandConfFacts {
+    use jisuno_logic::hyprland::BindTarget;
+
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let shown = hyprland::tilde_path(&path, home.as_deref());
-    (path.exists(), hyprland::source_line(&shown))
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from);
+    match crate::cli::hyprland_bind_target() {
+        BindTarget::Conf => {
+            let Ok(path) = crate::cli::hyprland_conf_path() else {
+                return HyprlandConfFacts::default();
+            };
+            let shown = hyprland::tilde_path(&path, home.as_deref());
+            HyprlandConfFacts {
+                written: path.exists(),
+                path: shown.display().to_string(),
+                omarchy: false,
+            }
+        }
+        BindTarget::ShortcutsLua => {
+            let Some(path) = hyprland::shortcuts_lua_path(xdg.as_deref(), home.as_deref()) else {
+                return HyprlandConfFacts {
+                    omarchy: true,
+                    ..HyprlandConfFacts::default()
+                };
+            };
+            let shown = hyprland::tilde_path(&path, home.as_deref());
+            HyprlandConfFacts {
+                written: path.exists(),
+                path: shown.display().to_string(),
+                omarchy: true,
+            }
+        }
+    }
 }
 
 /// Parsed bench numbers for the Performance pane (§5.2). `None` fields

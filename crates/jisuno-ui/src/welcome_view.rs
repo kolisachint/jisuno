@@ -209,12 +209,11 @@ fn linux_steps(model: &WelcomeModel, theme: &Theme, on_intent: &WelcomeEmit) -> 
             write,
             theme,
         ));
-        let detail = if steps.conf_written {
-            "Written. Add this line to hyprland.conf, then reload Hyprland."
-        } else {
-            "Add this line to hyprland.conf after writing the config."
-        };
-        hotkey_rows.push(source_row(&steps.source_line, detail, on_intent, theme));
+        // The mono row shows the `source = …` line on stock Hyprland, the
+        // bare path on Omarchy; Copy copies that same string, and the
+        // model caption says what to do with it.
+        let line = steps.source_display();
+        hotkey_rows.push(source_row(&line, &steps.source_detail, on_intent, theme));
     }
     let hotkeys = step(3, "Hotkeys", hotkeys_done, None, hotkey_rows, theme);
 

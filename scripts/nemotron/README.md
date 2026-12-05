@@ -65,19 +65,30 @@ python -I scripts/nemotron/validate.py --onnx DIR --fixtures FIXTURE_DIR \
 prints, per setting and file: whether the ONNX transcript equals NeMo's, encoder output
 difference, log-mel window difference, WER against the reference, and per-chunk encoder time.
 
+Pass criterion (exit 0): for every setting, precision and fixture, the ONNX transcript equals
+NeMo's exactly, both sides make the same number of encoder calls, and NeMo's transcript is
+non-empty. Anything else prints `FAIL` lines and exits 1. WER is informational and does not gate.
+
 ## Release workflow
 
 `.github/workflows/export-nemotron.yml` (manual run) repeats the export on a GitHub
 runner (CPU torch, Python 3.11, pins from `requirements.txt`), compares the int8
 artifacts plus `vocab.txt`, `preprocessor.json` and `streaming.json` with
 `expected-int8.sha256`, and only then publishes them to the `models-nemotron-v1`
-release as `nemotron-en-0.6b-<file>`. A mismatch stops the job with a diff and nothing is
-uploaded. The job also needs `scripts/nemotron/NVIDIA-Open-Model-License.txt` (the
+release as `nemotron-<file>`. A mismatch stops the job with a diff and nothing is
+uploaded. After the hash check the job synthesises two clips with espeak-ng and runs
+`validate.py --precisions int8` on all four settings; a transcript that differs from NeMo's
+also stops the job before anything is staged or uploaded. The job also needs `scripts/nemotron/NVIDIA-Open-Model-License.txt` (the
 verbatim licence text, see `MODELS_NOTICE.md`).
 
 If the export is changed on purpose, regenerate `expected-int8.sha256` from the new
 output (`cd OUT && sha256sum int8/* vocab.txt preprocessor.json streaming.json`, keeping
 only the 9 listed files) and commit it with the change.
+
+The four int8 encoder hashes were re-pinned on 2026-12-05 to the export made by CI. Three
+runs of the workflow (47521230465 unseeded; 47525591021 and 47525597869 seeded) gave identical graphs, so the export is reproducible on the runner. The
+earlier pins came from a local environment that was not recorded and could not be
+reproduced. The graph sizes did not change (44,532,672 bytes each).
 
 ## Notes
 

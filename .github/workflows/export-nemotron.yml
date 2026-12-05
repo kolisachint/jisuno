@@ -2,8 +2,11 @@ name: Export Nemotron
 
 # One-off, manual: exports nvidia/nemotron-speech-streaming-en-0.6b to ONNX with
 # scripts/nemotron/export.py (fp32 and int8), checks the int8 artifacts against
-# scripts/nemotron/expected-int8.sha256, and publishes them to the
-# `models-nemotron-v1` release. Nothing is uploaded when the check fails.
+# scripts/nemotron/expected-int8.sha256, transcribes two synthetic clips with the int8
+# graphs and requires them to match NeMo's streaming transcripts (scripts/nemotron/validate.py),
+# and only then publishes them to the `models-nemotron-v1` release. Nothing is published when
+# a check fails; on a hash mismatch the int8 graphs and the hash list are kept as the
+# `nemotron-int8-graphs` workflow artifact instead.
 #
 # Owner step before the first run: commit the verbatim NVIDIA Open Model License
 # text as scripts/nemotron/NVIDIA-Open-Model-License.txt (see MODELS_NOTICE.md).
@@ -35,6 +38,7 @@ jobs:
         run: |
           echo "OUT=$RUNNER_TEMP/nemotron-out" >> "$GITHUB_ENV"
           echo "ASSETS=$RUNNER_TEMP/nemotron-assets" >> "$GITHUB_ENV"
+          echo "FIXTURES=$RUNNER_TEMP/nemotron-fixtures" >> "$GITHUB_ENV"
 
       - name: Check licence file
         run: |
@@ -60,8 +64,11 @@ jobs:
       - name: Export to ONNX (fp32 and int8)
         run: |
           set -euo pipefail
-          python -I scripts/nemotron/export.py --out "$OUT"
+          # -I implies -E, which ignores PYTHONHASHSEED; -P -s keeps the no-cwd-import intent.
+          python -P -s scripts/nemotron/export.py --out "$OUT"
           du -sh "$OUT"/*
+        env:
+          PYTHONHASHSEED: "0"
 
       - name: Check int8 artifacts against expected hashes
         run: |
@@ -69,11 +76,49 @@ jobs:
           expected="$GITHUB_WORKSPACE/scripts/nemotron/expected-int8.sha256"
           cd "$OUT"
           awk '{print $2}' "$expected" | xargs sha256sum > "$RUNNER_TEMP/actual-int8.sha256"
+          sha256sum "$OUT"/int8/encoder_*.onnx
           if ! diff -u "$expected" "$RUNNER_TEMP/actual-int8.sha256"; then
             echo "::error::int8 export differs from scripts/nemotron/expected-int8.sha256 (diff above). Not publishing."
             exit 1
           fi
           echo "int8 artifacts match expected-int8.sha256"
+
+      - name: Keep int8 graphs on hash mismatch
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nemotron-int8-graphs
+          path: |
+            ${{ env.OUT }}/int8/encoder_*.onnx
+            ${{ runner.temp }}/actual-int8.sha256
+          retention-days: 14
+
+      # validate.py needs 16 kHz mono WAV fixtures. Two short clips are synthesised with
+      # espeak-ng at run time, so no audio is committed.
+      - name: Make validation fixtures (espeak-ng)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng ffmpeg
+          mkdir -p "$FIXTURES"
+          make_clip() {
+            espeak-ng -w "$RUNNER_TEMP/$1.wav" "$2"
+            ffmpeg -loglevel error -y -i "$RUNNER_TEMP/$1.wav" -ar 16000 -ac 1 -c:a pcm_s16le "$FIXTURES/$1.wav"
+            printf '%s\n' "$2" > "$FIXTURES/$1.txt"
+          }
+          make_clip clip1 "The quick brown fox jumps over the lazy dog."
+          make_clip clip2 "Speech recognition turns spoken words into text, one chunk at a time."
+          ls -l "$FIXTURES"
+
+      # Gate: the int8 graphs must transcribe exactly like NeMo's own streaming path on all
+      # four latency settings. validate.py exits 1 on any mismatch, so nothing is staged.
+      - name: Validate int8 graphs against NeMo
+        run: |
+          set -euo pipefail
+          python -P -s scripts/nemotron/validate.py --onnx "$OUT" --fixtures "$FIXTURES" \
+            --settings 13 6 1 0 --precisions int8
+        env:
+          PYTHONHASHSEED: "0"
 
       - name: Stage release assets
         run: |

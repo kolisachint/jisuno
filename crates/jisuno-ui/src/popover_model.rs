@@ -5,6 +5,8 @@
 //! [`PopoverIntent`]s; the app agent hosts it, performs the intents (file and
 //! OS access) and feeds updated models back.
 
+use jisuno_logic::keybindings::Platform;
+
 /// Prefix of a Recent entry that is a voice command (not dictated text).
 /// Written by the app when the entry is pushed; read back for the popover
 /// row and its display text.
@@ -84,20 +86,34 @@ pub enum PermissionPane {
 }
 
 impl PermissionPane {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Microphone => "Microphone",
-            Self::Accessibility => "Accessibility",
-            Self::InputMonitoring => "Input Monitoring",
+    /// Row label on `platform`: macOS names the grants; Linux names what
+    /// each row answers for (microphone, text insertion, hotkeys), matching
+    /// `jisuno-platform::permissions` and the `--waybar` status.
+    pub fn name_on(self, platform: Platform) -> &'static str {
+        match (self, platform) {
+            (Self::Microphone, _) => "Microphone",
+            (Self::Accessibility, Platform::MacOs) => "Accessibility",
+            (Self::Accessibility, Platform::Linux) => "Text insertion",
+            (Self::InputMonitoring, Platform::MacOs) => "Input Monitoring",
+            (Self::InputMonitoring, Platform::Linux) => "Hotkeys",
         }
     }
 
-    /// The System Settings deep link (§6). Unverified on macOS 27.3 (§12).
-    pub fn settings_link(self) -> &'static str {
-        match self {
-            Self::Microphone => "Privacy_Microphone",
-            Self::Accessibility => "Privacy_Accessibility",
-            Self::InputMonitoring => "Privacy_ListenEvent",
+    pub fn name(self) -> &'static str {
+        self.name_on(Platform::current())
+    }
+
+    /// The System Settings deep link on macOS (§6). Unverified on macOS
+    /// 27.3 (§12). Linux has no System Settings panes to deep-link to, so
+    /// this is `None` there and the popover row stays inert (no tap).
+    pub fn settings_link(self, platform: Platform) -> Option<&'static str> {
+        match platform {
+            Platform::Linux => None,
+            Platform::MacOs => Some(match self {
+                Self::Microphone => "Privacy_Microphone",
+                Self::Accessibility => "Privacy_Accessibility",
+                Self::InputMonitoring => "Privacy_ListenEvent",
+            }),
         }
     }
 }
@@ -318,6 +334,32 @@ mod tests {
     }
 
     #[test]
+    fn permission_row_labels_follow_the_platform() {
+        use jisuno_logic::keybindings::Platform;
+
+        assert_eq!(
+            PermissionPane::Microphone.name_on(Platform::Linux),
+            "Microphone"
+        );
+        assert_eq!(
+            PermissionPane::Accessibility.name_on(Platform::Linux),
+            "Text insertion"
+        );
+        assert_eq!(
+            PermissionPane::InputMonitoring.name_on(Platform::Linux),
+            "Hotkeys"
+        );
+        assert_eq!(
+            PermissionPane::Accessibility.name_on(Platform::MacOs),
+            "Accessibility"
+        );
+        assert_eq!(
+            PermissionPane::InputMonitoring.name_on(Platform::MacOs),
+            "Input Monitoring"
+        );
+    }
+
+    #[test]
     fn attention_and_permissions() {
         assert!(!PopoverModel::sample().needs_attention());
         assert!(PopoverModel::sample_attention().needs_attention());
@@ -329,17 +371,33 @@ mod tests {
         assert!(all.all_allowed());
         assert_eq!(all.rows().len(), 3);
         assert_eq!(
-            PermissionPane::Microphone.settings_link(),
-            "Privacy_Microphone"
+            PermissionPane::Microphone.settings_link(Platform::MacOs),
+            Some("Privacy_Microphone")
         );
         assert_eq!(
-            PermissionPane::Accessibility.settings_link(),
-            "Privacy_Accessibility"
+            PermissionPane::Accessibility.settings_link(Platform::MacOs),
+            Some("Privacy_Accessibility")
         );
         assert_eq!(
-            PermissionPane::InputMonitoring.settings_link(),
-            "Privacy_ListenEvent"
+            PermissionPane::InputMonitoring.settings_link(Platform::MacOs),
+            Some("Privacy_ListenEvent")
         );
+    }
+
+    #[test]
+    fn permission_deep_links_are_macos_only() {
+        // Without a deep link the popover row renders inert (no tap), so
+        // Linux never fires `OpenPermissionPane` at macOS System Settings.
+        use jisuno_logic::keybindings::Platform;
+
+        for pane in [
+            PermissionPane::Microphone,
+            PermissionPane::Accessibility,
+            PermissionPane::InputMonitoring,
+        ] {
+            assert!(pane.settings_link(Platform::Linux).is_none());
+            assert!(pane.settings_link(Platform::MacOs).is_some());
+        }
     }
 
     #[test]

@@ -221,11 +221,11 @@ Opens from the icon. Width 310 pt, padding 6, popover shadow, `popover` fill, `m
 |--|--|--|
 | Header | `Jisuno`; the model name `parakeet-tdt-0.6b-v3-int8`; state dot | none |
 | Model | `Warm · ~0.9 GB · unloads in 10 min`, or `Not loaded · loads on first use`, `Loading…`, `Not downloaded` | `Warm model` (shows `⌃⌥W`) / `Unload model` / `Download model` |
-| Permissions | `Microphone`, `Accessibility`, `Input Monitoring`, each `Allowed` (`ok`) or `Not allowed` (`warning`) | a row not allowed opens its System Settings pane (§6) |
+| Permissions | macOS: `Microphone`, `Accessibility`, `Input Monitoring`; Linux: `Microphone`, `Text insertion`, `Hotkeys`. Each `Allowed` (`ok`) or `Not allowed` (`warning`) | a row not allowed opens its System Settings pane (§6; on Linux the Welcome window carries the steps) |
 | Secure input | only while on: `Secure input on (<app>) · keys paused` (`caution`) | none |
 | Recent | last 5 results, memory only: text, tag `failed` / `not inserted` where set; `Nothing yet.` when empty | click copies the text (`Copied` toast) |
 | footer | caption `Recent is kept in memory until you quit` | none |
-| `Settings…` | `⌃⌥,` | opens Settings |
+| `Settings…` | `⌃⌥,` (macOS) / `Ctrl+Alt+,` (Linux) | opens Settings |
 | `Quit Jisuno` | `⌘Q` | quits |
 
 `unloads in N min` shows the `unload_after_idle_min` value; `0` shows `stays loaded`.
@@ -269,6 +269,14 @@ coloured text); status dot and text; key cap (`chip`, `chip_line` border, radius
 size, licence), a one-line `caption`, a status badge (`Loaded` ok, `Downloaded` soft, `Not downloaded` warning)
 and one action (`Download`, `Use` or `Remove`). A selected card has a 1.5 px `dictate` border and the `selected`
 fill. The Nemotron card carries the NVIDIA Open Model License badge.
+
+**Model download states** (round 8). While a download runs, the card shows `Downloading 42%` (`caption`) and its
+action is `Cancel` (secondary), never `Download`. After Cancel the action reads `Cancelling…` and is disabled until
+the download thread has exited, so a new download cannot meet its lock. `Download` is disabled on other cards while
+another model downloads. A failed download shows `Download failed: <reason>` (`caution` notice) under its card until
+the next start of that model; a user cancel shows nothing. Reasons: `No download source yet — use jisuno models import`
+(HTTP 404), `the download server returned an error`, `could not reach the download server`,
+`the downloaded file failed its check`, `another download of this model is running`, else `unexpected error`.
 
 **Streaming latency** (round 7). Shown only when the selected model is cache-aware (Nemotron): a segmented control
 80 ms | 160 ms | 560 ms | 1120 ms, with the caption "Lower latency shows words sooner; higher is more accurate."

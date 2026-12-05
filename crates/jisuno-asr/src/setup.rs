@@ -20,7 +20,7 @@
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{anyhow, Context};
 
@@ -192,7 +192,7 @@ const NEMOTRON_FILES: &[FileSpec] = &[
         mirror_name: "nemotron-encoder-80ms.int8.onnx",
         local_name: "encoder_80ms.int8.onnx",
         export_name: Some("encoder_80ms.onnx"),
-        sha256: "864f8e1f3a6fcc88c751f7aab4bac2cf071484e717d937efc0b5e2d5b63a9707",
+        sha256: "3f0105ccb0e03665d491269fc9f1c158d86d276026acfb4973c7dcf24e2b260e",
         size: 44_532_672,
     },
     FileSpec {
@@ -200,7 +200,7 @@ const NEMOTRON_FILES: &[FileSpec] = &[
         mirror_name: "nemotron-encoder-160ms.int8.onnx",
         local_name: "encoder_160ms.int8.onnx",
         export_name: Some("encoder_160ms.onnx"),
-        sha256: "2cf57d98c46dac2d2d8fa6102e6d5ba038f457483a4a76806b7d5f3ab31b8af8",
+        sha256: "8b7303228652555b009ddfb8641188a834da7e567d923546b23601547c40dcc2",
         size: 44_532_672,
     },
     FileSpec {
@@ -208,7 +208,7 @@ const NEMOTRON_FILES: &[FileSpec] = &[
         mirror_name: "nemotron-encoder-560ms.int8.onnx",
         local_name: "encoder_560ms.int8.onnx",
         export_name: Some("encoder_560ms.onnx"),
-        sha256: "7c483755abf3ad8e6992616139c17e073cd4904a4732c6ca41802fcd26ea2b77",
+        sha256: "8fc1c3cdb98fa71d46d65464ef3b1773111f783c63128c0366e7dfe6f97025bb",
         size: 44_532_672,
     },
     FileSpec {
@@ -216,7 +216,7 @@ const NEMOTRON_FILES: &[FileSpec] = &[
         mirror_name: "nemotron-encoder-1120ms.int8.onnx",
         local_name: "encoder_1120ms.int8.onnx",
         export_name: Some("encoder_1120ms.onnx"),
-        sha256: "4082aa2eccbe9267afc239242b32a171ab2e2af0b821624a72881e654178061e",
+        sha256: "29a33fd35e74a430e1ef06778efc8639d0665b9862ae819f2ec418a02c541f7d",
         size: 44_532_672,
     },
     FileSpec {
@@ -613,6 +613,9 @@ pub fn download_model(
     let mut overall_done = 0u64;
 
     for spec in model.specs() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("{}: download cancelled", spec.local_name));
+        }
         let dest = staging.join(spec.local_name);
         if download::verify_file(&dest, spec.sha256, spec.size).is_ok() {
             overall_done += spec.size;

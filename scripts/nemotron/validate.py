@@ -508,6 +508,17 @@ def main() -> None:
     if args.report:
         Path(args.report).write_text(json.dumps(results, indent=1, default=str) + "\n")
 
+    # Gate (used by export-nemotron.yml): every setting, precision and fixture must give the
+    # same transcript as NeMo, with the same number of encoder calls, and NeMo's transcript
+    # must not be empty (two empty transcripts would otherwise pass).
+    bad = [r for r in results if not (r["text_match"] and r["chunk_count_match"] and r["nemo_text"])]
+    for r in bad:
+        print(f"FAIL {r['ms']} ms [{r['precision']}] {r['file']}: text_match={r['text_match']} "
+              f"chunks nemo={r['n_chunks_nemo']} onnx={r['n_chunks_onnx']}", flush=True)
+    if not results or bad:
+        raise SystemExit(1)
+    print(f"PASS: {len(results)} transcripts identical to NeMo", flush=True)
+
 
 def chunk_windows_list(mel, geo):
     return [w for w, _ in chunk_windows(mel, geo)]

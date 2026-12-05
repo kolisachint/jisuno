@@ -85,8 +85,9 @@ press the new chord, or hold the right-side modifier for a hold key. Esc cancels
 - An invalid binding is refused with the message from [Keybindings](keybindings.md#reserved-keys).
 
 On Linux the pane is read only. Keys come from Hyprland. **Write Hyprland config** writes
-`~/.config/hypr/jisuno.conf` from `keybindings.json`, the same as `jisuno setup hyprland`. Add the `source` line
-to your Hyprland config yourself. See [Linux](linux.md).
+`~/.config/hypr/jisuno.conf` from `keybindings.json` (or `~/.config/jisuno/shortcuts.lua` on Omarchy), the same
+as `jisuno setup hyprland`. Add the `source` line to your Hyprland config yourself (stock Hyprland only;
+Omarchy loads the file itself). See [Linux](linux.md).
 
 ## Commands
 

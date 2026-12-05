@@ -12,8 +12,9 @@
 use jisuno_logic::keybindings::{self, Binding, Command, Key, Keybindings, Platform, When};
 use jisuno_logic::voice_control::{CommandDef, Config, WindowDef};
 
-/// The `source` line the Linux Keybindings pane shows in samples.
-const HYPRLAND_SOURCE_SAMPLE: &str = "source = ~/.config/hypr/jisuno.conf";
+/// The bindings-file path the Linux Keybindings pane shows in samples
+/// (`~` for `$HOME`). Bare — the view adds `source = ` on stock Hyprland.
+const HYPRLAND_PATH_SAMPLE: &str = "~/.config/hypr/jisuno.conf";
 
 /// The eight Settings panes (§5), in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -300,6 +301,48 @@ pub enum CardAction {
     Use,
     /// Delete the file of the selected model (`RemoveModel`).
     Remove,
+    /// Stop the running download (`CancelDownload`).
+    Cancel,
+    /// A cancel is sent and the download thread has not exited yet. Disabled.
+    Cancelling,
+}
+
+impl CardAction {
+    /// The button copy (`app-ui.md` §5).
+    pub fn label(self) -> &'static str {
+        match self {
+            CardAction::Download => "Download",
+            CardAction::Use => "Use",
+            CardAction::Remove => "Remove",
+            CardAction::Cancel => "Cancel",
+            CardAction::Cancelling => "Cancelling…",
+        }
+    }
+}
+
+/// A model's download as its card shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardDownload {
+    #[default]
+    Idle,
+    /// Running, at this percent.
+    Running(u32),
+    /// Cancel requested; the thread is still winding down.
+    Cancelling,
+    /// Another model is downloading, so this one cannot start.
+    Other,
+}
+
+impl CardDownload {
+    /// The progress line while a download runs: `Downloading 42%`, or
+    /// `Cancelling…` until its thread exits.
+    pub fn progress_line(self) -> Option<String> {
+        match self {
+            CardDownload::Running(percent) => Some(format!("Downloading {percent}%")),
+            CardDownload::Cancelling => Some("Cancelling…".into()),
+            CardDownload::Idle | CardDownload::Other => None,
+        }
+    }
 }
 
 /// One selectable model card on the Model pane (`spec-ui.md` B).
@@ -313,6 +356,9 @@ pub struct ModelCard {
     pub size_label: String,
     pub status: CardStatus,
     pub selected: bool,
+    pub download: CardDownload,
+    /// The reason the last download failed, cleared when a new one starts.
+    pub error: Option<String>,
 }
 
 impl ModelCard {
@@ -330,16 +376,48 @@ impl ModelCard {
             size_label: size_text(facts.size_bytes),
             status,
             selected: id == selected,
+            download: CardDownload::Idle,
+            error: None,
         }
     }
 
-    /// The action button: download a missing file, delete the selected
-    /// model's file, or select a downloaded one.
+    /// The action button: stop a running download, download a missing file,
+    /// delete the selected model's file, or select a downloaded one.
     pub fn action(&self) -> CardAction {
-        match self.status {
-            CardStatus::NotDownloaded => CardAction::Download,
-            CardStatus::Downloaded | CardStatus::Loaded if self.selected => CardAction::Remove,
-            CardStatus::Downloaded | CardStatus::Loaded => CardAction::Use,
+        match self.download {
+            CardDownload::Running(_) => CardAction::Cancel,
+            CardDownload::Cancelling => CardAction::Cancelling,
+            CardDownload::Idle | CardDownload::Other => match self.status {
+                CardStatus::NotDownloaded => CardAction::Download,
+                CardStatus::Downloaded | CardStatus::Loaded if self.selected => CardAction::Remove,
+                CardStatus::Downloaded | CardStatus::Loaded => CardAction::Use,
+            },
+        }
+    }
+
+    /// Whether the action button is live. A Download waits while another
+    /// model downloads; a Cancelling button is never live.
+    pub fn action_enabled(&self) -> bool {
+        match self.action() {
+            CardAction::Download => self.download == CardDownload::Idle,
+            CardAction::Cancelling => false,
+            CardAction::Use | CardAction::Remove | CardAction::Cancel => true,
+        }
+    }
+
+    /// The progress line while a download runs (see [`CardDownload::progress_line`]).
+    pub fn progress_line(&self) -> Option<String> {
+        self.download.progress_line()
+    }
+
+    /// The failure line of the last download: `Download failed: <reason>`.
+    /// A user cancel records no error, so it shows nothing.
+    pub fn failure_line(&self) -> Option<String> {
+        match (self.download, &self.error) {
+            (CardDownload::Idle | CardDownload::Other, Some(error)) => {
+                Some(format!("Download failed: {error}"))
+            }
+            _ => None,
         }
     }
 }
@@ -404,8 +482,8 @@ pub struct ModelPaneModel {
     pub warm: bool,
     /// Whether a load is running.
     pub loading: bool,
-    /// A download in progress.
-    pub download_percent: Option<u32>,
+    /// The selected model's download.
+    pub download: CardDownload,
     pub load_policy: String,
     pub unload_after_idle_min: u32,
     /// One card per model, in registry order (`Model::all()`).
@@ -458,8 +536,8 @@ impl ModelPaneModel {
     /// The state line copy (§5 prototype): download progress, presence,
     /// then memory state.
     pub fn state_line(&self) -> String {
-        if let Some(percent) = self.download_percent {
-            return format!("Downloading {percent}%");
+        if let Some(progress) = self.download.progress_line() {
+            return progress;
         }
         if !self.downloaded {
             return "Not downloaded".into();
@@ -927,10 +1005,18 @@ pub struct SettingsModel {
     /// The platform the Keybindings pane is for. Linux (Hyprland) shows the
     /// table read-only with the Hyprland config write.
     pub platform: Platform,
-    /// Linux: `~/.config/hypr/jisuno.conf` exists.
+    /// Linux: the bindings file exists (`jisuno.conf`, or `shortcuts.lua`
+    /// on Omarchy).
     pub hyprland_conf_written: bool,
-    /// Linux: the `source = …` line for `hyprland.conf`.
+    /// Linux: the bindings-file path, `~` for `$HOME`
+    /// (`hypr/jisuno.conf`, or `jisuno/shortcuts.lua` on Omarchy). Bare —
+    /// the view adds `source = ` on stock Hyprland, and Copy copies the
+    /// shown string.
     pub hyprland_source: String,
+    /// Linux: the caption under the bindings row.
+    pub hyprland_source_detail: String,
+    /// Linux: the Omarchy lua layout is in use (binds live in `shortcuts.lua`).
+    pub hyprland_omarchy: bool,
 }
 
 impl SettingsModel {
@@ -974,6 +1060,17 @@ impl SettingsModel {
                 when: binding.when,
                 hold: binding.hold,
             });
+        }
+    }
+
+    /// The Linux mono row, also the Copy target: the `source = …` line on
+    /// stock Hyprland, the bare path on Omarchy (it loads itself —
+    /// nothing to paste, and no suffix to leak into the clipboard).
+    pub fn hyprland_source_display(&self) -> String {
+        if self.hyprland_omarchy {
+            self.hyprland_source.clone()
+        } else {
+            format!("source = {}", self.hyprland_source)
         }
     }
 
@@ -1021,7 +1118,7 @@ impl SettingsModel {
                 downloaded: true,
                 warm: false,
                 loading: false,
-                download_percent: None,
+                download: CardDownload::Idle,
                 load_policy: "on_demand".into(),
                 unload_after_idle_min: 10,
                 cards: ModelPaneModel::cards_for(
@@ -1049,7 +1146,10 @@ impl SettingsModel {
             files: file_rows("~/.config/jisuno", &[]),
             platform: Platform::MacOs,
             hyprland_conf_written: false,
-            hyprland_source: HYPRLAND_SOURCE_SAMPLE.into(),
+            hyprland_source: HYPRLAND_PATH_SAMPLE.into(),
+            hyprland_source_detail: "Add this line to hyprland.conf. Jisuno does not edit it."
+                .into(),
+            hyprland_omarchy: false,
         }
     }
 
@@ -1059,6 +1159,20 @@ impl SettingsModel {
         Self {
             platform: Platform::Linux,
             hyprland_conf_written: true,
+            ..Self::sample()
+        }
+    }
+
+    /// The Linux sample on Omarchy: the binds live in `shortcuts.lua`, so
+    /// the row shows the bare path with the Omarchy caption.
+    pub fn sample_linux_omarchy() -> Self {
+        Self {
+            platform: Platform::Linux,
+            hyprland_conf_written: true,
+            hyprland_source: "~/.config/jisuno/shortcuts.lua".into(),
+            hyprland_source_detail:
+                "Omarchy loads this file when jisuno is the default dictation backend.".into(),
+            hyprland_omarchy: true,
             ..Self::sample()
         }
     }
@@ -1093,9 +1207,9 @@ pub enum SettingsIntent {
         key: String,
         value: serde_json::Value,
     },
-    /// Linux: write `~/.config/hypr/jisuno.conf` (the `setup hyprland` generator).
+    /// Linux: write the bindings file (`jisuno.conf`, or `shortcuts.lua` on Omarchy).
     WriteHyprlandConfig,
-    /// Copy text to the clipboard (Linux: the `source = …` line).
+    /// Copy text to the clipboard (Linux: the bindings line).
     CopyText(String),
     /// The key cell was clicked: enter recording mode for this command.
     StartRecording {
@@ -1111,6 +1225,8 @@ pub enum SettingsIntent {
     /// Copy the Files row error.
     CopyError(&'static str),
     DownloadModel(&'static str),
+    /// Stop the running download of this model file.
+    CancelDownload(&'static str),
     RemoveModel(&'static str),
     /// Make a downloaded model the selected one (`model` setting).
     SelectModel(ModelId),
@@ -1307,10 +1423,77 @@ mod tests {
         pane.warm = false;
         assert_eq!(pane.state_line(), "Not downloaded");
         pane.downloaded = false;
-        pane.download_percent = Some(42);
+        pane.download = CardDownload::Running(42);
         assert_eq!(pane.state_line(), "Downloading 42%");
+        pane.download = CardDownload::Cancelling;
+        assert_eq!(pane.state_line(), "Cancelling…");
         assert_eq!(ModelId::V3.file_id(), "parakeet-tdt-0.6b-v3-int8");
         assert_eq!(ModelId::V2.label(), "Parakeet TDT 0.6B v2, int8");
+    }
+
+    /// A NotDownloaded card for `V2`.
+    fn v2_card() -> ModelCard {
+        ModelCard::new(
+            &ModelFacts::sample(ModelId::V2),
+            ModelId::V3,
+            CardStatus::NotDownloaded,
+        )
+    }
+
+    #[test]
+    fn running_download_action_is_an_explicit_cancel() {
+        let mut card = v2_card();
+        assert_eq!(card.action().label(), "Download");
+        assert!(card.action_enabled());
+        assert_eq!(card.progress_line(), None);
+
+        card.download = CardDownload::Running(42);
+        assert_eq!(card.action(), CardAction::Cancel);
+        assert_eq!(card.action().label(), "Cancel");
+        assert!(card.action_enabled());
+        assert_eq!(card.progress_line().as_deref(), Some("Downloading 42%"));
+
+        card.download = CardDownload::Cancelling;
+        assert_eq!(card.action().label(), "Cancelling…");
+        assert!(!card.action_enabled());
+        assert_eq!(card.progress_line().as_deref(), Some("Cancelling…"));
+    }
+
+    #[test]
+    fn download_waits_while_another_model_downloads() {
+        let mut card = v2_card();
+        card.download = CardDownload::Other;
+        assert_eq!(card.action(), CardAction::Download);
+        assert!(!card.action_enabled());
+        assert_eq!(card.progress_line(), None);
+        // A downloaded card keeps its Use action while another model downloads.
+        let mut used = ModelCard::new(
+            &ModelFacts::sample(ModelId::V2),
+            ModelId::V3,
+            CardStatus::Downloaded,
+        );
+        used.download = CardDownload::Other;
+        assert_eq!(used.action(), CardAction::Use);
+        assert!(used.action_enabled());
+    }
+
+    #[test]
+    fn failed_download_shows_its_reason_until_the_next_start() {
+        let mut card = v2_card();
+        assert_eq!(card.failure_line(), None);
+        card.error = Some("No download source yet — use jisuno models import".into());
+        assert_eq!(
+            card.failure_line().as_deref(),
+            Some("Download failed: No download source yet — use jisuno models import")
+        );
+        // Retry stays available, and the failure line is hidden while it runs.
+        assert_eq!(card.action(), CardAction::Download);
+        assert!(card.action_enabled());
+        card.download = CardDownload::Running(0);
+        assert_eq!(card.failure_line(), None);
+        assert_eq!(card.action(), CardAction::Cancel);
+        card.download = CardDownload::Cancelling;
+        assert_eq!(card.failure_line(), None);
     }
 
     #[test]
@@ -1450,6 +1633,35 @@ mod tests {
             .iter()
             .all(|row| row.measured_display() == "not measured"));
         assert_eq!(perf_pass(&perf[0]), None);
+    }
+
+    #[test]
+    fn omarchy_settings_row_shows_the_bare_path() {
+        // Blocker regression: the `(loads automatically; …)` suffix used
+        // to ride along into the clipboard. The Settings Copy target on
+        // Omarchy is the bare `shortcuts.lua` path.
+        let model = SettingsModel::sample_linux_omarchy();
+        assert!(model.hyprland_omarchy);
+        assert_eq!(model.hyprland_source, "~/.config/jisuno/shortcuts.lua");
+        assert_eq!(
+            model.hyprland_source_display(),
+            "~/.config/jisuno/shortcuts.lua"
+        );
+        assert!(!model.hyprland_source_display().contains('('));
+        assert_eq!(
+            model.hyprland_source_detail,
+            "Omarchy loads this file when jisuno is the default dictation backend."
+        );
+        let stock = SettingsModel::sample();
+        assert!(!stock.hyprland_omarchy);
+        assert_eq!(
+            stock.hyprland_source_display(),
+            "source = ~/.config/hypr/jisuno.conf"
+        );
+        assert_eq!(
+            stock.hyprland_source_detail,
+            "Add this line to hyprland.conf. Jisuno does not edit it."
+        );
     }
 
     #[test]

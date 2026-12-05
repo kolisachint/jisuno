@@ -52,6 +52,7 @@ jobs:
           else
             gh release create "$tag" \
               --title "Model mirror v1" \
+              --latest=false \
               --notes-file MODELS_NOTICE.md
           fi
           gh release upload "$tag" mirror/* --clobber

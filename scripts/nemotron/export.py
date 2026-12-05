@@ -28,6 +28,7 @@ import argparse
 import hashlib
 import json
 import platform
+import random
 import shutil
 import time
 from pathlib import Path
@@ -146,6 +147,11 @@ def export_to_file(export_fn, dst: Path, external: bool) -> None:
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
+    # NeMo's input_example() draws the example inputs from the global RNGs. Seed them so
+    # every export traces the same graph.
+    random.seed(0)
+    np.random.seed(0)
+    torch.manual_seed(0)
     try:
         export_fn(tmp / "model.onnx")
         consolidate(tmp / "model.onnx", dst, external=external)

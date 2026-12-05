@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gpui::App;
@@ -13,6 +14,7 @@ use jisuno_asr::transcribe::Streaming;
 use jisuno_logic::hold::Input;
 use jisuno_logic::settings::{self, Settings};
 use jisuno_ui::hud_model::{tail_text, HudState as UiHud, PARTIAL_TAIL_CHARS};
+use jisuno_ui::settings_model::CardDownload;
 
 use super::state::{text_summary, AppState};
 use super::worker::{worker_main, FromWorker, ToWorker};
@@ -26,11 +28,42 @@ pub(crate) enum ModelState {
 }
 
 /// A model download running on its own thread, reporting over `download_tx`.
-/// One at a time: starting another cancels the running one.
+/// One at a time. The slot is kept after a cancel until the thread has exited,
+/// because the thread holds the model's download lock until then.
 pub(crate) struct ActiveDownload {
     pub(crate) model_id: String,
     pub(crate) percent: u32,
     pub(crate) cancel: Arc<AtomicBool>,
+    /// What the thread reported, once it has. `None` while it runs.
+    pub(crate) outcome: Option<Result<(), String>>,
+    pub(crate) thread: JoinHandle<()>,
+}
+
+impl ActiveDownload {
+    /// The user asked to stop this download.
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+/// The Settings line for a failed download (`app-ui.md` §5). The full error
+/// goes to the log; this is the short reason the card shows.
+pub(crate) fn download_failure_reason(err: &str) -> String {
+    if err.contains("status code 404") {
+        "No download source yet — use jisuno models import".into()
+    } else if err.contains("status code") {
+        "the download server returned an error".into()
+    } else if err.contains("timed out") {
+        "the download server stopped responding".into()
+    } else if err.contains("request failed") {
+        "could not reach the download server".into()
+    } else if err.contains("sha256 mismatch") || err.contains("size mismatch") {
+        "the downloaded file failed its check".into()
+    } else if err.contains("is busy") {
+        "another download of this model is running".into()
+    } else {
+        "unexpected error".into()
+    }
 }
 
 /// Progress/completion reports from the download thread.
@@ -126,28 +159,26 @@ impl AppState {
     }
 
     /// Start (or resume) downloading `model_id` on a thread; progress and
-    /// completion arrive as [`DownloadEvent`]s. A running download for
-    /// another model is cancelled first.
+    /// completion arrive as [`DownloadEvent`]s. Refused while any download
+    /// runs, including one that is cancelling: its thread holds the lock.
     pub(crate) fn start_download(&mut self, model_id: String) {
+        self.drain_download();
         if let Some(active) = &self.download {
-            if active.model_id == model_id {
-                // A second click cancels the running download.
-                self.cancel_download("toggle");
-                return;
-            }
-            active.cancel.store(true, Ordering::SeqCst);
+            let why = if active.model_id == model_id {
+                "already running"
+            } else {
+                "another model is downloading"
+            };
+            self.log(&format!("download {model_id}: not started ({why})"));
+            return;
         }
+        self.download_errors.remove(&model_id);
         let cancel = Arc::new(AtomicBool::new(false));
         let tx = self.download_tx.clone();
         let cancel_w = Arc::clone(&cancel);
         let id = model_id.clone();
-        self.download = Some(ActiveDownload {
-            model_id: model_id.clone(),
-            percent: 0,
-            cancel,
-        });
         self.log(&format!("download {model_id}: started"));
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let result = (|| -> anyhow::Result<()> {
                 let model = jisuno_asr::setup::Model::parse(&id)?;
                 if model.is_ready() {
@@ -189,41 +220,100 @@ impl AppState {
                 }
             }
         });
+        self.download = Some(ActiveDownload {
+            model_id,
+            percent: 0,
+            cancel,
+            outcome: None,
+            thread,
+        });
     }
 
-    /// Cancel the running download, if any.
-    pub(crate) fn cancel_download(&mut self, why: &str) {
-        if let Some(active) = self.download.take() {
-            active.cancel.store(true, Ordering::SeqCst);
-            self.log(&format!("download {} cancelled ({why})", active.model_id));
+    /// Ask the running download of `model_id` to stop. The slot stays until
+    /// its thread exits (the card shows `Cancelling…`), so a new start cannot
+    /// hit the lock.
+    pub(crate) fn cancel_download(&mut self, model_id: &str, why: &str) {
+        if let Some(active) = &self.download {
+            if active.model_id == model_id && !active.cancelled() {
+                active.cancel.store(true, Ordering::SeqCst);
+                self.log(&format!("download {model_id} cancel requested ({why})"));
+            }
         }
     }
 
-    /// Drain download progress/completion into state (the tick calls this).
+    /// The Settings card state for one model file: its download and the
+    /// reason its last download failed.
+    pub(crate) fn card_download(&self, file_id: &str) -> (CardDownload, Option<String>) {
+        let download = match &self.download {
+            Some(active) if active.model_id == file_id && active.cancelled() => {
+                CardDownload::Cancelling
+            }
+            Some(active) if active.model_id == file_id => CardDownload::Running(active.percent),
+            Some(_) => CardDownload::Other,
+            None => CardDownload::Idle,
+        };
+        (download, self.download_errors.get(file_id).cloned())
+    }
+
+    /// Drain download progress and outcomes into state (the tick calls this).
+    /// The slot is freed only once the thread has exited, so the lock it
+    /// holds is released before a new download can start.
     pub(crate) fn drain_download(&mut self) {
-        let mut events = Vec::new();
+        // Read before the channel: a finished thread has already sent
+        // everything it will send.
+        let exited = self
+            .download
+            .as_ref()
+            .is_some_and(|active| active.thread.is_finished());
         while let Ok(event) = self.download_rx.try_recv() {
-            events.push(event);
-        }
-        for event in events {
+            let Some(active) = self.download.as_mut() else {
+                continue;
+            };
             match event {
-                DownloadEvent::Progress { model_id, percent } => {
-                    if let Some(active) = &mut self.download {
-                        if active.model_id == model_id {
-                            active.percent = percent;
-                        }
-                    }
+                DownloadEvent::Progress { model_id, percent } if active.model_id == model_id => {
+                    active.percent = percent;
                 }
-                DownloadEvent::Done { model_id } => {
-                    self.download = None;
-                    self.model_present = self.model_files_present();
-                    self.log(&format!("download {model_id}: finished"));
+                DownloadEvent::Done { model_id } if active.model_id == model_id => {
+                    active.outcome = Some(Ok(()));
                 }
-                DownloadEvent::Failed { model_id, err } => {
-                    self.download = None;
-                    self.model_present = self.model_files_present();
-                    self.log(&format!("download {model_id}: failed: {err}"));
+                DownloadEvent::Failed { model_id, err } if active.model_id == model_id => {
+                    active.outcome = Some(Err(err));
                 }
+                _ => {}
+            }
+        }
+        if exited {
+            self.finish_download();
+        }
+    }
+
+    /// The download thread has exited: free the slot and keep its outcome.
+    /// A user cancel is not an error.
+    fn finish_download(&mut self) {
+        let Some(active) = self.download.take() else {
+            return;
+        };
+        let cancelled = active.cancelled();
+        // The thread has finished, so this returns at once. A panic shows as
+        // a missing outcome below.
+        let _ = active.thread.join();
+        let model_id = active.model_id;
+        self.model_present = self.model_files_present();
+        match (active.outcome, cancelled) {
+            (Some(Ok(())), _) => {
+                self.download_errors.remove(&model_id);
+                self.log(&format!("download {model_id}: finished"));
+            }
+            (_, true) => self.log(&format!("download {model_id}: cancelled")),
+            (Some(Err(err)), false) => {
+                self.log(&format!("download {model_id}: failed: {err}"));
+                self.download_errors
+                    .insert(model_id, download_failure_reason(&err));
+            }
+            (None, false) => {
+                self.log(&format!("download {model_id}: failed: thread stopped"));
+                self.download_errors
+                    .insert(model_id, "the download stopped unexpectedly".into());
             }
         }
     }
@@ -557,11 +647,43 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{latency_of, model_id_part, model_ref};
+    use super::{download_failure_reason, latency_of, model_id_part, model_ref};
     use jisuno_logic::settings::{Model, Settings};
 
     fn settings(text: &str) -> Settings {
         Settings::parse(text).expect("valid settings")
+    }
+
+    #[test]
+    fn download_errors_show_a_short_reason() {
+        assert_eq!(
+            download_failure_reason(
+                "all sources failed for m.onnx: mirror failed for m.onnx: request failed: \
+                 https://example.test/m.onnx: status code 404"
+            ),
+            "No download source yet — use jisuno models import"
+        );
+        assert_eq!(
+            download_failure_reason("request failed: https://x: status code 503"),
+            "the download server returned an error"
+        );
+        assert_eq!(
+            download_failure_reason("download timed out (no data for 30 s)"),
+            "the download server stopped responding"
+        );
+        assert_eq!(
+            download_failure_reason("request failed: https://x: Connection refused"),
+            "could not reach the download server"
+        );
+        assert_eq!(
+            download_failure_reason("m.onnx: sha256 mismatch (expected a, got b)"),
+            "the downloaded file failed its check"
+        );
+        assert_eq!(
+            download_failure_reason("parakeet is busy (download in progress, pid 7)"),
+            "another download of this model is running"
+        );
+        assert_eq!(download_failure_reason("disk full"), "unexpected error");
     }
 
     #[test]
