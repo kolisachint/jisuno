@@ -20,7 +20,7 @@
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{anyhow, Context};
 
@@ -613,6 +613,9 @@ pub fn download_model(
     let mut overall_done = 0u64;
 
     for spec in model.specs() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("{}: download cancelled", spec.local_name));
+        }
         let dest = staging.join(spec.local_name);
         if download::verify_file(&dest, spec.sha256, spec.size).is_ok() {
             overall_done += spec.size;
