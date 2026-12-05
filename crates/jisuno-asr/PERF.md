@@ -155,13 +155,14 @@ continuous content.
 | (pause, min-speech, max-seg) | stream WER | delta vs full |
 |--|--|--|
 | (0.30, 1.00, 8.0) default-then | 0.3943 | +0.0068 |
-| **(0.20, 1.00, 8.0) kept default** | **0.3857** | **−0.0018** |
+| **(0.20, 1.00, 8.0) default at the time** | **0.3857** | **−0.0018** |
 | (0.20, 0.50, 8.0) | 0.3857 | −0.0018 |
 | (0.30, 1.50, 8.0) | 0.3943 | +0.0068 |
 | (0.30, 1.00, 5.0) | 0.4209 | +0.0334 |
 | (0.15, 0.50, 8.0) | 0.3994 | +0.0119 |
 
-Chosen `(0.2, 1.0, 8.0)`: 0.5 s min-speech ties it but 1.0 s keeps
+This grid chose `(0.2, 1.0, 8.0)`; the default is now `pause 0.5 s`, see
+"Pause-split default" below. Other notes: 0.5 s min-speech ties it but 1.0 s keeps
 segments longer (short windows decode worse); 0.15 s pauses cut
 mid-word; 5 s forced cuts hurt continuous audio. Per-fixture (kept
 config, runs = 5): continuous40 0.289, long 0.579, loop39 0.500,
@@ -192,9 +193,23 @@ than total length: with pauses it is typically one short tail decode
 
 Bench: `cargo run --release -p jisuno-bench -- --fixtures-dir
 /tmp/fixtures --runs 5 --warmup 1 --streaming --stream-config
-"0.2,1.0,8.0"`. Integration test:
+"0.5,1.0,8.0"` (the current default; the grid above used 0.2). Integration test:
 `cargo test --release -p jisuno-asr --test streaming -- --ignored`
 (skips without model/fixtures).
+
+### Pause-split default 0.5 s (2026-12-05)
+
+The default moved from 0.2 s to 0.5 s (`StreamConfig::default`, with
+`pad_secs` 0.1). At 0.2 s, natural inter-word dips (0.1–0.3 s) cut
+phrases mid-word. The padding of adjacent segments overlaps by 0.1 s on
+each side, so a word that straddles a forced cut was decoded twice
+("forth forth" on ls-8s). `join_span` now drops up to two leading words
+of a segment that repeat the trailing words of the text so far (case
+insensitive). Full-clip decodes do not join segments and are unchanged.
+
+Current numbers for the 0.5 s default, from the Linux compare below
+(paced streaming, 3 runs): Parakeet v3 streaming WER 0.024 against 0.024
+full-clip; v2 0.021 against 0.019. The grid above was not re-run at 0.5 s.
 
 ## Experiment: helper process (kept: `worker/` in jisuno-asr)
 
@@ -319,3 +334,120 @@ model or session level, not allocator tuning. Options:
   "Recommended next lever" note).
 - An encoder session change, which is out of scope for this experiment.
   The builder is shared with the decoder, so it needs a separate decision.
+
+## Experiment: Nemotron streaming (2026-12-05, kept: 560 ms default)
+
+Machine: Linux x86-64, Intel Xeon 2.30 GHz, 4 cores, CPU ORT int8 (2
+intra-op threads). These are **not** Apple silicon numbers. The M1 run is
+`scripts/bench-m1.sh`; add its row here when it exists.
+
+### Method
+
+- Fixtures: the six `ls-*.wav` clips (2–18 s) with `.txt` references.
+- `jisuno-bench --compare --runs 3 --warmup 1`: each configuration runs in
+  its own child process, so peak RSS is per configuration.
+- Cold load: fresh in-process session per run, median.
+- 1st partial: the 5 s clip (`ls-11s`, first 5 s) pushed at real time in
+  100 ms pieces; `partial()` polled after each push. Reported as the audio
+  time of the first non-empty partial.
+- key-up 5s: `finish()` after those paced pushes, median. This is the
+  wait after the key is released.
+- warm 5s: free-running full-clip `transcribe` of the same clip (not the
+  product path; shown for reference).
+- RSS warm: VmRSS with the model loaded and decoded. RSS peak: the process
+  high-water mark, which includes the cold-load sessions of the same child.
+- WER: full-clip mean over the six fixtures; WER str: the same fixtures
+  streamed at real time.
+- Load: another agent's build and `jisuno` app were running on the same
+  4 cores for the first few minutes of the run (load average 3.5 at
+  start, 0.4 at end). The Parakeet-v3 row ran first and is the most likely
+  to be affected; the Nemotron rows ran on a quiet machine. Treat the
+  latencies as ±10 % and rerun on an idle machine before quoting them.
+
+### Results (compare run, medians)
+
+| config | cold load | 1st partial | key-up 5 s | warm 5 s | RSS warm | RSS peak | WER | WER str |
+|--|--|--|--|--|--|--|--|--|
+| parakeet-v3 | 1886 ms | none | 224 ms | 223 ms | 992 MiB | 1169 MiB | 0.024 | 0.024 |
+| parakeet-v2 | 1619 ms | none | 239 ms | 207 ms | 979 MiB | 1156 MiB | 0.019 | 0.021 |
+| nemotron 80 ms | 1277 ms | 0.80 s (3/3) | 185 ms | 4345 ms | 671 MiB | 1028 MiB | 0.021 | 0.021 |
+| nemotron 160 ms | 1596 ms | 0.80 s (3/3) | 161 ms | 2260 ms | 662 MiB | 1000 MiB | 0.021 | 0.021 |
+| **nemotron 560 ms** | 1207 ms | **0.70 s** (3/3) | **80 ms** | 869 ms | 668 MiB | 1031 MiB | **0.015** | **0.015** |
+| nemotron 1120 ms | 1470 ms | 1.40 s (3/3) | 109 ms | 553 ms | 657 MiB | 1011 MiB | 0.021 | 0.021 |
+
+Parakeet has no latency setting. Its pause-split decoder produced no
+partial within the first 5 s of `ls-11s`, so no segment was cut before
+`finish` and its key-up is a whole-clip decode. Nemotron's key-up
+covers only the audio after the last chunk the encoder has finished.
+
+The full result is `/tmp/claude-0/s/426580429096/scratchpad/bench/compare.json`
+(`compare.txt` has the table and notes).
+
+Per-fixture WER (parakeet-v3, parakeet-v2, 80, 160, 560, 1120 ms): ls-11s
+0.034, 0.000, 0.034, 0.034, 0.000, 0.034; ls-8s 0.091 in every column; the
+other four clips are 0.000 except ls-18s (0.021 for both Parakeet). So the
+560 ms WER lead is one word on ls-11s.
+
+### Final tail at key-up
+
+`finish()` used to append 2 s of zero audio, which cost several encoder
+calls at key-up. Now the stream is computed only to the end of the chunk
+that holds the last real frame (`tail_end`). By construction this is one
+encoder call in the normal case (a call per chunk that starts before the
+last valid frame); call counts were not logged in these runs. Windows are
+full width.
+
+Accuracy against the old 2 s tail (6 fixtures × 4 latencies, 24 rows):
+
+| silent right context at the tail (mel frames) | rows that change | word-level changes |
+|--|--|--|
+| 0 (shipped) | 17 | 0 |
+| 8 | 11 | 0 |
+| 16 | 11 | 0 |
+| 32 | 7 | 0 |
+| 48 | 9 | 0 |
+| 104 | 10 | 0 |
+
+Every changed row differs only by the final punctuation (no case or word
+changes). No word is lost at any value, so no extra padding is needed. Extra
+right context moves some periods back but never all of them, and it adds an
+encoder call whenever it crosses a chunk boundary. The mean WER is unchanged
+(0.0195 in both).
+
+### Parity with validate.py
+
+`tests/nemotron.rs::nemotron_int8_matches_validation_json` now accepts the
+same words after removing case and punctuation, or at most one word
+difference. Result: 5 exact, 18 same words with other punctuation or case,
+and 1 one-word difference (560 ms ls-11s, "Burne" for "Byrne"). The task
+notes say Python ORT 1.22 reproduces the Rust output exactly and that the
+rest comes from ORT 1.32 numerics in validation.json; that was not re-checked
+here.
+
+### Binary size
+
+`cargo build --release -p jisuno` (CLI, no `app`): c5576b0 (before Nemotron,
+no rustfft) 24,934,920 bytes; current tree 26,062,056 bytes, +1,127,136
+(+4.5 %). The current tree also has other agents' uncommitted CLI changes,
+so this is an upper bound for the Nemotron module plus rustfft 6.4.1; the
+split between the two was not measured.
+
+### Recommendation: keep 560 ms
+
+- Lowest key-up of the streaming settings (80 ms median), and under the
+  150 ms key-up target. 1120 ms (109 ms) is also under it, but 1120 ms has
+  twice the first-partial latency (1.4 s against 0.7 s).
+- 80 and 160 ms have the earliest partials but miss the key-up target
+  (185 ms, 161 ms) and gain nothing in WER.
+- Memory is the same across latencies (about 660 to 670 MiB warm).
+- WER is the best here (0.015, one word on one clip), but the margin is
+  one word, so it does not decide the choice by itself.
+
+Warm full-clip decode of a 5 s clip takes 0.55 to 4.3 s at every latency,
+above the 100 ms §6 target. That path is not used for dictation. The product
+uses the streaming key-up, which is why the key-up row, not the warm decode,
+is the one to compare.
+
+`cargo test -p jisuno-asr -- --ignored` (with fixtures and validation.json)
+passes. Parity, stream-vs-transcribe and the latency timing test are
+included.
