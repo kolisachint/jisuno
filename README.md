@@ -78,7 +78,7 @@ Agent and release references: [`AGENTS.md`](AGENTS.md), [`ci/README.md`](ci/READ
 | Nemotron Speech Streaming 0.6B int8 (optional) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English | cache-aware streaming |
 
 Nemotron streams chunk by chunk. Pick the chunk size with `--latency-ms` (80, 160, 560 or 1120; the
-default is **560 ms**, provisional). Smaller chunks show words sooner and cost more encoder time. Only
+default is **560 ms**). Smaller chunks show words sooner and cost more encoder time. Only
 the graph for the chosen size is loaded. The model has no download source yet: export it with
 `scripts/nemotron/export.py`, then run `jisuno models import nemotron-speech-streaming-en-0.6b-int8 <export>/int8`.
 Its weights are under the NVIDIA Open Model License.
@@ -173,7 +173,18 @@ Measured on a MacBook Air M1 with 8 GB RAM, release build, warm model. Full meth
 | Cold load | about 1.2 s | ≤ 1.5 s |
 | Memory, model loaded (helper process) | about 1.1 GB | < 1.2 GB |
 | Memory, model unloaded (app) | 32–39 MB | < 60 MB |
-| Nemotron streaming, 560 ms (and other chunk sizes) | pending (see PERF.md) | pending |
+
+Parakeet v3 against Nemotron on Linux x86_64 (4-core Xeon 2.3 GHz, idle, median of 3, 5 s clip streamed
+at real time). M1 numbers for Nemotron are pending; `scripts/bench-m1.sh` produces them.
+
+| Model | Key-up → text | First partial | Cold load | Memory (warm) | WER (6 clips) |
+|---|---|---|---|---|---|
+| Parakeet v3 (default) | 208 ms | none in 5 s | 1.7 s | 999 MiB | 0.024 |
+| Parakeet v2 | 222 ms | none in 5 s | 2.0 s | 1014 MiB | 0.019 |
+| Nemotron 80 ms | 141 ms | 0.8 s | 1.8 s | 656 MiB | 0.021 |
+| Nemotron 160 ms | 141 ms | 0.8 s | 1.4 s | 656 MiB | 0.021 |
+| Nemotron 560 ms (its default) | 76 ms | 0.7 s | 1.6 s | 668 MiB | 0.015 |
+| Nemotron 1120 ms | 94 ms | 1.3 s | 1.5 s | 663 MiB | 0.021 |
 
 The model unloads after 10 minutes without use by default, which returns its memory to the system.
 

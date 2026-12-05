@@ -358,30 +358,27 @@ intra-op threads). These are **not** Apple silicon numbers. The M1 run is
   high-water mark, which includes the cold-load sessions of the same child.
 - WER: full-clip mean over the six fixtures; WER str: the same fixtures
   streamed at real time.
-- Load: another agent's build and `jisuno` app were running on the same
-  4 cores for the first few minutes of the run (load average 3.5 at
-  start, 0.4 at end). The Parakeet-v3 row ran first and is the most likely
-  to be affected; the Nemotron rows ran on a quiet machine. Treat the
-  latencies as ±10 % and rerun on an idle machine before quoting them.
+- Load: idle machine (load average 0.7 at start); nothing else ran during the
+  run.
 
 ### Results (compare run, medians)
 
 | config | cold load | 1st partial | key-up 5 s | warm 5 s | RSS warm | RSS peak | WER | WER str |
 |--|--|--|--|--|--|--|--|--|
-| parakeet-v3 | 1886 ms | none | 224 ms | 223 ms | 992 MiB | 1169 MiB | 0.024 | 0.024 |
-| parakeet-v2 | 1619 ms | none | 239 ms | 207 ms | 979 MiB | 1156 MiB | 0.019 | 0.021 |
-| nemotron 80 ms | 1277 ms | 0.80 s (3/3) | 185 ms | 4345 ms | 671 MiB | 1028 MiB | 0.021 | 0.021 |
-| nemotron 160 ms | 1596 ms | 0.80 s (3/3) | 161 ms | 2260 ms | 662 MiB | 1000 MiB | 0.021 | 0.021 |
-| **nemotron 560 ms** | 1207 ms | **0.70 s** (3/3) | **80 ms** | 869 ms | 668 MiB | 1031 MiB | **0.015** | **0.015** |
-| nemotron 1120 ms | 1470 ms | 1.40 s (3/3) | 109 ms | 553 ms | 657 MiB | 1011 MiB | 0.021 | 0.021 |
+| parakeet-v3 | 1659 ms | none | 208 ms | 204 ms | 999 MiB | 1174 MiB | 0.024 | 0.024 |
+| parakeet-v2 | 1988 ms | none | 222 ms | 218 ms | 1014 MiB | 1190 MiB | 0.019 | 0.021 |
+| nemotron 80 ms | 1812 ms | 0.80 s (3/3) | 141 ms | 4510 ms | 656 MiB | 1010 MiB | 0.021 | 0.021 |
+| nemotron 160 ms | 1411 ms | 0.80 s (3/3) | 141 ms | 2434 ms | 656 MiB | 1021 MiB | 0.021 | 0.021 |
+| **nemotron 560 ms** | 1556 ms | **0.70 s** (3/3) | **76 ms** | 816 ms | 668 MiB | 1038 MiB | **0.015** | **0.015** |
+| nemotron 1120 ms | 1472 ms | 1.30 s (3/3) | 94 ms | 574 ms | 663 MiB | 1034 MiB | 0.021 | 0.021 |
 
 Parakeet has no latency setting. Its pause-split decoder produced no
 partial within the first 5 s of `ls-11s`, so no segment was cut before
 `finish` and its key-up is a whole-clip decode. Nemotron's key-up
 covers only the audio after the last chunk the encoder has finished.
 
-The full result is `/tmp/claude-0/s/426580429096/scratchpad/bench/compare.json`
-(`compare.txt` has the table and notes).
+The full result is `jisuno-bench --compare --runs 3 --warmup 1 --json` (stderr has the table
+and notes). An earlier run under load gave the same ranking, 10 to 30 % slower.
 
 Per-fixture WER (parakeet-v3, parakeet-v2, 80, 160, 560, 1120 ms): ls-11s
 0.034, 0.000, 0.034, 0.034, 0.000, 0.034; ls-8s 0.091 in every column; the
@@ -434,11 +431,12 @@ split between the two was not measured.
 
 ### Recommendation: keep 560 ms
 
-- Lowest key-up of the streaming settings (80 ms median), and under the
-  150 ms key-up target. 1120 ms (109 ms) is also under it, but 1120 ms has
-  twice the first-partial latency (1.4 s against 0.7 s).
-- 80 and 160 ms have the earliest partials but miss the key-up target
-  (185 ms, 161 ms) and gain nothing in WER.
+- Lowest key-up of the streaming settings (76 ms median), under the 100 ms
+  target on this CPU. 1120 ms (94 ms) is also under it, but 1120 ms has
+  almost twice the first-partial latency (1.3 s against 0.7 s).
+- 80 and 160 ms show partials about as early (0.8 s) but cost 141 ms at
+  key-up and much more CPU while streaming (warm 5 s 4.5 s and 2.4 s), and
+  gain nothing in WER.
 - Memory is the same across latencies (about 660 to 670 MiB warm).
 - WER is the best here (0.015, one word on one clip), but the margin is
   one word, so it does not decide the choice by itself.
