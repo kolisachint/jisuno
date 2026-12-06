@@ -14,5 +14,6 @@
   "restore_clipboard": true,
   "sounds": true,
   "hud": "notch",
-  "login_item": false
+  "login_item": false,
+  "dictation_cleanup": false
 }

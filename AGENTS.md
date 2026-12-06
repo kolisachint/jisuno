@@ -59,6 +59,7 @@ Code:
   - `src/matcher.rs` — voice-command phrase matcher (`{slot}` templates, fuzzy words)
   - `src/runner.rs` — command steps as data: plans, failure and HUD messages
   - `src/voice_control/` — `voice-control-config.json`: types, line scanner, validation
+  - `src/text_cleanup.rs` — opt-in dictation cleanup (`dictation_cleanup`): spoken punctuation, line breaks, filler words
   - `src/vad.rs` — energy VAD with auto-stop on trailing silence
     (`Speech`/`Silence`/`SilenceStart`/`SilenceTimeout`)
   - `src/protocol.rs` — the stdout line protocol

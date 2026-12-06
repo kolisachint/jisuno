@@ -28,7 +28,7 @@ default. See [Models](models.md).
 
 - macOS, and Linux on Hyprland only.
 - No wake word. The mic opens only while you hold a key or a hands-free session is running.
-- No spoken punctuation and no voice editing ("delete that"). The model's own punctuation and
-  casing are used as they come.
+- No voice editing ("delete that"). Spoken punctuation and filler removal are opt-in (`dictation_cleanup`,
+  off by default). Otherwise the model's own punctuation and casing are used as they come.
 
 Next: [Install](install.md), then [Permissions](permissions.md). Questions about privacy, memory and keys: [FAQ](faq.md).

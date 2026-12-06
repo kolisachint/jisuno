@@ -1151,6 +1151,13 @@ impl AppState {
         self.last_active = Instant::now();
         match pending.mode {
             Mode::Dictate => {
+                // Opt-in cleanup runs before anything else sees the text, so
+                // Recent and the insert carry the same words.
+                let text = if self.settings.dictation_cleanup {
+                    jisuno_logic::text_cleanup::clean(&text)
+                } else {
+                    text
+                };
                 // Probe the machine first: if the transcribe timeout already
                 // fired (or the utterance moved on), the reply is ignored —
                 // never insert stale text. Acceptance releases the machine,

@@ -45,6 +45,7 @@ const KNOWN_KEYS: &[&str] = &[
     "sounds",
     "hud",
     "login_item",
+    "dictation_cleanup",
 ];
 
 /// The `settings.json` document. Missing keys take their default; unknown keys are errors.
@@ -70,6 +71,9 @@ pub struct Settings {
     pub sounds: bool,
     pub hud: Hud,
     pub login_item: bool,
+    /// Spoken punctuation and filler-word removal on dictated text
+    /// (`text_cleanup`). Off by default.
+    pub dictation_cleanup: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +133,7 @@ impl Default for Settings {
             sounds: true,
             hud: Hud::default(),
             login_item: false,
+            dictation_cleanup: false,
         }
     }
 }
@@ -566,6 +571,14 @@ mod tests {
         let bad = parse_err("{\n  \"hud_confidence\": \"yes\"\n}");
         assert_eq!(bad.line, 2);
         assert!(bad.message.starts_with("\"hud_confidence\": "), "{bad}");
+    }
+
+    #[test]
+    fn dictation_cleanup_is_opt_in() {
+        assert!(!Settings::default().dictation_cleanup);
+        assert!(!Settings::parse("{}").unwrap().dictation_cleanup);
+        let on = Settings::parse("{\"dictation_cleanup\": true}").unwrap();
+        assert!(on.dictation_cleanup);
     }
 
     #[test]

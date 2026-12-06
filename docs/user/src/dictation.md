@@ -118,5 +118,10 @@ Dictations into the same app read as one text. Jisuno adds one space before a di
 
 ## What dictation does not do
 
-Jisuno does not turn spoken words into punctuation ("comma", "new line") and does not edit text
-by voice ("delete that"). The model's own punctuation and casing are used.
+Jisuno does not edit text by voice ("delete that"). The model's own punctuation and casing are used.
+
+The opt-in setting `dictation_cleanup` (`settings.json`, off by default; no Settings control yet) turns
+spoken punctuation into punctuation ("comma", "colon", "semicolon", "question mark", "exclamation mark",
+"full stop"), "new line" and "new paragraph" into line breaks, and removes the filler words "um", "uh",
+"uhm" and "erm". Matching is on whole words, so "commas" or "umbrella" are kept. The bare word "period" is
+not converted because it is often a noun; say "full stop". Capitalisation is not changed.

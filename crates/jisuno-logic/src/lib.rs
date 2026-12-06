@@ -8,5 +8,6 @@ pub mod matcher;
 pub mod protocol;
 pub mod runner;
 pub mod settings;
+pub mod text_cleanup;
 pub mod vad;
 pub mod voice_control;
