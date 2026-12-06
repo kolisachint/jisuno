@@ -572,6 +572,9 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
     if let Some(line) = card.failure_line() {
         left = left.child(notice(line, Tone::Caution, theme));
     }
+    if let Some(line) = card.notice.clone() {
+        left = left.child(notice(line, Tone::Caution, theme));
+    }
     let right = div()
         .flex()
         .flex_col()

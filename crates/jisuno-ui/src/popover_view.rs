@@ -185,9 +185,11 @@ fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -
         ModelPresence::NotDownloaded => (Some(PopoverIntent::DownloadModel), ButtonKind::Primary),
         ModelPresence::Warm => (Some(PopoverIntent::UnloadModel), ButtonKind::Secondary),
         ModelPresence::Cold => (Some(PopoverIntent::WarmModel), ButtonKind::Secondary),
-        ModelPresence::Downloading { .. } | ModelPresence::Loading => (None, ButtonKind::Secondary),
+        ModelPresence::Downloading { .. } | ModelPresence::Cancelling | ModelPresence::Loading => {
+            (None, ButtonKind::Secondary)
+        }
     };
-    // Busy (downloading or loading): the label stays, the button is inert.
+    // Busy (downloading, cancelling or loading): the label stays, the button is inert.
     let idle = model.model.action_enabled();
     let tap = intent
         .filter(|_| idle)

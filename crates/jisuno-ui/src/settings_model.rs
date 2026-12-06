@@ -359,6 +359,8 @@ pub struct ModelCard {
     pub download: CardDownload,
     /// The reason the last download failed, cleared when a new one starts.
     pub error: Option<String>,
+    /// Why the last Remove did not run, shown under the card.
+    pub notice: Option<String>,
 }
 
 impl ModelCard {
@@ -378,6 +380,7 @@ impl ModelCard {
             selected: id == selected,
             download: CardDownload::Idle,
             error: None,
+            notice: None,
         }
     }
 

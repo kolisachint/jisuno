@@ -511,6 +511,7 @@ pub fn run(opts: AppOptions) {
             download_tx,
             download_rx,
             download_errors: HashMap::new(),
+            remove_notices: HashMap::new(),
             popover: None,
             popover_toast: None,
             popover_tx,

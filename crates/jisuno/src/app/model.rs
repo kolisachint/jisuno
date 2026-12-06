@@ -173,6 +173,7 @@ impl AppState {
             return;
         }
         self.download_errors.remove(&model_id);
+        self.remove_notices.remove(&model_id);
         let cancel = Arc::new(AtomicBool::new(false));
         let tx = self.download_tx.clone();
         let cancel_w = Arc::clone(&cancel);

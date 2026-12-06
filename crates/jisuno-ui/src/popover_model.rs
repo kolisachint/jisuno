@@ -19,6 +19,8 @@ pub enum ModelPresence {
     NotDownloaded,
     /// A download is running; `percent` is 0..=100.
     Downloading { percent: u32 },
+    /// A cancel was requested; the download thread is still winding down.
+    Cancelling,
     /// Downloaded, not in memory. Loads on first use.
     Cold,
     /// A load is running.
@@ -43,6 +45,7 @@ impl ModelState {
             ModelPresence::Downloading { percent } => {
                 ("warning", format!("Downloading {percent}%"))
             }
+            ModelPresence::Cancelling => ("warning", "Cancelling…".into()),
             ModelPresence::Loading => ("warning", "Loading…".into()),
             ModelPresence::Cold => ("soft", "Not loaded · loads on first use".into()),
             ModelPresence::Warm if self.unload_after_idle_min == 0 => {
@@ -63,6 +66,7 @@ impl ModelState {
         match &self.presence {
             ModelPresence::NotDownloaded => "Download model",
             ModelPresence::Downloading { .. } => "Downloading model…",
+            ModelPresence::Cancelling => "Cancelling…",
             ModelPresence::Warm => "Unload model",
             ModelPresence::Cold | ModelPresence::Loading => "Warm model",
         }
@@ -72,7 +76,7 @@ impl ModelState {
     pub fn action_enabled(&self) -> bool {
         !matches!(
             self.presence,
-            ModelPresence::Downloading { .. } | ModelPresence::Loading
+            ModelPresence::Downloading { .. } | ModelPresence::Cancelling | ModelPresence::Loading
         )
     }
 }
@@ -197,7 +201,9 @@ impl PopoverModel {
         !self.permissions.all_allowed()
             || matches!(
                 self.model.presence,
-                ModelPresence::NotDownloaded | ModelPresence::Downloading { .. }
+                ModelPresence::NotDownloaded
+                    | ModelPresence::Downloading { .. }
+                    | ModelPresence::Cancelling
             )
     }
 
@@ -331,6 +337,13 @@ mod tests {
         assert_eq!(downloading.line().1, "Downloading 42%");
         assert_eq!(downloading.action_label(), "Downloading model…");
         assert!(!downloading.action_enabled());
+        let cancelling = ModelState {
+            presence: ModelPresence::Cancelling,
+            unload_after_idle_min: 10,
+        };
+        assert_eq!(cancelling.line(), ("warning", "Cancelling…".into()));
+        assert_eq!(cancelling.action_label(), "Cancelling…");
+        assert!(!cancelling.action_enabled());
     }
 
     #[test]

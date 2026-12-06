@@ -225,6 +225,9 @@ pub(crate) struct AppState {
     /// The reason each model's last download failed (Settings card line).
     /// Set on failure; cleared when a download of that model starts or succeeds.
     pub(crate) download_errors: HashMap<String, String>,
+    /// Why the last Remove of each model did not run (Settings card line).
+    /// Cleared when that model's download starts or its Remove succeeds.
+    pub(crate) remove_notices: HashMap<String, String>,
     /// Keybinding recording: the Settings Keybindings pane is waiting for
     pub(crate) debug_open: Option<DebugOpen>,
     /// Keybinding recording: the Settings Keybindings pane is waiting for
