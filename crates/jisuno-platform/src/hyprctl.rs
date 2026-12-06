@@ -387,6 +387,23 @@ pub fn find_client<'a>(
     })
 }
 
+/// The window owned by process `pid` whose title is exactly `title`. Pure.
+pub fn find_own_window<'a>(clients: &'a [Client], pid: i32, title: &str) -> Option<&'a Client> {
+    clients
+        .iter()
+        .find(|client| client.pid == pid && client.title == title)
+}
+
+/// Focus this process's window titled `title`. A client cannot focus itself
+/// on Hyprland, so the request goes to the compositor as `focuswindow` on
+/// the window's address. Fails when no such window is mapped.
+pub fn focus_own_window(pid: i32, title: &str) -> Result<()> {
+    let clients = clients()?;
+    let client = find_own_window(&clients, pid, title)
+        .ok_or_else(|| anyhow!("no window titled {title:?} for pid {pid}"))?;
+    dispatch("focuswindow", &format!("address:{}", client.address))
+}
+
 fn str_field(value: &Value, key: &str) -> Option<String> {
     value.get(key)?.as_str().map(str::to_string)
 }
@@ -548,6 +565,19 @@ mod tests {
         assert!(find_client(&clients, "firefox", Some("Mail")).is_none());
         assert!(find_client(&clients, "Firefox", None).is_none());
         assert!(find_client(&clients, "kitty", None).is_none());
+    }
+
+    #[test]
+    fn own_window_matches_pid_and_exact_title() {
+        let clients = parse_clients(CLIENTS).unwrap();
+        // Our Settings window: pid 12345, title "cat" in CLIENTS.
+        let own = find_own_window(&clients, 12345, "cat").expect("own window");
+        assert_eq!(own.address, "0x55d1c2a3b4f0");
+        // Same title under another pid, or the same pid under another title.
+        assert!(find_own_window(&clients, 22001, "cat").is_none());
+        assert!(find_own_window(&clients, 12345, "Settings").is_none());
+        // Titles match exactly, not as a substring.
+        assert!(find_own_window(&clients, 12345, "ca").is_none());
     }
 
     #[test]

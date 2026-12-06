@@ -538,6 +538,16 @@ impl AppState {
             let _ = handle.window.update(cx, |_, window, _| {
                 window.activate_window();
             });
+            // Hyprland ignores the client's own activation request, so the
+            // active toplevel stays put. Ask the compositor to focus it.
+            #[cfg(target_os = "linux")]
+            {
+                let pid = i32::try_from(std::process::id()).unwrap_or(-1);
+                match jisuno_platform::hyprctl::focus_own_window(pid, "Settings") {
+                    Ok(()) => self.log("settings focused (hyprland)"),
+                    Err(e) => self.log(&format!("settings focus failed: {e:#}")),
+                }
+            }
             self.log("settings already open (focused)");
             return;
         }
