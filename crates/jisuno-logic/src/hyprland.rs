@@ -194,10 +194,15 @@ pub fn generate(bindings: &Keybindings, exe: &Path) -> Result<String> {
     Ok(out)
 }
 
-/// The `bind`/`bindr` lines for one global binding, or `None` when the
+/// The `bindd`/`bindr` lines for one global binding, or `None` when the
 /// command cannot run from a press or release edge.
+///
+/// Press binds carry the command id as their description (`bindd`). Hyprland
+/// 0.57+ does not report the `exec` text in `hyprctl binds -j`, so the Hotkeys
+/// check finds the binds by that description. Release edges stay `bindr`.
 fn global_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
     let (mods, key) = mods_and_key(&binding.key);
+    let id = binding.command.id();
     if binding.hold {
         let Key::Hold(side) = binding.key else {
             return Ok(None);
@@ -205,7 +210,7 @@ fn global_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
         let Some(press) = ctl_action(binding.command, Edge::Press) else {
             return Ok(None);
         };
-        let mut out = format!("bind = {mods}, {key}, {}\n", exec_line(exe, press)?);
+        let mut out = format!("bindd = {mods}, {key}, {id}, {}\n", exec_line(exe, press)?);
         if let Some(release) = ctl_action(binding.command, Edge::Release) {
             out.push_str(&format!(
                 "bindr = {}, {key}, {}\n",
@@ -223,7 +228,7 @@ fn global_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
             return Ok(None);
         };
         Ok(Some(format!(
-            "bind = {mods}, {key}, {}\n",
+            "bindd = {mods}, {key}, {id}, {}\n",
             exec_line(exe, press)?
         )))
     }
@@ -580,21 +585,21 @@ mod tests {
 # Add to hyprland.conf:  source = ~/.config/hypr/jisuno.conf
 
 # voice.dictate (Right Alt)
-bind = , Alt_R, exec, '/usr/bin/jisuno' ctl dictate-start
+bindd = , Alt_R, voice.dictate, exec, '/usr/bin/jisuno' ctl dictate-start
 bindr = ALT, Alt_R, exec, '/usr/bin/jisuno' ctl dictate-stop
 
 # voice.command (Right Super)
-bind = , Super_R, exec, '/usr/bin/jisuno' ctl command-start
+bindd = , Super_R, voice.command, exec, '/usr/bin/jisuno' ctl command-start
 bindr = SUPER, Super_R, exec, '/usr/bin/jisuno' ctl command-stop
 
 # model.warm (Ctrl+Alt+W)
-bind = CTRL ALT, w, exec, '/usr/bin/jisuno' ctl warm
+bindd = CTRL ALT, w, model.warm, exec, '/usr/bin/jisuno' ctl warm
 
 # voice.hands_free_toggle (Ctrl+Alt+Space)
-bind = CTRL ALT, space, exec, '/usr/bin/jisuno' ctl toggle
+bindd = CTRL ALT, space, voice.hands_free_toggle, exec, '/usr/bin/jisuno' ctl toggle
 
 # jisuno.settings (Ctrl+Alt+,)
-bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
+bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
 
 # Bound by jisuno only while its context is active (not in this file):
 # voice.cancel (Esc, when listening) -> jisuno ctl cancel
@@ -606,21 +611,25 @@ bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
     }
 
     #[test]
-    fn hold_emits_bind_and_bindr_and_chord_emits_bind_only() {
+    fn hold_emits_bindd_and_bindr_and_chord_emits_bindd_only() {
         let conf = defaults_conf();
-        assert!(conf.contains("bind = , Alt_R, exec, '/usr/bin/jisuno' ctl dictate-start\n"));
+        assert!(conf.contains(
+            "bindd = , Alt_R, voice.dictate, exec, '/usr/bin/jisuno' ctl dictate-start\n"
+        ));
         assert!(conf.contains("bindr = ALT, Alt_R, exec, '/usr/bin/jisuno' ctl dictate-stop\n"));
         assert!(conf.contains("bindr = SUPER, Super_R, exec, '/usr/bin/jisuno' ctl command-stop\n"));
-        assert!(conf.contains("bind = CTRL ALT, w, exec, '/usr/bin/jisuno' ctl warm\n"));
+        assert!(
+            conf.contains("bindd = CTRL ALT, w, model.warm, exec, '/usr/bin/jisuno' ctl warm\n")
+        );
         assert!(!conf.contains("bindr = CTRL ALT"));
     }
 
     #[test]
     fn when_bindings_are_not_in_the_file() {
         let conf = defaults_conf();
-        assert!(!conf.contains("bind = , Escape"));
-        assert!(!conf.contains("bind = , Return"));
-        assert!(!conf.contains("bind = CTRL ALT, p"));
+        assert!(!conf.contains("bindd = , Escape"));
+        assert!(!conf.contains("bindd = , Return"));
+        assert!(!conf.contains("bindd = CTRL ALT, p"));
     }
 
     #[test]
@@ -629,7 +638,7 @@ bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
         let bindings = keybindings::parse(text).expect("valid");
         assert!(generate(&bindings, Path::new(EXE))
             .expect("generates")
-            .contains("bind = CTRL ALT, p, exec, '/usr/bin/jisuno' ctl pause\n"));
+            .contains("bindd = CTRL ALT, p, voice.pause, exec, '/usr/bin/jisuno' ctl pause\n"));
     }
 
     #[test]
@@ -658,11 +667,13 @@ bind = CTRL ALT, comma, exec, '/usr/bin/jisuno' ctl settings
         ]}"#;
         let bindings = keybindings::parse(text).expect("valid");
         let conf = generate(&bindings, Path::new(EXE)).expect("generates");
-        assert!(conf.contains("bind = , Shift_R, exec, '/usr/bin/jisuno' ctl dictate-start\n"));
+        assert!(conf.contains(
+            "bindd = , Shift_R, voice.dictate, exec, '/usr/bin/jisuno' ctl dictate-start\n"
+        ));
         assert!(conf.contains("bindr = SHIFT, Shift_R, exec, '/usr/bin/jisuno' ctl dictate-stop\n"));
-        assert!(
-            conf.contains("bind = CTRL ALT SHIFT SUPER, F5, exec, '/usr/bin/jisuno' ctl warm\n")
-        );
+        assert!(conf.contains(
+            "bindd = CTRL ALT SHIFT SUPER, F5, model.warm, exec, '/usr/bin/jisuno' ctl warm\n"
+        ));
     }
 
     #[test]

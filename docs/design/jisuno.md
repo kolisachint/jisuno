@@ -342,6 +342,14 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
    output against `scripts/nemotron/expected-int8.sha256` before it publishes the `models-nemotron-v1` release.
    Users can run the export and install it with `jisuno models import`.
 
+**2026-12-06** (issue #10; supersedes round 1 item 14 for dictation cleanup)
+1. Dictation text cleanup is an opt-in setting, `dictation_cleanup` in `settings.json`, default off
+   (`crates/jisuno-logic/src/text_cleanup.rs`). When on, the final transcript gets spoken punctuation
+   ("comma", "colon", "semicolon", "full stop", "question mark", "exclamation mark"), "new line" and
+   "new paragraph" as line breaks, and removal of the filler words "um", "uh", "uhm" and "erm" before
+   insert and Recent. Off keeps the model's text as it is. Voice editing ("delete that") stays out of v1.
+   No Settings UI control yet; the key is in `settings.json`.
+
 ## 11. Open questions
 
 None. All design docs are signed off (round 6). Next: the implementation plan and the UI build.

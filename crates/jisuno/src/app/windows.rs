@@ -101,8 +101,12 @@ impl AppState {
     /// Build the popover model from live state (§4).
     pub(crate) fn popover_model(&self) -> PopoverModel {
         let presence = if let Some(active) = &self.download {
-            ModelPresence::Downloading {
-                percent: active.percent,
+            if active.cancelled() {
+                ModelPresence::Cancelling
+            } else {
+                ModelPresence::Downloading {
+                    percent: active.percent,
+                }
             }
         } else {
             match self.model_state {
@@ -534,6 +538,16 @@ impl AppState {
             let _ = handle.window.update(cx, |_, window, _| {
                 window.activate_window();
             });
+            // Hyprland ignores the client's own activation request, so the
+            // active toplevel stays put. Ask the compositor to focus it.
+            #[cfg(target_os = "linux")]
+            {
+                let pid = i32::try_from(std::process::id()).unwrap_or(-1);
+                match jisuno_platform::hyprctl::focus_own_window(pid, "Settings") {
+                    Ok(()) => self.log("settings focused (hyprland)"),
+                    Err(e) => self.log(&format!("settings focus failed: {e:#}")),
+                }
+            }
             self.log("settings already open (focused)");
             return;
         }
@@ -654,6 +668,7 @@ impl AppState {
         });
         for card in &mut cards {
             (card.download, card.error) = self.card_download(card.id.file_id());
+            card.notice = self.remove_notices.get(card.id.file_id()).cloned();
         }
         let keep_binding_ui = keep.filter(|_| self.key_capturing.is_some());
         let platform = Platform::current();
@@ -941,25 +956,36 @@ impl AppState {
 
     /// Remove an installed model file (refuses while downloading).
     fn remove_model(&mut self, file_id: &str) {
-        if self
+        if let Some(active) = self
             .download
             .as_ref()
-            .is_some_and(|active| active.model_id == file_id)
+            .filter(|active| active.model_id == file_id)
         {
+            let notice = if active.cancelled() {
+                "Can't remove while the download is cancelling. Wait for it to stop."
+            } else {
+                "Can't remove while the model downloads. Cancel the download first."
+            };
             self.log(&format!(
                 "remove {file_id}: download running, cancel it first"
             ));
+            self.remove_notices
+                .insert(file_id.to_string(), notice.into());
             return;
         }
-        match jisuno_asr::setup::Model::parse(file_id) {
-            Ok(model) => match jisuno_asr::setup::remove(&model) {
-                Ok(()) => {
-                    self.model_present = self.model_files_present();
-                    self.log(&format!("remove {file_id}: removed"));
-                }
-                Err(e) => self.log(&format!("remove {file_id}: {e:#}")),
-            },
-            Err(e) => self.log(&format!("remove {file_id}: {e:#}")),
+        let outcome = jisuno_asr::setup::Model::parse(file_id)
+            .and_then(|model| jisuno_asr::setup::remove(&model));
+        match outcome {
+            Ok(()) => {
+                self.remove_notices.remove(file_id);
+                self.model_present = self.model_files_present();
+                self.log(&format!("remove {file_id}: removed"));
+            }
+            Err(e) => {
+                self.log(&format!("remove {file_id}: {e:#}"));
+                self.remove_notices
+                    .insert(file_id.to_string(), format!("Remove failed: {e}"));
+            }
         }
     }
 
@@ -1302,6 +1328,10 @@ impl AppState {
                 downloaded_mb: active.percent * MODEL_TOTAL_MB / 100,
                 total_mb: MODEL_TOTAL_MB,
             }),
+            download_failed: self
+                .download_errors
+                .get(model_id_part(&self.model_name))
+                .cloned(),
         }
     }
 

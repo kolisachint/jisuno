@@ -86,7 +86,8 @@ Add that line to `~/.config/hypr/hyprland.conf` yourself. Jisuno never edits `hy
 On Omarchy (lua layout, no `hyprland.conf`) it writes `~/.config/jisuno/shortcuts.lua` instead, which Omarchy
 loads itself when jisuno is the default dictation backend (`omarchy-default-dictation` prints `jisuno`).
 Reload Hyprland (`hyprctl reload`) after running it. Run `jisuno setup hyprland` again after you change
-`keybindings.json`. Both files say they are overwritten on each run.
+`keybindings.json`. Both files say they are overwritten on each run. Run it again after upgrading too: the
+stock `jisuno.conf` binds now carry a description (`bindd`), which the Hotkeys check on Hyprland 0.57+ needs.
 
 The default binds:
 

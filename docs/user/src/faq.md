@@ -96,7 +96,7 @@ permissions again in the same panes.
 ## Dictation
 
 **Can I say "comma" or "new line"?**
-No. Spoken punctuation is not in this version. The model's own punctuation and casing are used.
+Not by default. With `dictation_cleanup` on (off by default), "comma", "full stop", "question mark" and "new line" become punctuation and line breaks. Otherwise the model's own punctuation and casing are used. See [Dictation](dictation.md).
 
 **Can I edit text by voice ("delete that")?**
 No.

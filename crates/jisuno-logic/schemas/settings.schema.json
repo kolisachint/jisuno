@@ -98,6 +98,11 @@
       "type": "boolean",
       "description": "Launch Jisuno at login.",
       "default": false
+    },
+    "dictation_cleanup": {
+      "type": "boolean",
+      "description": "Turn spoken punctuation (comma, full stop, new line) into punctuation and remove filler words (um, uh) from dictated text. Off by default.",
+      "default": false
     }
   }
 }

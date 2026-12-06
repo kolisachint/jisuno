@@ -605,9 +605,30 @@ pub fn download_model(
     // Hold the lock for the whole fetch + publish.
     let _lock = acquire_lock(model)?;
     let staging = model.staging_dir()?;
+    // The lock is held, so no live download writes here. Clear what an
+    // earlier cancel or failure left behind before this run starts.
+    prune_abandoned_parts(&staging);
     fs::create_dir_all(&staging)
         .with_context(|| format!("failed to create staging dir {}", staging.display()))?;
 
+    let fetched = fetch_into_staging(model, &staging, tls_opts, cancel, on_progress);
+    if fetched.is_err() {
+        prune_abandoned_parts(&staging);
+    }
+    fetched?;
+    atomic_install(&staging, &model.dir()?)?;
+    Ok(())
+}
+
+/// Fetch every file of `model` into `staging`, skipping files already there
+/// and verified. Callers hold the model lock.
+fn fetch_into_staging(
+    model: &Model,
+    staging: &Path,
+    tls_opts: &TlsOptions,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
     let agent = crate::tls::build_agent(tls_opts)?;
     let overall_total = model.total_size();
     let mut overall_done = 0u64;
@@ -663,9 +684,26 @@ pub fn download_model(
         }
         overall_done += spec.size;
     }
-
-    atomic_install(&staging, &model.dir()?)?;
     Ok(())
+}
+
+/// Delete zero-byte `<file>.part` files in `staging`, then the staging dir if
+/// nothing is left in it. A non-empty partial stays so a later run resumes it,
+/// and a verified file stays so it is not fetched again. Only call while
+/// holding the model lock.
+fn prune_abandoned_parts(staging: &Path) {
+    let Ok(entries) = fs::read_dir(staging) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_part = path.extension().is_some_and(|ext| ext == "part");
+        if is_part && entry.metadata().is_ok_and(|m| m.len() == 0) {
+            fs::remove_file(&path).ok();
+        }
+    }
+    // Fails (and keeps the dir) while anything is still inside it.
+    fs::remove_dir(staging).ok();
 }
 
 /// `jisuno setup --model <name>`: download a model if it isn't present.
@@ -958,6 +996,54 @@ mod tests {
             let _guard = acquire_lock(&model).expect("fresh acquire");
             assert!(acquire_lock(&model).is_err(), "live lock refuses");
         }
+        std::env::remove_var("JISUNO_MODELS_DIR");
+    }
+
+    #[test]
+    fn prune_drops_empty_parts_and_keeps_resumable_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Only a zero-byte part left behind: the whole staging dir goes.
+        let empty = tmp.path().join(".a.staging");
+        fs::create_dir_all(&empty).unwrap();
+        fs::write(empty.join("encoder.int8.part"), b"").unwrap();
+        prune_abandoned_parts(&empty);
+        assert!(!empty.exists(), "empty staging removed");
+        // A non-empty partial and a verified file stay; only the empty part goes.
+        let mixed = tmp.path().join(".b.staging");
+        fs::create_dir_all(&mixed).unwrap();
+        fs::write(mixed.join("decoder.int8.part"), b"").unwrap();
+        fs::write(mixed.join("encoder.int8.part"), b"partial").unwrap();
+        fs::write(mixed.join("vocab.txt"), b"done").unwrap();
+        prune_abandoned_parts(&mixed);
+        assert!(!mixed.join("decoder.int8.part").exists(), "empty part gone");
+        assert!(mixed.join("encoder.int8.part").exists(), "resume kept");
+        assert!(mixed.join("vocab.txt").exists(), "verified file kept");
+        // A missing staging dir is a no-op.
+        prune_abandoned_parts(&tmp.path().join("missing"));
+    }
+
+    #[test]
+    fn cancelled_download_clears_its_empty_staging() {
+        let _env = ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("JISUNO_MODELS_DIR", tmp.path());
+        let model = Model::ParakeetV3Int8;
+        let staging = model.staging_dir().unwrap();
+        // Leftover from an earlier cancelled run: nothing was received.
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("encoder.int8.part"), b"").unwrap();
+        // Cancel is already set, so no request is made: the run fails before
+        // the network and must still leave no empty staging behind.
+        let cancel = AtomicBool::new(true);
+        let result = download_model(
+            &model,
+            &TlsOptions::default(),
+            &cancel,
+            &mut |_: Progress| {},
+        );
+        assert!(result.is_err(), "cancelled run fails");
+        assert!(!staging.exists(), "empty staging removed");
+        assert!(!model.lock_path().unwrap().exists(), "lock released");
         std::env::remove_var("JISUNO_MODELS_DIR");
     }
 

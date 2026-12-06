@@ -56,6 +56,7 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 | `restore_clipboard` | boolean | `true` | Restore the clipboard after a paste. |
 | `sounds` | boolean | `true` | Short tones on start, stop and cancel. |
 | `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. On Linux the HUD is a layer-shell overlay at the top of the focused monitor (see [Linux](linux.md)). |
+| `dictation_cleanup` | boolean | `false` | Turns spoken punctuation ("comma", "full stop", "question mark", "colon", "semicolon", "new line", "new paragraph") into punctuation and line breaks, and removes the filler words "um", "uh", "uhm" and "erm", in dictated text. Off keeps the model's text as it is. The bare word "period" is not converted. See [Dictation](dictation.md). |
 | `login_item` | boolean | `false` | Launch at login. `true` registers Jisuno as a login item (macOS 13 or later), `false` removes it. Also in Settings → General as **Launch at login**. Registers only from the bundled app (`Jisuno.app`), and the app must be signed. A development run logs a note and changes nothing. |
 
 ## keybindings.json

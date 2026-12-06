@@ -46,6 +46,7 @@ in the file and in [Config files](config-files.md), not in the rows.
 | Dictation limit | `dictation_limit_s` | 120 | Seconds. Stepper. The HUD counts down the last 15 s. |
 | Hands-free silence | `hands_free_silence_ms` | 500 | Milliseconds of silence that end a hands-free session. Hold keys ignore this. |
 | Sounds | `sounds` | on | Short tones on start, stop and cancel. |
+| Dictation cleanup | `dictation_cleanup` | off | Spoken punctuation ("comma", "full stop", "new line") and removal of "um" and "uh". See [Dictation](dictation.md). |
 | Launch at login | `login_item` | off | macOS: works only from the installed `Jisuno.app`. Linux: writes an autostart entry. See [Install](install.md) and [Linux](linux.md). |
 
 ## Audio

@@ -11,11 +11,17 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use anyhow::{anyhow, Context};
 use sha2::{Digest, Sha256};
 
 use crate::tls::IO_TIMEOUT;
+
+/// How often a download waiting on the network checks its cancel flag. A
+/// cancel takes effect within about this long, whatever the server is doing.
+const CANCEL_POLL: Duration = Duration::from_millis(200);
 
 /// Progress update for one file inside a larger (possibly multi-file) fetch.
 pub struct Progress {
@@ -40,9 +46,10 @@ pub struct Progress {
 /// * A size/hash mismatch deletes the partial and tries the next source.
 /// * Checks `cancel` before each source and between chunks; a set flag aborts
 ///   with an error and leaves the `.part` file for a later run to resume.
-/// * A stalled connection or socket read fails with a timeout error (see
-///   `tls::IO_TIMEOUT`), which falls through to the next source like any
-///   other failure.
+/// * Socket reads poll every `tls::READ_POLL`, so a set cancel flag is seen
+///   within about one poll even while the server is silent. A stall of
+///   `tls::IO_TIMEOUT` with no data fails with a timeout error, which falls
+///   through to the next source like any other failure.
 ///
 /// The final error names the file and, on a hash mismatch, the expected and
 /// actual digests.
@@ -127,10 +134,9 @@ fn attempt(
     // The response is consumed by `stream`, so the handshake and the body
     // read live in one place.
     if existing > 0 && existing < expected_size {
-        let resume = agent
-            .get(url)
-            .set("Range", &format!("bytes={existing}-"))
-            .call();
+        let Some(resume) = send_get(agent, url, Some(&format!("bytes={existing}-")), cancel) else {
+            return Err(anyhow!("{file}: download cancelled before response"));
+        };
         match resume {
             Ok(resp) if resp.status() == 206 => {
                 let hasher = hash_file(&part)?;
@@ -154,9 +160,49 @@ fn attempt(
     if cancel.load(Ordering::Relaxed) {
         return Err(anyhow!("{file}: download cancelled before request"));
     }
-    let resp = agent.get(url).call().map_err(|e| request_error(e, url))?;
+    let Some(resp) = send_get(agent, url, None, cancel) else {
+        return Err(anyhow!("{file}: download cancelled before response"));
+    };
+    let resp = resp.map_err(|e| request_error(e, url))?;
     let (hasher, written) = stream(resp, &part, file, 0, cancel, Sha256::new(), on_progress)?;
     checked(hasher, written, &part, file, expected_size)
+}
+
+/// GET `url` (optionally with a Range header) and wait for the response
+/// headers. The request runs on its own thread so this loop can see `cancel`
+/// while the server is silent; a silent server still fails after
+/// `tls::IO_TIMEOUT` through the agent's read timeout. Returns `None` when
+/// cancel was set before the headers arrived. The request is never re-sent,
+/// so a slow server still answers the one request it was sent.
+fn send_get(
+    agent: &ureq::Agent,
+    url: &str,
+    range: Option<&str>,
+    cancel: &AtomicBool,
+) -> Option<Result<ureq::Response, ureq::Error>> {
+    let (tx, rx) = mpsc::channel();
+    let agent = agent.clone();
+    let url = url.to_owned();
+    let range = range.map(str::to_owned);
+    std::thread::spawn(move || {
+        let mut req = agent.get(&url);
+        if let Some(range) = &range {
+            req = req.set("Range", range);
+        }
+        // The receiver is gone when the caller was cancelled; nothing to do.
+        let _ = tx.send(req.call());
+    });
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match rx.recv_timeout(CANCEL_POLL) {
+            Ok(result) => return Some(result),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // The request thread ended without a result (it panicked).
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        }
+    }
 }
 
 /// Size-check streamed bytes: a short or over-long body means this source is
@@ -204,24 +250,57 @@ fn stream(
         out.set_len(0)?;
     }
 
+    // A blocked socket read cannot see `cancel`, so the body is read on a
+    // thread and this loop receives chunks with a short timeout. The agent's
+    // read timeout (`IO_TIMEOUT`) still fails a silent connection. An empty
+    // chunk marks the end of the body. Dropping `rx` on return makes the
+    // reader thread's next send fail, so it exits.
+    let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(4);
     let mut reader = resp.into_reader();
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => {
+                    let _ = tx.send(Ok(Vec::new()));
+                    return;
+                }
+                Ok(n) => {
+                    if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            }
+        }
+    });
+
     let mut written = start;
-    let mut buf = [0u8; 64 * 1024];
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(anyhow!("{file}: cancelled after {written} bytes"));
         }
-        let n = match reader.read(&mut buf) {
-            Ok(n) => n,
+        let chunk = match rx.recv_timeout(CANCEL_POLL) {
+            Ok(chunk) => chunk,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(anyhow!("{file}: connection closed early"));
+            }
+        };
+        let data = match chunk {
+            Ok(data) => data,
             Err(e) if is_timeout(&e) => return Err(stalled()),
             Err(e) => return Err(e.into()),
         };
-        if n == 0 {
+        if data.is_empty() {
             break;
         }
-        hasher.update(&buf[..n]);
-        out.write_all(&buf[..n])?;
-        written += n as u64;
+        hasher.update(&data);
+        out.write_all(&data)?;
+        written += data.len() as u64;
         emit(file, written, total.map(|t| t + start), on_progress);
     }
     drop(out);
@@ -351,7 +430,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// Deterministic pseudo-random blob.
     fn blob(len: usize, seed: u8) -> Vec<u8> {
@@ -760,6 +839,116 @@ mod tests {
         assert!(msg.contains("cancelled"), "{msg}");
         assert!(!msg.contains("request failed"), "{msg}");
         assert!(!dest.exists() && !part_path(&dest).exists());
+    }
+
+    /// One-shot localhost server for `/file`: waits `before_headers`, sends
+    /// the first `split` body bytes, waits `mid_body`, then sends the rest.
+    /// Serves 200 with a Content-Length.
+    fn spawn_slow_server(
+        body: Vec<u8>,
+        split: usize,
+        before_headers: Duration,
+        mid_body: Duration,
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind slow server");
+        let addr = listener.local_addr().expect("slow server addr");
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(clone) = stream.try_clone() else {
+                return;
+            };
+            let mut reader = BufReader::new(clone);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) if line == "\r\n" || line == "\n" => break,
+                    Ok(_) => {}
+                }
+            }
+            std::thread::sleep(before_headers);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body[..split]);
+            let _ = stream.flush();
+            std::thread::sleep(mid_body);
+            let _ = stream.write_all(&body[split..]);
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn slow_server_is_not_a_stall() {
+        // Polls time out several times in the header wait and mid-body, but
+        // each stretch is well under the stall window, so the download
+        // completes and verifies.
+        let _proxy = ProxyGuard::hold();
+        let data = blob(300_000, 41);
+        let base = spawn_slow_server(
+            data.clone(),
+            100_000,
+            Duration::from_millis(400),
+            Duration::from_millis(600),
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.onnx");
+        let cancel = AtomicBool::new(false);
+        download_file(
+            &agent(),
+            &[("test", &format!("{base}/file"))],
+            &dest,
+            &digest(&data),
+            data.len() as u64,
+            &cancel,
+            &mut no_progress,
+        )
+        .expect("slow download completes");
+        assert_eq!(fs::read(&dest).expect("read dest"), data);
+    }
+
+    #[test]
+    fn cancel_interrupts_a_blocked_read() {
+        // The server goes silent for 3 s after the first chunk. A timer sets
+        // cancel while the download is parked in that read. The download must
+        // return within about one poll, not wait out the silence.
+        let _proxy = ProxyGuard::hold();
+        let data = blob(500_000, 43);
+        let base = spawn_slow_server(
+            data.clone(),
+            1_000,
+            Duration::from_millis(0),
+            Duration::from_secs(3),
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dest = dir.path().join("model.onnx");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let timer_cancel = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            timer_cancel.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let err = download_file(
+            &agent(),
+            &[("test", &format!("{base}/file"))],
+            &dest,
+            &digest(&data),
+            data.len() as u64,
+            &cancel,
+            &mut no_progress,
+        )
+        .expect_err("must cancel");
+        let elapsed = started.elapsed();
+        assert!(format!("{err:#}").contains("cancelled"), "{err:#}");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "cancel took {elapsed:?}, expected about one poll"
+        );
     }
 
     #[test]

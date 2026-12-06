@@ -177,6 +177,9 @@ pub struct WelcomeModel {
     pub model_present: bool,
     /// A download in progress, if any.
     pub download: Option<DownloadProgress>,
+    /// Short reason the last download failed (`Download failed: …`), shown
+    /// while no download runs and the model is not installed.
+    pub download_failed: Option<String>,
 }
 
 impl WelcomeModel {
@@ -214,6 +217,11 @@ impl WelcomeModel {
             (None, download.line())
         } else if self.model_present {
             (Some("ok"), "Downloaded".into())
+        } else if let Some(reason) = &self.download_failed {
+            (
+                Some("caution"),
+                format!("Download failed: {reason}. Press Download to try again."),
+            )
         } else {
             (
                 None,
@@ -232,6 +240,7 @@ impl WelcomeModel {
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
             model_present: false,
+            download_failed: None,
             download: None,
         }
     }
@@ -245,6 +254,7 @@ impl WelcomeModel {
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
             model_present: false,
+            download_failed: None,
             download: Some(DownloadProgress {
                 percent: 42,
                 downloaded_mb: 273,
@@ -272,6 +282,7 @@ impl WelcomeModel {
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
             model_present: false,
+            download_failed: None,
             download: None,
         }
     }
@@ -296,6 +307,7 @@ impl WelcomeModel {
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
             model_present: false,
+            download_failed: None,
             download: None,
         }
     }
@@ -320,6 +332,7 @@ impl WelcomeModel {
             files_written: true,
             config_path: "~/.config/jisuno/".into(),
             model_present: false,
+            download_failed: None,
             download: Some(DownloadProgress {
                 percent: 42,
                 downloaded_mb: 273,
@@ -401,6 +414,24 @@ mod tests {
             downloading.model_line().1,
             "Downloading 42% · 273 of 650 MB"
         );
+        let mut failed = WelcomeModel::sample();
+        failed.download_failed = Some("could not reach the download server".into());
+        assert_eq!(
+            failed.model_line(),
+            (
+                Some("caution"),
+                "Download failed: could not reach the download server. Press Download to try again."
+                    .into()
+            )
+        );
+        // A running download wins over an earlier failure; the installed
+        // model wins over both.
+        failed.download = Some(DownloadProgress {
+            percent: 10,
+            downloaded_mb: 65,
+            total_mb: MODEL_TOTAL_MB,
+        });
+        assert_eq!(failed.model_line().1, "Downloading 10% · 65 of 650 MB");
         let mut done = WelcomeModel::sample();
         done.model_present = true;
         assert_eq!(done.model_line(), (Some("ok"), "Downloaded".into()));
