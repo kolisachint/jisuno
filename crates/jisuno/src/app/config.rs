@@ -341,6 +341,7 @@ impl AppState {
             let new_model = model_ref(&fresh);
             if new_model != self.model_name {
                 self.model_name.clone_from(&new_model);
+                self.clear_fallback("model changed in settings");
                 match model_switch_action(&self.model_state, !self.can_unload()) {
                     ModelSwitch::Now => self.switch_model(cx, "model switch"),
                     ModelSwitch::Defer => {
@@ -579,10 +580,14 @@ impl AppState {
             return;
         }
         self.last_secure_poll = Instant::now();
+        // macOS: a running tap means keys arrive, whatever the Input
+        // Monitoring check says (it can lag a grant until relaunch, or stay
+        // "denied" for a grant made to an earlier build).
+        let keys_live = !cfg!(target_os = "linux") && self.tap.is_some() && !tap_is_down();
         self.perm_granted = [
             self.mic_satisfied || permissions::microphone() == PermissionState::Granted,
             permissions::accessibility() == PermissionState::Granted,
-            input_monitoring_polled() == PermissionState::Granted && !tap_is_down(),
+            keys_live || (input_monitoring_polled() == PermissionState::Granted && !tap_is_down()),
         ];
         self.model_present = self.model_files_present();
         let on = secure_input::is_secure_input_enabled();
@@ -674,16 +679,20 @@ impl AppState {
                 down.next_try = now + TAP_RETRY;
             }
         });
-        if permissions::input_monitoring() != PermissionState::Granted {
-            return;
-        }
+        // Try the tap itself rather than trusting the check: the check can
+        // still say "denied" after the user granted access in Settings, and
+        // the tap starting is the real answer.
         match self.start_tap() {
             Ok(()) => {
                 clear_tap_down();
                 self.perm_granted[2] = true;
                 self.log("event tap started");
             }
-            Err(e) => self.log(&format!("event tap retry failed: {e:#}")),
+            // Quiet while access is plainly missing: this runs every 2 s.
+            Err(e) if permissions::input_monitoring() == PermissionState::Granted => {
+                self.log(&format!("event tap retry failed: {e:#}"));
+            }
+            Err(_) => {}
         }
     }
 

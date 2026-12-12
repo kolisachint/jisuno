@@ -115,7 +115,9 @@ pub fn hud_origin(
         Hud::Off => None,
         // Hangs from the bottom of the notch, or of the menu bar on a Mac
         // without one (`menu_bar_h` covers both).
-        Hud::Notch => Some((
+        // `caret` falls back here when the app reports no caret
+        // ([`caret_placement`] places it when one is known).
+        Hud::Notch | Hud::Caret => Some((
             ((screen.width - hud_size.width) / 2.0).max(0.0),
             screen.menu_bar_h.max(0.0),
         )),
@@ -128,6 +130,84 @@ pub fn hud_origin(
         }
     }
 }
+
+/// Gap between the caret's line and the HUD's pill.
+pub const CARET_GAP: f64 = 14.0;
+
+/// Margin kept between the HUD window and a display's edges.
+pub const SCREEN_MARGIN: f64 = 8.0;
+
+/// A display's full rectangle in GPUI global points, with the strip at its
+/// top (menu bar, notch) that the HUD must not cover.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Display {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub top_reserved: f64,
+}
+
+impl Display {
+    /// Whether the global point `(x, y)` is on this display.
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// Where the caret HUD goes: the window origin, and whether it sits above
+/// the caret's line (the pill then hugs the window's bottom edge, nearest
+/// the line).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaretPlacement {
+    pub origin: (f64, f64),
+    pub above: bool,
+}
+
+/// Place the HUD beside the caret so it never covers the line being typed:
+/// below the line when the window fits there, else above it, else on the
+/// side with more room. Horizontally centred on the caret and kept inside
+/// `display` (and below its top strip).
+pub fn caret_placement(
+    caret: crate::caret::Rect,
+    display: Display,
+    hud_size: HudSize,
+) -> CaretPlacement {
+    let top = display.y + display.top_reserved.max(0.0);
+    let bottom = display.y + display.height - SCREEN_MARGIN;
+    let line_top = caret.y;
+    let line_bottom = caret.y + caret.height;
+    let room_below = bottom - (line_bottom + CARET_GAP);
+    let room_above = (line_top - CARET_GAP) - top;
+    let above = room_below < hud_size.height && room_above > room_below;
+    let y = if above {
+        line_top - CARET_GAP - hud_size.height
+    } else {
+        line_bottom + CARET_GAP
+    };
+    let y = y.clamp(top, (bottom - hud_size.height).max(top));
+    let left = display.x + SCREEN_MARGIN;
+    let right = display.x + display.width - SCREEN_MARGIN;
+    let x = (caret.x - hud_size.width / 2.0).clamp(left, (right - hud_size.width).max(left));
+    CaretPlacement {
+        origin: (x, y),
+        above,
+    }
+}
+
+/// Width of the HUD's transcript column for a display `display_width`
+/// points wide: half the display, between [`HUD_TEXT_MIN`] and
+/// [`HUD_TEXT_MAX`], so a large display shows more words per line.
+pub fn hud_text_width(display_width: f64) -> f64 {
+    (display_width * 0.5)
+        .clamp(HUD_TEXT_MIN, HUD_TEXT_MAX)
+        .round()
+}
+
+/// Narrowest transcript column (small displays).
+pub const HUD_TEXT_MIN: f64 = 420.0;
+/// Widest transcript column (large displays).
+pub const HUD_TEXT_MAX: f64 = 960.0;
 
 /// The mouse pointer in GPUI global points (`None` when it cannot be read).
 /// Converts the AppKit bottom-left global position into the top-left space
@@ -252,6 +332,90 @@ mod tests {
             None
         );
         assert_eq!(hud_origin(Hud::Cursor, screen(), size(), None), None);
+    }
+
+    fn display() -> Display {
+        Display {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 982.0,
+            top_reserved: 38.0,
+        }
+    }
+
+    fn caret(x: f64, y: f64) -> crate::caret::Rect {
+        crate::caret::Rect {
+            x,
+            y,
+            width: 0.0,
+            height: 18.0,
+        }
+    }
+
+    fn big() -> HudSize {
+        HudSize {
+            width: 836.0,
+            height: 320.0,
+        }
+    }
+
+    #[test]
+    fn caret_hud_sits_below_the_line_when_it_fits() {
+        let placed = caret_placement(caret(700.0, 200.0), display(), big());
+        assert!(!placed.above);
+        assert_eq!(placed.origin, (700.0 - 418.0, 200.0 + 18.0 + CARET_GAP));
+    }
+
+    #[test]
+    fn caret_hud_goes_above_the_line_near_the_bottom() {
+        let placed = caret_placement(caret(700.0, 800.0), display(), big());
+        assert!(placed.above);
+        // The window's bottom edge stops a gap above the caret's line.
+        assert_eq!(placed.origin.1 + 320.0, 800.0 - CARET_GAP);
+    }
+
+    #[test]
+    fn caret_hud_never_covers_the_line() {
+        for y in [40.0, 120.0, 330.0, 480.0, 640.0, 900.0, 960.0] {
+            let placed = caret_placement(caret(700.0, y), display(), big());
+            let (top, bottom) = (placed.origin.1, placed.origin.1 + 320.0);
+            let overlaps = top < y + 18.0 && bottom > y;
+            assert!(!overlaps, "caret at {y}: hud {top}..{bottom}");
+        }
+    }
+
+    #[test]
+    fn caret_hud_stays_on_the_caret_display() {
+        let right = Display {
+            x: 1512.0,
+            y: -200.0,
+            width: 1920.0,
+            height: 1080.0,
+            top_reserved: 25.0,
+        };
+        let edge = caret_placement(caret(3420.0, 100.0), right, big());
+        assert_eq!(edge.origin.0, 1512.0 + 1920.0 - SCREEN_MARGIN - 836.0);
+        let start = caret_placement(caret(1515.0, -150.0), right, big());
+        assert_eq!(start.origin.0, 1512.0 + SCREEN_MARGIN);
+        assert!(right.contains(1600.0, 0.0));
+        assert!(!display().contains(1600.0, 0.0));
+    }
+
+    #[test]
+    fn caret_hud_clears_the_menu_bar() {
+        // A caret just under the menu bar on a short display: above has no
+        // room, so the HUD goes below and never under the top strip.
+        let placed = caret_placement(caret(700.0, 45.0), display(), big());
+        assert!(!placed.above);
+        assert!(placed.origin.1 >= 38.0);
+    }
+
+    #[test]
+    fn transcript_width_follows_the_display() {
+        assert_eq!(hud_text_width(1512.0), 756.0);
+        assert_eq!(hud_text_width(800.0), HUD_TEXT_MIN);
+        assert_eq!(hud_text_width(3840.0), HUD_TEXT_MAX);
     }
 
     #[test]

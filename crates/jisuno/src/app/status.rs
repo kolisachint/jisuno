@@ -73,7 +73,12 @@ impl AppState {
             ModelState::Failed => "Load failed".to_string(),
         };
         // The model name first: `Nemotron streaming · 560 ms · Warm · …`.
-        let line = format!("{} · {state_line}", short_model_label(&self.model_name));
+        let label = short_model_label(self.active_model());
+        let line = if self.fallback_model.is_some() {
+            format!("{label} (fallback) · {state_line}")
+        } else {
+            format!("{label} · {state_line}")
+        };
         if line != self.model_line {
             self.model_line = line.clone();
             self.status.set_model_line(&line);
@@ -101,8 +106,8 @@ impl AppState {
     pub(crate) fn refresh_socket_snapshot(&mut self) {
         let state = state_name(&self.model_state).to_string();
         let busy = !self.can_unload();
-        let model = model_id_part(&self.model_name);
-        let latency_ms = latency_of(&self.model_name);
+        let model = model_id_part(self.active_model());
+        let latency_ms = latency_of(self.active_model());
         if let Ok(mut snapshot) = self.socket_snapshot.lock() {
             if snapshot.state != state
                 || snapshot.model != model

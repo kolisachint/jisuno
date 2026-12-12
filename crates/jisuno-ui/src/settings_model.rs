@@ -71,12 +71,14 @@ pub struct GeneralModel {
     pub dictation_limit_s: u32,
     pub hands_free_silence_ms: u32,
     pub login_item: bool,
+    /// Entries in the personal dictionary (`dictionary`).
+    pub dictionary_words: usize,
 }
 
 impl Default for GeneralModel {
     fn default() -> Self {
         Self {
-            hud: "notch".into(),
+            hud: "caret".into(),
             sounds: true,
             partials: true,
             hud_confidence: true,
@@ -86,6 +88,7 @@ impl Default for GeneralModel {
             dictation_limit_s: 120,
             hands_free_silence_ms: 500,
             login_item: false,
+            dictionary_words: 0,
         }
     }
 }
@@ -1020,6 +1023,9 @@ pub struct SettingsModel {
     pub hyprland_source_detail: String,
     /// Linux: the Omarchy lua layout is in use (binds live in `shortcuts.lua`).
     pub hyprland_omarchy: bool,
+    /// Window zoom (1.0 = 100 %). The host scales the window's rem size by
+    /// it, and every Settings length is in rems, so the whole view scales.
+    pub zoom: f32,
 }
 
 impl SettingsModel {
@@ -1153,6 +1159,7 @@ impl SettingsModel {
             hyprland_source_detail: "Add this line to hyprland.conf. Jisuno does not edit it."
                 .into(),
             hyprland_omarchy: false,
+            zoom: 1.0,
         }
     }
 
@@ -1225,6 +1232,9 @@ pub enum SettingsIntent {
     /// `Set to default` for one command (conflicts handled as in Replace).
     ResetBinding(Command),
     OpenFile(&'static str),
+    /// Open settings.json to edit the personal dictionary, adding an empty
+    /// `dictionary` first when the file has none.
+    EditDictionary,
     /// Copy the Files row error.
     CopyError(&'static str),
     DownloadModel(&'static str),
@@ -1242,11 +1252,79 @@ pub enum SettingsIntent {
     /// Run `jisuno-bench` on the reference Mac.
     RunBench,
     SelectPane(Pane),
+    /// Zoom the Settings window in, out, or back to 100 % (the sidebar
+    /// stepper and Cmd/Ctrl with `+`, `-`, `0`).
+    Zoom(ZoomChange),
+}
+
+/// One zoom step for [`SettingsIntent::Zoom`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomChange {
+    In,
+    Out,
+    Reset,
+}
+
+/// Apply a zoom step: 10 % steps between 70 % and 200 %; Reset is 100 %.
+pub fn apply_zoom(zoom: f32, change: ZoomChange) -> f32 {
+    use crate::tokens::{clamp_zoom, ZOOM_STEP};
+    match change {
+        ZoomChange::In => clamp_zoom(zoom + ZOOM_STEP),
+        ZoomChange::Out => clamp_zoom(zoom - ZOOM_STEP),
+        ZoomChange::Reset => 1.0,
+    }
+}
+
+/// The zoom as a whole percentage for the sidebar stepper (`110%`).
+pub fn zoom_label(zoom: f32) -> String {
+    format!("{}%", (zoom * 100.0).round() as i32)
+}
+
+/// Which zoom step a key press asks for: Cmd (macOS) or Ctrl (Linux)
+/// with `=`/`+`, `-`, or `0`. `None` for anything else.
+pub fn zoom_change_for_key(key: &str, command_held: bool) -> Option<ZoomChange> {
+    if !command_held {
+        return None;
+    }
+    match key {
+        "=" | "+" => Some(ZoomChange::In),
+        "-" | "_" => Some(ZoomChange::Out),
+        "0" => Some(ZoomChange::Reset),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_steps_stay_in_bounds() {
+        assert!((apply_zoom(1.0, ZoomChange::In) - 1.1).abs() < 1e-4);
+        assert!((apply_zoom(1.0, ZoomChange::Out) - 0.9).abs() < 1e-4);
+        assert!((apply_zoom(1.7, ZoomChange::Reset) - 1.0).abs() < 1e-4);
+        let mut zoom = 1.0;
+        for _ in 0..30 {
+            zoom = apply_zoom(zoom, ZoomChange::In);
+        }
+        assert!((zoom - 2.0).abs() < 1e-4);
+        for _ in 0..30 {
+            zoom = apply_zoom(zoom, ZoomChange::Out);
+        }
+        assert!((zoom - 0.7).abs() < 1e-4);
+        assert_eq!(zoom_label(1.1), "110%");
+        assert_eq!(zoom_label(0.7), "70%");
+    }
+
+    #[test]
+    fn zoom_keys_need_the_command_modifier() {
+        assert_eq!(zoom_change_for_key("=", true), Some(ZoomChange::In));
+        assert_eq!(zoom_change_for_key("+", true), Some(ZoomChange::In));
+        assert_eq!(zoom_change_for_key("-", true), Some(ZoomChange::Out));
+        assert_eq!(zoom_change_for_key("0", true), Some(ZoomChange::Reset));
+        assert_eq!(zoom_change_for_key("=", false), None);
+        assert_eq!(zoom_change_for_key("a", true), None);
+    }
 
     #[test]
     fn panes_come_in_sidebar_order() {

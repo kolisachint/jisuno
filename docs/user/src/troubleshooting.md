@@ -14,6 +14,11 @@ holds it when **Secure Keyboard Entry** is on. Jisuno resumes by itself.
 tap, usually after you saved `keybindings.json` without Input Monitoring. Grant Input Monitoring in
 System Settings → Privacy & Security, then open Jisuno again. See [Permissions](permissions.md).
 
+**Input Monitoring still shows `Not allowed` after you switched it on.** Jisuno retries its key tap every
+2 seconds and shows the permission as allowed once the tap runs. If it does not, macOS is holding the
+switch for an older copy of Jisuno (common after an update or a rebuild): remove Jisuno from the Input
+Monitoring list with the minus button, add it again, and open Jisuno again.
+
 **Jisuno exits when it opens** with `grant Input Monitoring, then relaunch` in the log. The event tap
 could not start. Grant Input Monitoring, then open Jisuno again.
 

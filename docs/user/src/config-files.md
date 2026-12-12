@@ -42,7 +42,7 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 | Key | Type | Default | Values and meaning |
 |---|---|---|---|
 | `$schema` | string | none | Path to the local schema. Keep it. |
-| `model` | string | `parakeet-tdt-0.6b-v3-int8` | `parakeet-tdt-0.6b-v3-int8` (multilingual) or `parakeet-tdt-0.6b-v2-int8` (English only). See [Models](models.md). |
+| `model` | string | `nemotron-speech-streaming-en-0.6b-int8` | `nemotron-speech-streaming-en-0.6b-int8` (English, streaming), `parakeet-tdt-0.6b-v3-int8` (multilingual, also the fallback) or `parakeet-tdt-0.6b-v2-int8` (English only). See [Models](models.md). |
 | `model_latency_ms` | integer or null | `null` | Streaming latency for `nemotron-speech-streaming-en-0.6b-int8`: `80`, `160`, `560` or `1120` ms. Lower shows words sooner; higher is more accurate. `null` uses the model default (560). Ignored by Parakeet. Changing it restarts the model in the running app. |
 | `model_load` | enum | `on_demand` | `on_demand` loads when you start speaking. `at_login` loads at login. |
 | `unload_after_idle_min` | integer, 0 or more | `10` | Minutes without use before the model unloads. `0` means never. |
@@ -55,8 +55,9 @@ only. A `settings.json` that still has `language` is rejected. Delete the key.
 | `insert_type_apps` | array of bundle IDs | `[]` | Apps that always get typed text instead of paste. |
 | `restore_clipboard` | boolean | `true` | Restore the clipboard after a paste. |
 | `sounds` | boolean | `true` | Short tones on start, stop and cancel. |
-| `hud` | enum | `notch` | Where the HUD appears: `notch`, `cursor` or `off`. On Linux the HUD is a layer-shell overlay at the top of the focused monitor (see [Linux](linux.md)). |
+| `hud` | enum | `caret` | Where the HUD appears: `caret` (beside the text cursor, falling back to `notch` when the app does not report one), `notch`, `cursor` (the mouse pointer) or `off`. On Linux the HUD is a layer-shell overlay at the top of the focused monitor, and `caret` behaves as `notch` (see [Linux](linux.md)). |
 | `dictation_cleanup` | boolean | `false` | Turns spoken punctuation ("comma", "full stop", "question mark", "colon", "semicolon", "new line", "new paragraph") into punctuation and line breaks, and removes the filler words "um", "uh", "uhm" and "erm", in dictated text. Off keeps the model's text as it is. The bare word "period" is not converted. See [Dictation](dictation.md). |
+| `dictionary` | object | `{}` | Personal dictionary: keys are what the model writes for a word it gets wrong (whole words, any case), values are how to write it, for example `{"jisu no": "Jisuno"}`. Applied to dictated text before it is inserted. An empty key or value is an error. See [Dictation](dictation.md#personal-dictionary). |
 | `login_item` | boolean | `false` | Launch at login. `true` registers Jisuno as a login item (macOS 13 or later), `false` removes it. Also in Settings → General as **Launch at login**. Registers only from the bundled app (`Jisuno.app`), and the app must be signed. A development run logs a note and changes nothing. |
 
 ## keybindings.json

@@ -80,7 +80,8 @@ pub fn try_it_line(platform: Platform) -> String {
     format!("{TRY_IT_LEAD} {} {TRY_IT_TAIL}", try_it_key(platform))
 }
 
-/// The speech-model download: Parakeet TDT 0.6B v3, int8, about 650 MB (§6).
+/// The speech-model download progress (§6). The host fills `total_mb` from
+/// the selected model's pinned sizes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadProgress {
     pub percent: u32,
@@ -98,7 +99,7 @@ impl DownloadProgress {
     }
 }
 
-/// The total download size in MB (§6).
+/// The Parakeet v3 download size in MB (§6); samples and unknown models.
 pub const MODEL_TOTAL_MB: u32 = 650;
 
 /// Welcome window height on macOS (three permission rows).

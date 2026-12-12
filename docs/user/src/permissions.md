@@ -44,6 +44,11 @@ Jisuno reads the keyboard through an event tap. Without Input Monitoring the tap
   restarted, for example after you save `keybindings.json` while the permission is off, the HUD shows
   `Keys paused: Input Monitoring is off · using last good config`. Grant the permission and open Jisuno
   again.
+- **After you grant it.** Jisuno retries the key tap every few seconds and counts Input Monitoring as
+  allowed as soon as the tap runs, so the row turns to allowed and the error clears without a relaunch.
+  If it still shows `Not allowed` after you switched Jisuno on, the entry in System Settings belongs to an
+  older copy of the app: remove Jisuno from the Input Monitoring list with the minus button, add it again
+  (or switch it on when Jisuno asks), and open Jisuno again.
 
 ## Changing a permission later
 

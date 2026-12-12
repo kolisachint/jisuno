@@ -9,14 +9,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, rgb, rgba, App, Div, FontWeight, Rgba,
+    div, linear_color_stop, linear_gradient, prelude::*, rgb, rgba, App, Div, FontWeight, Rgba,
     Window,
 };
 
 use crate::tokens::{
-    mono_font, ui_font, Theme, BADGE_H, BODY, CAPTION, CARD_RADIUS, CARD_ROW_MIN_H, CARD_ROW_PAD_X,
-    CARD_ROW_PAD_Y, CONTROL_MIN_H, HUD_TOKENS, LABEL, MICRO, MONO, RADIUS_CONTROL, TOGGLE_H,
-    TOGGLE_W,
+    mono_font, u, ui_font, Theme, BADGE_H, BODY, CAPTION, CARD_RADIUS, CARD_ROW_MIN_H,
+    CARD_ROW_PAD_X, CARD_ROW_PAD_Y, CONTROL_MIN_H, HUD_TOKENS, LABEL, MICRO, MONO, RADIUS_CONTROL,
+    TOGGLE_H, TOGGLE_W,
 };
 
 /// A click handler for a control. Views build these from their emit callback.
@@ -83,7 +83,7 @@ fn on_tap(tap: Tap) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + '
 /// Body text (BODY, hud-style text colour).
 pub fn body(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .text_size(px(BODY.size))
+        .text_size(u(BODY.size))
         .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(text.into())
@@ -92,7 +92,7 @@ pub fn body(text: impl Into<String>, theme: &Theme) -> Div {
 /// Semibold label (LABEL weight) for titles inside rows and cards.
 pub fn label(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .text_size(px(BODY.size))
+        .text_size(u(BODY.size))
         .font_weight(FontWeight::SEMIBOLD)
         .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
@@ -102,7 +102,7 @@ pub fn label(text: impl Into<String>, theme: &Theme) -> Div {
 /// Secondary text (CAPTION, soft colour).
 pub fn caption(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .text_size(px(CAPTION.size))
+        .text_size(u(CAPTION.size))
         .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text.into())
@@ -111,7 +111,7 @@ pub fn caption(text: impl Into<String>, theme: &Theme) -> Div {
 /// Monospace text for values, paths and commands.
 pub fn mono(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .text_size(px(MONO.size))
+        .text_size(u(MONO.size))
         .font_family(mono_font())
         .text_color(rgb(theme.palette.text))
         .child(text.into())
@@ -120,7 +120,7 @@ pub fn mono(text: impl Into<String>, theme: &Theme) -> Div {
 /// Small uppercase group label above a card (MICRO, soft).
 pub fn group_label(text: &str, theme: &Theme) -> Div {
     div()
-        .text_size(px(MICRO.size))
+        .text_size(u(MICRO.size))
         .font_weight(FontWeight::MEDIUM)
         .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
@@ -129,7 +129,7 @@ pub fn group_label(text: &str, theme: &Theme) -> Div {
 
 /// A 1 px hairline in the border colour.
 pub fn hairline(theme: &Theme) -> Div {
-    div().h(px(1.0)).w_full().bg(rgb(theme.palette.border))
+    div().h(u(1.0)).w_full().bg(rgb(theme.palette.border))
 }
 
 /// A section: group label, then the card. `rows` are the card's rows.
@@ -137,7 +137,7 @@ pub fn section(title: &str, rows: Vec<Div>, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(u(6.0))
         .child(group_label(title, theme))
         .child(card(rows, theme))
 }
@@ -148,7 +148,7 @@ pub fn card(rows: Vec<Div>, theme: &Theme) -> Div {
         .flex()
         .flex_col()
         .w_full()
-        .rounded(px(CARD_RADIUS))
+        .rounded(u(CARD_RADIUS))
         .bg(rgb(theme.palette.panel))
         .border_1()
         .border_color(rgb(theme.palette.border))
@@ -169,17 +169,17 @@ pub fn card_row(title: &str, description: Option<&str>, control: Div, theme: &Th
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(16.0))
-        .min_h(px(CARD_ROW_MIN_H))
-        .px(px(CARD_ROW_PAD_X))
-        .py(px(CARD_ROW_PAD_Y))
+        .gap(u(16.0))
+        .min_h(u(CARD_ROW_MIN_H))
+        .px(u(CARD_ROW_PAD_X))
+        .py(u(CARD_ROW_PAD_Y))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(px(0.0))
-                .gap(px(2.0))
+                .min_w(u(0.0))
+                .gap(u(2.0))
                 .child(body(title.to_string(), theme))
                 .children(description.map(|text| caption(text.to_string(), theme))),
         )
@@ -198,9 +198,9 @@ pub fn tappable_row(theme: &Theme, tap: Option<Tap>, child: Div) -> Div {
     let mut row = div()
         .flex()
         .items_center()
-        .min_h(px(CARD_ROW_MIN_H))
-        .px(px(CARD_ROW_PAD_X))
-        .py(px(CARD_ROW_PAD_Y));
+        .min_h(u(CARD_ROW_MIN_H))
+        .px(u(CARD_ROW_PAD_X))
+        .py(u(CARD_ROW_PAD_Y));
     if let Some(tap) = tap {
         let hover = tinted(theme.palette.text, 0.05);
         row = row
@@ -214,8 +214,8 @@ pub fn tappable_row(theme: &Theme, tap: Option<Tap>, child: Div) -> Div {
 /// A status dot (8 pt) in a tone.
 pub fn status_dot(tone: Tone, theme: &Theme) -> Div {
     div()
-        .w(px(8.0))
-        .h(px(8.0))
+        .w(u(8.0))
+        .h(u(8.0))
         .flex_shrink_0()
         .rounded_full()
         .bg(rgb(tone_color(theme, tone)))
@@ -225,14 +225,14 @@ pub fn status_dot(tone: Tone, theme: &Theme) -> Div {
 pub fn badge(text: impl Into<String>, tone: Tone, theme: &Theme) -> Div {
     let color = tone_color(theme, tone);
     div()
-        .h(px(BADGE_H))
-        .px(px(8.0))
+        .h(u(BADGE_H))
+        .px(u(8.0))
         .flex()
         .items_center()
         .flex_shrink_0()
         .rounded_full()
         .bg(tinted(color, 0.16))
-        .text_size(px(11.0))
+        .text_size(u(11.0))
         .font_weight(FontWeight::MEDIUM)
         .font_family(ui_font())
         .text_color(rgb(color))
@@ -242,8 +242,8 @@ pub fn badge(text: impl Into<String>, tone: Tone, theme: &Theme) -> Div {
 /// A neutral pill (model traits such as `Streaming`): chip fill, soft text.
 pub fn tag(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .h(px(BADGE_H))
-        .px(px(7.0))
+        .h(u(BADGE_H))
+        .px(u(7.0))
         .flex()
         .items_center()
         .flex_shrink_0()
@@ -251,7 +251,7 @@ pub fn tag(text: impl Into<String>, theme: &Theme) -> Div {
         .border_1()
         .border_color(rgb(theme.palette.chip_line))
         .bg(rgb(theme.palette.chip))
-        .text_size(px(11.0))
+        .text_size(u(11.0))
         .font_family(ui_font())
         .text_color(rgb(theme.palette.soft))
         .child(text.into())
@@ -260,15 +260,15 @@ pub fn tag(text: impl Into<String>, theme: &Theme) -> Div {
 /// A key cap (`⌃⌥,`): chip fill, chip line, radius 4, mono.
 pub fn key_cap(text: impl Into<String>, theme: &Theme) -> Div {
     div()
-        .min_h(px(18.0))
-        .px(px(6.0))
+        .min_h(u(18.0))
+        .px(u(6.0))
         .flex()
         .items_center()
-        .rounded(px(4.0))
+        .rounded(u(4.0))
         .border_1()
         .border_color(rgb(theme.palette.chip_line))
         .bg(rgb(theme.palette.chip))
-        .text_size(px(11.0))
+        .text_size(u(11.0))
         .font_family(mono_font())
         .text_color(rgb(theme.palette.text))
         .child(text.into())
@@ -278,12 +278,12 @@ pub fn key_cap(text: impl Into<String>, theme: &Theme) -> Div {
 pub fn toggle(on: bool, theme: &Theme, tap: Option<Tap>) -> Div {
     let knob = 16.0;
     let mut track = div()
-        .w(px(TOGGLE_W))
-        .h(px(TOGGLE_H))
+        .w(u(TOGGLE_W))
+        .h(u(TOGGLE_H))
         .flex()
         .items_center()
         .flex_shrink_0()
-        .p(px((TOGGLE_H - knob) / 2.0))
+        .p(u((TOGGLE_H - knob) / 2.0))
         .rounded_full()
         .bg(rgb(if on {
             theme.dictate_fill
@@ -295,13 +295,7 @@ pub fn toggle(on: bool, theme: &Theme, tap: Option<Tap>) -> Div {
     } else {
         track.justify_start()
     };
-    track = track.child(
-        div()
-            .w(px(knob))
-            .h(px(knob))
-            .rounded_full()
-            .bg(rgb(0xffffff)),
-    );
+    track = track.child(div().w(u(knob)).h(u(knob)).rounded_full().bg(rgb(0xffffff)));
     if let Some(tap) = tap {
         track = track
             .cursor_pointer()
@@ -318,20 +312,20 @@ pub fn segmented(segments: Vec<Segment>, theme: &Theme) -> Div {
         .flex_row()
         .flex_shrink_0()
         .items_center()
-        .gap(px(2.0))
-        .p(px(2.0))
-        .rounded(px(RADIUS_CONTROL + 2.0))
+        .gap(u(2.0))
+        .p(u(2.0))
+        .rounded(u(RADIUS_CONTROL + 2.0))
         .bg(rgb(theme.palette.chip))
         .border_1()
         .border_color(rgb(theme.palette.chip_line));
     for segment in segments {
         let mut item = div()
-            .min_h(px(CONTROL_MIN_H - 6.0))
-            .px(px(10.0))
+            .min_h(u(CONTROL_MIN_H - 6.0))
+            .px(u(10.0))
             .flex()
             .items_center()
-            .rounded(px(RADIUS_CONTROL))
-            .text_size(px(BODY.size))
+            .rounded(u(RADIUS_CONTROL))
+            .text_size(u(BODY.size))
             .font_family(ui_font());
         if segment.selected {
             item = item
@@ -359,21 +353,21 @@ pub fn stepper(value: impl Into<String>, theme: &Theme, dec: Option<Tap>, inc: O
         .flex()
         .items_center()
         .flex_shrink_0()
-        .rounded(px(RADIUS_CONTROL))
+        .rounded(u(RADIUS_CONTROL))
         .border_1()
         .border_color(rgb(theme.palette.chip_line))
         .overflow_hidden()
         .child(step_button("−", theme, dec))
         .child(
             div()
-                .min_w(px(64.0))
-                .h(px(CONTROL_MIN_H))
-                .px(px(8.0))
+                .min_w(u(64.0))
+                .h(u(CONTROL_MIN_H))
+                .px(u(8.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(rgb(theme.palette.bg))
-                .text_size(px(MONO.size))
+                .text_size(u(MONO.size))
                 .font_family(mono_font())
                 .text_color(rgb(theme.palette.text))
                 .child(value.into()),
@@ -384,13 +378,13 @@ pub fn stepper(value: impl Into<String>, theme: &Theme, dec: Option<Tap>, inc: O
 fn step_button(glyph: &str, theme: &Theme, tap: Option<Tap>) -> Div {
     let enabled = tap.is_some();
     let mut button = div()
-        .w(px(CONTROL_MIN_H))
-        .h(px(CONTROL_MIN_H))
+        .w(u(CONTROL_MIN_H))
+        .h(u(CONTROL_MIN_H))
         .flex()
         .items_center()
         .justify_center()
         .bg(rgb(theme.palette.chip))
-        .text_size(px(LABEL.size))
+        .text_size(u(LABEL.size))
         .font_family(ui_font())
         .text_color(rgb(if enabled {
             theme.palette.text
@@ -410,22 +404,22 @@ fn step_button(glyph: &str, theme: &Theme, tap: Option<Tap>) -> Div {
 /// A select-like button: the value, then a down chevron.
 pub fn select_button(value: impl Into<String>, theme: &Theme, tap: Option<Tap>) -> Div {
     let mut button = div()
-        .min_h(px(CONTROL_MIN_H))
-        .px(px(10.0))
+        .min_h(u(CONTROL_MIN_H))
+        .px(u(10.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .rounded(px(RADIUS_CONTROL))
+        .gap(u(8.0))
+        .rounded(u(RADIUS_CONTROL))
         .border_1()
         .border_color(rgb(theme.palette.chip_line))
         .bg(rgb(theme.palette.chip))
-        .text_size(px(LABEL.size))
+        .text_size(u(LABEL.size))
         .font_family(ui_font())
         .text_color(rgb(theme.palette.text))
         .child(value.into())
         .child(
             div()
-                .text_size(px(CAPTION.size))
+                .text_size(u(CAPTION.size))
                 .text_color(rgb(theme.palette.soft))
                 .child("▾"),
         );
@@ -447,14 +441,14 @@ pub fn button(
     tap: Option<Tap>,
 ) -> Div {
     let mut button = div()
-        .min_h(px(CONTROL_MIN_H))
-        .px(px(12.0))
+        .min_h(u(CONTROL_MIN_H))
+        .px(u(12.0))
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .rounded(px(RADIUS_CONTROL))
-        .text_size(px(LABEL.size))
+        .rounded(u(RADIUS_CONTROL))
+        .text_size(u(LABEL.size))
         .font_weight(FontWeight::MEDIUM)
         .font_family(ui_font());
     match kind {
@@ -494,11 +488,11 @@ pub fn button(
 pub fn notice(text: impl Into<String>, tone: Tone, theme: &Theme) -> Div {
     let color = tone_color(theme, tone);
     div()
-        .rounded(px(RADIUS_CONTROL))
-        .px(px(10.0))
-        .py(px(8.0))
+        .rounded(u(RADIUS_CONTROL))
+        .px(u(10.0))
+        .py(u(8.0))
         .bg(tinted(color, 0.10))
-        .text_size(px(CAPTION.size + 1.0))
+        .text_size(u(CAPTION.size + 1.0))
         .font_family(ui_font())
         .text_color(rgb(color))
         .child(text.into())
@@ -507,13 +501,13 @@ pub fn notice(text: impl Into<String>, tone: Tone, theme: &Theme) -> Div {
 /// A thin progress bar (3 pt) in the dictate fill over the chip track.
 pub fn progress_bar(percent: u32, theme: &Theme) -> Div {
     div()
-        .h(px(3.0))
+        .h(u(3.0))
         .w_full()
         .rounded_full()
         .bg(rgb(theme.palette.chip_line))
         .child(
             div()
-                .h(px(3.0))
+                .h(u(3.0))
                 .rounded_full()
                 .bg(rgb(theme.dictate_fill))
                 .w(gpui::DefiniteLength::Fraction(
@@ -527,15 +521,15 @@ pub fn mic_orb(size: f32) -> Div {
     let capsule_w = size * 0.22;
     let capsule_h = size * 0.36;
     div()
-        .w(px(size))
-        .h(px(size))
+        .w(u(size))
+        .h(u(size))
         .flex_shrink_0()
         .rounded_full()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(size * 0.04))
+        .gap(u(size * 0.04))
         .bg(linear_gradient(
             135.0,
             linear_color_stop(rgb(HUD_TOKENS.dictate), 0.0),
@@ -543,15 +537,15 @@ pub fn mic_orb(size: f32) -> Div {
         ))
         .child(
             div()
-                .w(px(capsule_w))
-                .h(px(capsule_h))
+                .w(u(capsule_w))
+                .h(u(capsule_h))
                 .rounded_full()
                 .bg(rgb(0xffffff)),
         )
         .child(
             div()
-                .w(px(size * 0.36))
-                .h(px(2.0))
+                .w(u(size * 0.36))
+                .h(u(2.0))
                 .rounded_full()
                 .bg(rgb(0xffffff)),
         )
@@ -560,12 +554,12 @@ pub fn mic_orb(size: f32) -> Div {
 /// A sidebar or list glyph box (16 pt).
 pub fn glyph(text: &str, color: u32) -> Div {
     div()
-        .w(px(16.0))
+        .w(u(16.0))
         .flex()
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(14.0))
+        .text_size(u(14.0))
         .font_family(ui_font())
         .text_color(rgb(color))
         .child(text.to_string())
@@ -573,7 +567,7 @@ pub fn glyph(text: &str, color: u32) -> Div {
 
 /// A colour swatch (14 pt disc) for accent rows.
 pub fn swatch(color: u32) -> Div {
-    div().w(px(14.0)).h(px(14.0)).rounded_full().bg(rgb(color))
+    div().w(u(14.0)).h(u(14.0)).rounded_full().bg(rgb(color))
 }
 
 /// A page header: title (DISPLAY, semibold) and a one-line caption.
@@ -581,11 +575,11 @@ pub fn page_header(title: &str, subtitle: &str, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
-        .pb(px(18.0))
+        .gap(u(4.0))
+        .pb(u(18.0))
         .child(
             div()
-                .text_size(px(crate::tokens::DISPLAY.size))
+                .text_size(u(crate::tokens::DISPLAY.size))
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_family(ui_font())
                 .text_color(rgb(theme.palette.text))

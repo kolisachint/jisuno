@@ -93,14 +93,19 @@ Agent and release references: [`AGENTS.md`](AGENTS.md), [`ci/README.md`](ci/READ
 
 | Model | Id | Size | Languages | Mode |
 |---|---|---|---|---|
-| Parakeet TDT 0.6B v3 int8 (default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | multilingual (25 European languages) | pause-split streaming |
+| Nemotron Speech Streaming 0.6B int8 (app default) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English | cache-aware streaming |
+| Parakeet TDT 0.6B v3 int8 (fallback, CLI default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | multilingual (25 European languages) | pause-split streaming |
 | Parakeet TDT 0.6B v2 int8 (optional) | `parakeet-tdt-0.6b-v2-int8` | about 630 MB | English | pause-split streaming |
-| Nemotron Speech Streaming 0.6B int8 (optional) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English | cache-aware streaming |
+
+The app defaults to Nemotron. When the chosen model is not downloaded or fails to load and
+Parakeet v3 is installed, the app uses Parakeet v3 for that run and says so in the HUD. The
+`transcribe`, `serve` and `setup` commands still default to Parakeet v3.
 
 Nemotron streams chunk by chunk. Pick the chunk size with `--latency-ms` (80, 160, 560 or 1120; the
 default is **560 ms**). Smaller chunks show words sooner and cost more encoder time. Only
-the graph for the chosen size is loaded. The model has no download source yet: export it with
-`scripts/nemotron/export.py`, then run `jisuno models import nemotron-speech-streaming-en-0.6b-int8 <export>/int8`.
+the graph for the chosen size is loaded. It downloads from the `models-nemotron-v1` release, or
+export it with `scripts/nemotron/export.py` and run
+`jisuno models import nemotron-speech-streaming-en-0.6b-int8 <export>/int8`.
 Its weights are under the NVIDIA Open Model License.
 
 Models live in `~/Library/Application Support/jisuno/models/` on macOS and `~/.local/share/jisuno/models/`

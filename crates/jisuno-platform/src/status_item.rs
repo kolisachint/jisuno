@@ -557,6 +557,11 @@ mod macos_impl {
 
         let bar = NSStatusBar::systemStatusBar();
         let item = bar.statusItemWithLength(objc2_app_kit::NSVariableStatusItemLength);
+        // A stable autosave name keeps the item where the user Cmd-drags it
+        // across launches, and an item that was hidden (dragged out of the
+        // bar) comes back on the next launch.
+        item.setAutosaveName(Some(&NSString::from_str("jisuno.status")));
+        item.setVisible(true);
 
         if let Some(button) = item.button(mtm) {
             let idle = IconState::Idle { model_warm: false };

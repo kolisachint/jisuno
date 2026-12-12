@@ -46,6 +46,7 @@ const KNOWN_KEYS: &[&str] = &[
     "hud",
     "login_item",
     "dictation_cleanup",
+    "dictionary",
 ];
 
 /// The `settings.json` document. Missing keys take their default; unknown keys are errors.
@@ -74,16 +75,22 @@ pub struct Settings {
     /// Spoken punctuation and filler-word removal on dictated text
     /// (`text_cleanup`). Off by default.
     pub dictation_cleanup: bool,
+    /// Personal dictionary: what the model writes (matched on whole words,
+    /// any case) mapped to how it should be written (`dictionary`).
+    pub dictionary: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Model {
-    #[default]
+    /// Multilingual batch model; the app falls back to it when the selected
+    /// model is not downloaded or fails to load.
     #[serde(rename = "parakeet-tdt-0.6b-v3-int8")]
     ParakeetV3Int8,
     #[serde(rename = "parakeet-tdt-0.6b-v2-int8")]
     ParakeetV2Int8,
-    /// Cache-aware streaming, English. Latency from `model_latency_ms`.
+    /// Cache-aware streaming, English. Latency from `model_latency_ms`. The
+    /// default: words appear while you speak.
+    #[default]
     #[serde(rename = "nemotron-speech-streaming-en-0.6b-int8")]
     NemotronStreamingEnInt8,
 }
@@ -108,8 +115,14 @@ pub enum Insert {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Hud {
+    /// Next to the text caret of the focused app, above or below the line
+    /// being typed so it never covers it; at the notch when the app does not
+    /// report a caret.
     #[default]
+    Caret,
+    /// Top centre, hanging from the notch or the menu bar.
     Notch,
+    /// Below the mouse pointer.
     Cursor,
     Off,
 }
@@ -134,6 +147,7 @@ impl Default for Settings {
             hud: Hud::default(),
             login_item: false,
             dictation_cleanup: false,
+            dictionary: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -212,6 +226,14 @@ impl Settings {
             settings.hands_free_silence_ms,
             HANDS_FREE_SILENCE_MS,
         )?;
+        if let Some((heard, why)) = crate::dictionary::problem(&settings.dictionary) {
+            let line = line_containing(text, &format!("\"{heard}\""))
+                .unwrap_or_else(|| key_line(text, "dictionary"));
+            return Err(Diagnostic::new(
+                line,
+                format!("\"dictionary\": \"{heard}\" {why}"),
+            ));
+        }
         for app in &settings.insert_type_apps {
             if !is_bundle_id(app) {
                 let line = line_containing(text, &format!("\"{app}\""))
@@ -579,6 +601,33 @@ mod tests {
         assert!(!Settings::parse("{}").unwrap().dictation_cleanup);
         let on = Settings::parse("{\"dictation_cleanup\": true}").unwrap();
         assert!(on.dictation_cleanup);
+    }
+
+    #[test]
+    fn dictionary_parses_and_rejects_empty_entries() {
+        assert!(Settings::default().dictionary.is_empty());
+        let ok = Settings::parse("{\"dictionary\": {\"jisu no\": \"Jisuno\"}}").unwrap();
+        assert_eq!(
+            ok.dictionary.get("jisu no").map(String::as_str),
+            Some("Jisuno")
+        );
+        let bad = parse_err("{\n  \"dictionary\": {\n    \"jisu\": \"\"\n  }\n}");
+        assert_eq!(bad.line, 3, "{bad}");
+        assert!(bad.message.contains("needs a word to write"), "{bad}");
+        let wrong_type = parse_err("{\n  \"dictionary\": [\"jisu\"]\n}");
+        assert!(
+            wrong_type.message.starts_with("\"dictionary\": "),
+            "{wrong_type}"
+        );
+    }
+
+    #[test]
+    fn hud_defaults_to_the_text_caret() {
+        assert_eq!(Settings::default().hud, Hud::Caret);
+        let notch = Settings::parse("{\"hud\": \"notch\"}").unwrap();
+        assert_eq!(notch.hud, Hud::Notch);
+        let caret = Settings::parse("{\"hud\": \"caret\"}").unwrap();
+        assert_eq!(caret.hud, Hud::Caret);
     }
 
     #[test]

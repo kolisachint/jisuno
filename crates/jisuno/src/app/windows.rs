@@ -32,12 +32,15 @@ use jisuno_ui::popover_model::{
 };
 use jisuno_ui::popover_view::{popover_view, PopoverEmit};
 use jisuno_ui::settings_model::{
-    command_rows, feed_recorded_key, file_rows, performance_rows, AppearanceModel, AudioModel,
-    CardStatus, GeneralModel, KeybindingRow, LatencyModel, ModelFacts, ModelId, ModelPaneModel,
-    Pane as SettingsPane, PerfRow, RecordOutcome, SettingsIntent, SettingsModel, WorkspaceRow,
+    apply_zoom, command_rows, feed_recorded_key, file_rows, performance_rows, zoom_change_for_key,
+    AppearanceModel, AudioModel, CardStatus, GeneralModel, KeybindingRow, LatencyModel, ModelFacts,
+    ModelId, ModelPaneModel, Pane as SettingsPane, PerfRow, RecordOutcome, SettingsIntent,
+    SettingsModel, WorkspaceRow,
 };
 use jisuno_ui::settings_view::{settings_view, SettingsEmit};
-use jisuno_ui::tokens::{Theme, POPOVER_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W};
+use jisuno_ui::tokens::{
+    Theme, POPOVER_W, REM_PX, SETTINGS_MIN_H, SETTINGS_MIN_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W,
+};
 use jisuno_ui::welcome_model::{
     DownloadProgress, LinuxSteps, PermissionKind, WelcomeIntent, WelcomeModel, MODEL_TOTAL_MB,
 };
@@ -112,7 +115,10 @@ impl AppState {
             match self.model_state {
                 AppModelState::Warm => ModelPresence::Warm,
                 AppModelState::Loading { .. } => ModelPresence::Loading,
-                AppModelState::Unloaded if self.model_present => ModelPresence::Cold,
+                // A failed load is retried on the next hold, so it reads as cold.
+                AppModelState::Unloaded | AppModelState::Failed if self.model_present => {
+                    ModelPresence::Cold
+                }
                 AppModelState::Unloaded | AppModelState::Failed => ModelPresence::NotDownloaded,
             }
         };
@@ -233,6 +239,14 @@ impl AppState {
             self.close_popover(cx, "toggle");
             return;
         }
+        // The click that closed the popover on focus loss is the same click
+        // that sends this toggle (mouse-up on the status item): reopening
+        // here flashed the popover closed and open again.
+        if toggle_follows_focus_close(self.popover_focus_closed_at, Instant::now()) {
+            self.popover_focus_closed_at = None;
+            self.log("popover toggle ignored (closed by the same click)");
+            return;
+        }
         self.open_popover(cx);
     }
 
@@ -302,6 +316,11 @@ impl AppState {
             Ok(handle) => {
                 #[cfg(target_os = "linux")]
                 let _ = handle.update(cx, |root, window, cx| window.focus(&root.focus, cx));
+                // The pop-up panel already floats above other apps; bringing
+                // the app forward as well makes it key at once, so it never
+                // opens behind the frontmost window and Esc reaches it.
+                #[cfg(target_os = "macos")]
+                cx.activate(true);
                 self.log(&format!("popover open ({:.0},{:.0})", x, y));
                 self.popover = Some(PopoverHandle {
                     window: handle.into(),
@@ -384,6 +403,7 @@ impl AppState {
             // panel activates, which opened and closed the popover by
             // itself. A never-active panel still closes via toggle/Esc.
             self.close_popover(cx, "focus lost");
+            self.popover_focus_closed_at = Some(Instant::now());
             return;
         }
         if fingerprint != handle.fingerprint {
@@ -448,8 +468,23 @@ pub(crate) fn copy_to_clipboard(text: &str) {
 
 /// Window height for the model: base chrome plus one row per Recent entry
 /// (or the one `Nothing yet.` row), measured against `popover_view`.
+/// How soon after a focus-loss close a status-item toggle counts as the
+/// same click (the close happens on mouse-down, the toggle on mouse-up).
+const POPOVER_RECLICK_MS: u64 = 400;
+
+/// True when a toggle at `now` is the tail of the click that just closed the
+/// popover on focus loss (at `closed_at`), so it must not reopen it.
+fn toggle_follows_focus_close(closed_at: Option<Instant>, now: Instant) -> bool {
+    closed_at.is_some_and(|at| {
+        now.saturating_duration_since(at) < Duration::from_millis(POPOVER_RECLICK_MS)
+    })
+}
+
 /// Window options for the popover at `bounds` (macOS: a transparent panel
-/// under the status item).
+/// under the status item). A pop-up panel: above every normal and floating
+/// window (so it never opens behind the frontmost app), on every Space, and
+/// non-activating, so it takes the keyboard without pulling the frontmost
+/// app out of focus (dictation still lands there once it closes).
 #[cfg(target_os = "macos")]
 fn popover_window_options(bounds: Bounds<gpui::Pixels>, _screen_top: f64) -> WindowOptions {
     WindowOptions {
@@ -457,6 +492,8 @@ fn popover_window_options(bounds: Bounds<gpui::Pixels>, _screen_top: f64) -> Win
         titlebar: None,
         focus: true,
         show: true,
+        kind: gpui::WindowKind::PopUp,
+        is_movable: false,
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     }
@@ -515,15 +552,39 @@ impl SettingsHandle {
 }
 
 /// The GPUI view: a rendered [`SettingsModel`] plus the intent callback.
+/// The view fills the window (it resizes), and the window's rem size
+/// follows `model.zoom`, which scales every Settings length.
 pub(crate) struct SettingsRoot {
     model: SettingsModel,
     theme: Theme,
     emit: SettingsEmit,
+    focus: FocusHandle,
 }
 
 impl Render for SettingsRoot {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        settings_view(&self.model, &self.theme, self.emit.clone())
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(REM_PX * self.model.zoom));
+        let emit = self.emit.clone();
+        let recording = self.model.recording.is_some();
+        gpui::div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                // Key recording owns the keyboard while a cell is armed.
+                if recording {
+                    return;
+                }
+                let mods = event.keystroke.modifiers;
+                let command = if cfg!(target_os = "macos") {
+                    mods.platform
+                } else {
+                    mods.control
+                };
+                if let Some(change) = zoom_change_for_key(&event.keystroke.key, command) {
+                    emit(SettingsIntent::Zoom(change), window, cx);
+                }
+            })
+            .child(settings_view(&self.model, &self.theme, self.emit.clone()))
     }
 }
 
@@ -582,19 +643,26 @@ impl AppState {
                 }),
                 focus: true,
                 show: true,
+                is_resizable: true,
+                window_min_size: Some(size(px(SETTINGS_MIN_W), px(SETTINGS_MIN_H))),
                 app_id: Some("jisuno".into()),
                 ..Default::default()
             },
             |_, cx| {
-                cx.new(|_| SettingsRoot {
+                cx.new(|cx| SettingsRoot {
                     model: model_open,
                     theme,
                     emit: emit_open,
+                    focus: cx.focus_handle(),
                 })
             },
         ) {
             Ok(handle) => {
                 self.log("settings open");
+                // Focus the view so Cmd/Ctrl +/-/0 reach it straight away.
+                let _ = handle.update(cx, |view, window, cx| {
+                    window.focus(&view.focus, cx);
+                });
                 self.settings_win = Some(SettingsHandle {
                     window: handle.into(),
                     last: model.clone(),
@@ -684,6 +752,7 @@ impl AppState {
             version: env!("CARGO_PKG_VERSION").to_string(),
             general: GeneralModel {
                 hud: match s.hud {
+                    settings::Hud::Caret => "caret".into(),
                     settings::Hud::Notch => "notch".into(),
                     settings::Hud::Cursor => "cursor".into(),
                     settings::Hud::Off => "off".into(),
@@ -700,6 +769,7 @@ impl AppState {
                 dictation_limit_s: s.dictation_limit_s,
                 hands_free_silence_ms: s.hands_free_silence_ms,
                 login_item: s.login_item,
+                dictionary_words: s.dictionary.len(),
             },
             audio: AudioModel {
                 input_device: if devices.iter().any(|device| device == &s.input_device) {
@@ -756,6 +826,7 @@ impl AppState {
             hyprland_source: hyprland.path.clone(),
             hyprland_source_detail: hyprland.settings_detail().to_string(),
             hyprland_omarchy: hyprland.omarchy,
+            zoom: self.settings_zoom,
         }
     }
 
@@ -776,6 +847,11 @@ impl AppState {
             SettingsIntent::SelectPane(pane) => self.update_settings_model(cx, |model| {
                 model.pane = pane;
             }),
+            SettingsIntent::Zoom(change) => {
+                self.settings_zoom = apply_zoom(self.settings_zoom, change);
+                let zoom = self.settings_zoom;
+                self.update_settings_model(cx, |model| model.zoom = zoom);
+            }
             SettingsIntent::SetSetting { file, key, value } => {
                 self.write_setting(cx, file, &key, value);
             }
@@ -812,6 +888,18 @@ impl AppState {
                 self.persist_keybindings(cx);
             }
             SettingsIntent::OpenFile(name) => self.open_config_file(name),
+            SettingsIntent::EditDictionary => {
+                // An older settings.json has no `dictionary` yet: add an empty
+                // one, so the file opens with the place to type the words.
+                let has_key = ConfigDir::resolve()
+                    .ok()
+                    .and_then(|dir| std::fs::read_to_string(dir.settings_path()).ok())
+                    .is_some_and(|text| text.contains("\"dictionary\""));
+                if !has_key {
+                    self.write_setting(cx, "settings", "dictionary", serde_json::json!({}));
+                }
+                self.open_config_file("settings.json");
+            }
             SettingsIntent::CopyError(name) => {
                 let message = self
                     .last_config_error
@@ -1323,10 +1411,13 @@ impl AppState {
             files_written: true,
             config_path: Self::config_display(),
             model_present: self.model_present,
-            download: self.download.as_ref().map(|active| DownloadProgress {
-                percent: active.percent,
-                downloaded_mb: active.percent * MODEL_TOTAL_MB / 100,
-                total_mb: MODEL_TOTAL_MB,
+            download: self.download.as_ref().map(|active| {
+                let total_mb = download_total_mb(&active.model_id);
+                DownloadProgress {
+                    percent: active.percent,
+                    downloaded_mb: active.percent * total_mb / 100,
+                    total_mb,
+                }
             }),
             download_failed: self
                 .download_errors
@@ -1751,11 +1842,54 @@ fn set_json_key(
     Ok(())
 }
 
+/// The download size of `model_id` in MB, from its pinned file sizes; the
+/// Parakeet v3 figure when the id is unknown.
+fn download_total_mb(model_id: &str) -> u32 {
+    jisuno_asr::setup::Model::parse(model_id)
+        .map(|model| {
+            let bytes: u64 = model.specs().iter().map(|spec| spec.size).sum();
+            u32::try_from(bytes / 1_000_000).unwrap_or(u32::MAX)
+        })
+        .unwrap_or(MODEL_TOTAL_MB)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{licence_badge, model_facts, set_json_key};
+    use super::{
+        download_total_mb, licence_badge, model_facts, set_json_key, toggle_follows_focus_close,
+        POPOVER_RECLICK_MS,
+    };
     use jisuno_ui::settings_model::{ModelFacts, ModelId};
     use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_download_size_follows_the_model() {
+        assert_eq!(download_total_mb("parakeet-tdt-0.6b-v3-int8"), 670);
+        assert_eq!(
+            download_total_mb("nemotron-speech-streaming-en-0.6b-int8"),
+            1046
+        );
+        assert_eq!(
+            download_total_mb("unknown"),
+            jisuno_ui::welcome_model::MODEL_TOTAL_MB
+        );
+    }
+
+    #[test]
+    fn toggle_right_after_a_focus_close_is_the_same_click() {
+        let closed = Instant::now();
+        assert!(toggle_follows_focus_close(Some(closed), closed));
+        assert!(toggle_follows_focus_close(
+            Some(closed),
+            closed + Duration::from_millis(POPOVER_RECLICK_MS - 50)
+        ));
+        assert!(!toggle_follows_focus_close(
+            Some(closed),
+            closed + Duration::from_millis(POPOVER_RECLICK_MS + 50)
+        ));
+        assert!(!toggle_follows_focus_close(None, closed));
+    }
 
     #[test]
     fn model_cards_come_from_the_registry() {

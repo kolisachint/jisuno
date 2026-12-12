@@ -1,6 +1,6 @@
 {
   "$schema": "./schemas/settings.schema.json",
-  "model": "parakeet-tdt-0.6b-v3-int8",
+  "model": "nemotron-speech-streaming-en-0.6b-int8",
   "model_latency_ms": null,
   "model_load": "on_demand",
   "unload_after_idle_min": 10,
@@ -13,7 +13,8 @@
   "insert_type_apps": [],
   "restore_clipboard": true,
   "sounds": true,
-  "hud": "notch",
+  "hud": "caret",
   "login_item": false,
-  "dictation_cleanup": false
+  "dictation_cleanup": false,
+  "dictionary": {}
 }

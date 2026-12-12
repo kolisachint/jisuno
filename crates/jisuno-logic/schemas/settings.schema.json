@@ -12,9 +12,9 @@
     },
     "model": {
       "type": "string",
-      "description": "Speech recognition model. v3 int8 is multilingual; v2 int8 is English-only; nemotron is English streaming (words appear while you speak; set model_latency_ms).",
+      "description": "Speech recognition model. nemotron (the default) is English streaming: words appear while you speak; set model_latency_ms. v3 int8 is multilingual and is used as a fallback when the chosen model is not downloaded or fails to load; v2 int8 is English-only.",
       "enum": ["parakeet-tdt-0.6b-v3-int8", "parakeet-tdt-0.6b-v2-int8", "nemotron-speech-streaming-en-0.6b-int8"],
-      "default": "parakeet-tdt-0.6b-v3-int8"
+      "default": "nemotron-speech-streaming-en-0.6b-int8"
     },
     "model_latency_ms": {
       "type": ["integer", "null"],
@@ -90,9 +90,9 @@
     },
     "hud": {
       "type": "string",
-      "description": "Where the HUD appears: at the notch, by the cursor, or off.",
-      "enum": ["notch", "cursor", "off"],
-      "default": "notch"
+      "description": "Where the HUD appears: next to the text caret (falls back to the notch when the app does not report one), at the notch, by the mouse pointer, or off.",
+      "enum": ["caret", "notch", "cursor", "off"],
+      "default": "caret"
     },
     "login_item": {
       "type": "boolean",
@@ -103,6 +103,15 @@
       "type": "boolean",
       "description": "Turn spoken punctuation (comma, full stop, new line) into punctuation and remove filler words (um, uh) from dictated text. Off by default.",
       "default": false
+    },
+    "dictionary": {
+      "type": "object",
+      "description": "Personal dictionary for dictated text: each key is what the model writes for a word it gets wrong (matched on whole words, any case), each value is how it should be written. Example: {\"jisu no\": \"Jisuno\"}.",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": {}
     }
   }
 }

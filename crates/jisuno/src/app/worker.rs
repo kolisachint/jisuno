@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use jisuno_asr::setup::ModelRef;
-use jisuno_asr::worker::{is_crashed, AsrWorker};
+use jisuno_asr::worker::{is_crashed, is_timed_out, AsrWorker};
 use jisuno_audio::audio;
 
 /// How long `LOAD` may take (cold load is ~1.2 s on the reference Mac).
@@ -182,7 +182,9 @@ pub(crate) fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWor
                                 word_confidence: hyp.word_confidence,
                             });
                         }
-                        Err(e) if is_crashed(&e) => {
+                        // No partial in 30 s: the helper is wedged. Drop it so
+                        // the hold ends now and the next one starts fresh.
+                        Err(e) if is_crashed(&e) || is_timed_out(&e) => {
                             crashed(&mut engine, &tx, format!("{e:#}"));
                         }
                         Err(_) => {
@@ -311,7 +313,11 @@ fn do_finish(
                 decode_ms: started.elapsed().as_millis() as u64,
                 child_rss_mb: child_rss(worker),
             }),
-            Err(e) if is_crashed(&e) => crashed(engine, tx, format!("{e:#}")),
+            // A decode past its budget means a wedged helper: drop it like a
+            // crash, so the next hold respawns it instead of queueing behind it.
+            Err(e) if is_crashed(&e) || is_timed_out(&e) => {
+                crashed(engine, tx, format!("{e:#}"));
+            }
             Err(e) => send(FromWorker::PendingFailed {
                 id: reply,
                 err: format!("{e:#}"),
@@ -349,7 +355,11 @@ fn do_finish(
             decode_ms: started.elapsed().as_millis() as u64,
             child_rss_mb: child_rss(worker),
         }),
-        Err(e) if is_crashed(&e) => crashed(engine, tx, format!("{e:#}")),
+        // A decode past its budget means a wedged helper: drop it like a
+        // crash, so the next hold respawns it instead of queueing behind it.
+        Err(e) if is_crashed(&e) || is_timed_out(&e) => {
+            crashed(engine, tx, format!("{e:#}"));
+        }
         Err(e) => send(FromWorker::PendingFailed {
             id: reply,
             err: format!("{e:#}"),

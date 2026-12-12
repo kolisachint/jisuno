@@ -1,24 +1,30 @@
 # Models
 
-Speech recognition runs on a local model. Jisuno uses Parakeet TDT 0.6B (default) or Nemotron Speech
-Streaming 0.6B, both in ONNX format with int8 weights. The Parakeet weights are NVIDIA's, redistributed as
+Speech recognition runs on a local model. Jisuno uses Nemotron Speech Streaming 0.6B (default in the
+app) or Parakeet TDT 0.6B, both in ONNX format with int8 weights. The Parakeet weights are NVIDIA's, redistributed as
 ONNX exports under CC-BY-4.0. The Nemotron weights are under the NVIDIA Open Model License.
 
 ## Which model
 
 | Model | Settings name | Size | Languages |
 |---|---|---|---|
-| Parakeet TDT 0.6B v3 int8 (default) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | Multilingual. The model detects the language of each utterance. |
+| Nemotron Speech Streaming 0.6B int8 (default) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English only. Cache-aware streaming: words appear while you speak. See below. |
+| Parakeet TDT 0.6B v3 int8 (fallback) | `parakeet-tdt-0.6b-v3-int8` | about 650 MB | Multilingual. The model detects the language of each utterance. |
 | Parakeet TDT 0.6B v2 int8 (optional) | `parakeet-tdt-0.6b-v2-int8` | about 630 MB | English only. |
-| Nemotron Speech Streaming 0.6B int8 (optional) | `nemotron-speech-streaming-en-0.6b-int8` | about 1.0 GB | English only. Cache-aware streaming, see below. |
 
 Choose the model in **Settings → Model**, or set `model` in `settings.json`. Only one model is
-loaded at a time.
+loaded at a time. A `settings.json` written by an earlier version keeps the model it names.
+
+When the chosen model is not downloaded or fails to load and Parakeet v3 is installed, the app uses
+Parakeet v3 instead and the HUD says so. Your choice in settings stays; the menu shows the model as
+`(fallback)`. Downloading the chosen model, or picking another one, ends the fallback. If Parakeet v3
+is not installed either, the HUD says the model is missing.
 
 On the command line:
 
 ```sh
-jisuno setup                                        # download the default model (v3)
+jisuno setup                                        # download Parakeet v3 (the CLI default)
+jisuno setup --model nemotron-speech-streaming-en-0.6b-int8   # download the app default
 jisuno setup --model parakeet-tdt-0.6b-v2-int8      # download the English model
 jisuno models                                       # list the models and whether they are installed
 jisuno models download <id>                         # (re)download one model, e.g. after deleting it
@@ -32,9 +38,9 @@ jisuno models import <id> <dir>                     # install from a local expor
 
 ### Nemotron (cache-aware streaming)
 
-Nemotron downloads from the `models-nemotron-v1` release once that release is published (see
-[`MODELS_NOTICE.md`](../../../MODELS_NOTICE.md)). Until then, export it with `scripts/nemotron/export.py`
-and install the int8 files:
+Nemotron downloads from the `models-nemotron-v1` release (see
+[`MODELS_NOTICE.md`](../../../MODELS_NOTICE.md)). To build it yourself, export it with
+`scripts/nemotron/export.py` and install the int8 files:
 
 ```sh
 jisuno models import nemotron-speech-streaming-en-0.6b-int8 /path/to/export/int8

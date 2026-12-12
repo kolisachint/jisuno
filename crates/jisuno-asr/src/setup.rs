@@ -165,7 +165,7 @@ static PARAKEET_V2_INFO: ModelInfo = ModelInfo {
     streaming: Streaming::PauseSplit,
 };
 
-/// Release that will host the Nemotron mirror copies (not uploaded yet).
+/// Release that hosts the Nemotron mirror copies.
 const NEMOTRON_MIRROR_BASE: &str =
     "https://github.com/kolisachint/jisuno/releases/download/models-nemotron-v1";
 
