@@ -156,8 +156,11 @@ pub struct HudView {
     /// again when they scroll to the bottom or a new session starts.
     follow: bool,
     /// The pill's bounds in window coordinates, from the last paint: the
-    /// only part of the window that takes the mouse (macOS hit testing).
+    /// only part of the window that takes the mouse (macOS hit testing, the
+    /// Linux input region).
     pill_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The pill bounds last sent as the surface's input region (Linux).
+    input_region: Option<Bounds<Pixels>>,
     layout: HudLayout,
 }
 
@@ -173,6 +176,7 @@ impl HudView {
             transcript: ScrollHandle::new(),
             follow: true,
             pill_bounds: Rc::new(Cell::new(None)),
+            input_region: None,
             layout: HudLayout::default(),
         }
     }
@@ -212,6 +216,19 @@ impl HudView {
     /// has been painted: the window takes mouse input only there.
     pub fn pill_bounds(&self) -> Option<Bounds<Pixels>> {
         self.pill_bounds.get()
+    }
+
+    /// The pill's painted bounds when they differ from the input region last
+    /// sent for them, recording them as sent; `None` when nothing changed or
+    /// the pill has not been painted yet. The Linux layer surface sets its
+    /// input region from this (`hud_layer::sync_hud_input_region`).
+    pub fn take_input_region_change(&mut self) -> Option<Bounds<Pixels>> {
+        let bounds = self.pill_bounds.get()?;
+        if self.input_region == Some(bounds) {
+            return None;
+        }
+        self.input_region = Some(bounds);
+        Some(bounds)
     }
 
     /// Replace the key labels (after the user rebinds a key).
@@ -909,6 +926,25 @@ mod tests {
             anchor_bottom: true,
         };
         assert_eq!(wide.window_size(), (756.0 + 80.0, HUD_WINDOW_H));
+    }
+
+    #[test]
+    fn the_input_region_follows_the_painted_pill_once_per_change() {
+        let state = HudState::Decoding {
+            mode: crate::hud_model::Mode::Dictate,
+            finishing_load: false,
+        };
+        let mut view = HudView::new(state, KeyLabels::default(), None);
+        // Not painted yet: the surface keeps its default region.
+        assert_eq!(view.take_input_region_change(), None);
+        let pill = Bounds::new(point(px(40.0), px(8.0)), gpui::size(px(240.0), px(52.0)));
+        view.pill_bounds.set(Some(pill));
+        assert_eq!(view.take_input_region_change(), Some(pill));
+        // Same bounds: nothing to send again.
+        assert_eq!(view.take_input_region_change(), None);
+        let taller = Bounds::new(point(px(40.0), px(8.0)), gpui::size(px(600.0), px(140.0)));
+        view.pill_bounds.set(Some(taller));
+        assert_eq!(view.take_input_region_change(), Some(taller));
     }
 
     #[test]

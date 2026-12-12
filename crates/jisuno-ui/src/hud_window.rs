@@ -3,10 +3,17 @@
 //!
 //! The HUD window is a GPUI [`WindowKind::PopUp`]: on macOS that maps to a
 //! non-activating `NSPanel` at the pop-up level (above normal windows, never
-//! key), which is exactly the `app-ui.md` §3 island: borderless (transparent
-//! titlebar, full-size content view, transparent background), always on top,
-//! never stealing focus. It joins all Spaces and follows the active one
-//! (`CanJoinAllSpaces | FullScreenAuxiliary` in gpui-pre-macos).
+//! key), always on top, never stealing focus. It joins all Spaces and follows
+//! the active one (`CanJoinAllSpaces | FullScreenAuxiliary` in gpui-pre-macos).
+//!
+//! gpui-pre-macos opens every window, `titlebar: None` included, with the
+//! `Titled` style, so AppKit draws its window frame (rounded corners, a hairline
+//! rim) and a drop shadow around the whole window rectangle, and the window
+//! background is not fully clear (alpha 0.0001, for that shadow). Around a
+//! small pill in a mostly transparent window this shows as a see-through box
+//! behind the pill. [`open_hud_window`] makes the panel `Borderless` with no
+//! shadow (`strip_window_frame`); the pill draws its own shadow and glow,
+//! so only the `app-ui.md` §3 island shows.
 //!
 //! The app opens one window per HUD session via [`open_hud_window`], changes
 //! its state in place, moves it with [`place_hud_window`], and closes it via
@@ -58,10 +65,9 @@ pub fn open_hud_window(
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // No titlebar at all: with `Some`, gpui-pre-macos adds the
-            // Closable mask (traffic lights) and `None` position restores
-            // the default buttons. Bare Titled|FullSizeContentView draws
-            // nothing, which is the borderless HUD island.
+            // No titlebar: with `Some`, gpui-pre-macos adds the Closable
+            // mask (traffic lights). `None` still opens a Titled window,
+            // whose frame and shadow `strip_window_frame` removes.
             titlebar: None,
             focus: false,
             show: true,
@@ -71,6 +77,7 @@ pub fn open_hud_window(
             ..Default::default()
         },
         |window, cx| {
+            strip_window_frame(window);
             set_click_through(window);
             cx.new(|_| HudView::new(state, keys, on_intent).with_layout(layout))
         },
@@ -112,6 +119,28 @@ pub fn place_hud_window(
         );
         ns_window.setFrame_display(frame, true);
     });
+}
+
+/// The style mask of the HUD panel: no frame, and still a non-activating
+/// panel (a click on the pill never activates the app).
+fn hud_style_mask() -> objc2_app_kit::NSWindowStyleMask {
+    objc2_app_kit::NSWindowStyleMask::Borderless
+        | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel
+}
+
+/// Remove the system window frame and shadow from the HUD panel, so the
+/// transparent margins around the pill show nothing (no ghost box). Changing
+/// the style mask keeps the content view (gpui-pre-macos does the same for
+/// simple full screen); the panel never becomes key, so the key status that a
+/// style change resigns is not lost.
+fn strip_window_frame(window: &Window) {
+    if let Some(ns_window) = ns_window_of(window) {
+        let mask = hud_style_mask();
+        if ns_window.styleMask() != mask {
+            ns_window.setStyleMask(mask);
+        }
+        ns_window.setHasShadow(false);
+    }
 }
 
 /// Start the HUD window click-through (`NSWindow.ignoresMouseEvents`):

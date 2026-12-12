@@ -384,6 +384,9 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
    to final dictated text after `dictation_cleanup`, longest key first, not to live text. Settings shows the count
    and an Edit button that opens `settings.json`, adding an empty `dictionary` when the file has none. It does not
    bias the model; vocabulary biasing is left open.
+10. The macOS HUD panel is borderless with no window shadow. gpui opens it titled, so AppKit drew a frame and a
+    shadow around the whole transparent window, which showed as a see-through box behind the pill. On Linux the HUD
+    layer surface sets its input region to the pill, so its transparent margins pass clicks to the windows below.
 
 ## 11. Open questions
 
