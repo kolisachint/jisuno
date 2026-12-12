@@ -382,11 +382,22 @@ impl AppState {
             self.show_ephemeral(cx, UiHud::NoMicrophone, "no microphone");
             return false;
         }
-        if !self.model_files_present() {
+        if !self.model_files_present() && !self.fallback_available() {
             self.show_ephemeral(cx, UiHud::ModelMissing, "model missing");
             return false;
         }
         true
+    }
+
+    /// Whether a hold can still run on the fallback model: it is in use
+    /// already, or the selection is another model and Parakeet v3 is installed.
+    fn fallback_available(&self) -> bool {
+        self.fallback_model.is_some()
+            || super::model::fallback_for(
+                &self.model_name,
+                super::model::model_ready(super::model::FALLBACK_MODEL),
+            )
+            .is_some()
     }
 
     pub(crate) fn model_files_present(&self) -> bool {
@@ -686,8 +697,10 @@ impl AppState {
         }
     }
 
-    /// Ask the worker for live partial text every 400 ms while listening
-    /// (H4). One request at a time; a slow decode self-throttles.
+    /// Ask the worker for live partial text while listening (H4): every
+    /// 100 ms for a streaming model, 400 ms otherwise
+    /// ([`super::model::partial_poll_ms`]). One request at a time; a slow
+    /// decode self-throttles.
     pub(crate) fn poll_partials(&mut self) {
         if !self.settings.partials || self.pending.is_some() {
             return;
@@ -698,7 +711,8 @@ impl AppState {
         let Some(stream) = self.stream else {
             return;
         };
-        if self.last_partial_poll.elapsed() < Duration::from_millis(400) {
+        let every = super::model::partial_poll_ms(self.active_model());
+        if self.last_partial_poll.elapsed() < Duration::from_millis(every) {
             return;
         }
         if self.to_worker.send(ToWorker::PartialReq { stream }).is_ok() {
@@ -1157,6 +1171,13 @@ impl AppState {
                     jisuno_logic::text_cleanup::clean(&text)
                 } else {
                     text
+                };
+                // The personal dictionary fixes words the model keeps
+                // getting wrong, in the same place for the same reason.
+                let text = if self.settings.dictionary.is_empty() {
+                    text
+                } else {
+                    jisuno_logic::dictionary::apply(&text, &self.settings.dictionary)
                 };
                 // Probe the machine first: if the transcribe timeout already
                 // fired (or the utterance moved on), the reply is ignored —

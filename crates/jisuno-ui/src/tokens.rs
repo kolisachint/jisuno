@@ -227,6 +227,29 @@ pub const KBD: TypeRole = TypeRole {
     mono: true,
 };
 
+/// Base rem size in px. GPUI's default rem is 16 px, so [`u`] maps a
+/// design value in px to the same rem count: `u(13.0)` renders 13 px at
+/// 100 % and scales with the window's rem size (Settings zoom).
+pub const REM_PX: f32 = 16.0;
+
+/// A design length in px as rems, so it follows the window's rem size.
+/// Views that zoom (Settings) and the shared components use this instead of
+/// `px` so `Window::set_rem_size` scales the whole view.
+pub fn u(px_value: f32) -> gpui::Rems {
+    gpui::rems(px_value / REM_PX)
+}
+
+/// Settings zoom: the step, the bounds and the default (1.0 = 100 %).
+pub const ZOOM_STEP: f32 = 0.1;
+pub const ZOOM_MIN: f32 = 0.7;
+pub const ZOOM_MAX: f32 = 2.0;
+
+/// Clamp a zoom factor to [`ZOOM_MIN`]..=[`ZOOM_MAX`], rounded to the step.
+pub fn clamp_zoom(zoom: f32) -> f32 {
+    let stepped = (zoom / ZOOM_STEP).round() * ZOOM_STEP;
+    stepped.clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
 /// Spacing (§1.3): 4 px grid, controls at least 26 px high.
 pub const GRID: f32 = 4.0;
 pub const CONTROL_MIN_H: f32 = 26.0;
@@ -241,7 +264,7 @@ pub const WELCOME_H: f32 = 580.0;
 
 /// HUD island sizes (§1.3, prototype `v3.html`).
 pub const HUD_MIN_W: f32 = 190.0;
-pub const HUD_MAX_W: f32 = 560.0;
+pub const HUD_MAX_W: f32 = 640.0;
 pub const HUD_PAD_X: f32 = 16.0;
 pub const HUD_PAD_TOP_NOTCH: f32 = 34.0;
 pub const HUD_PAD_BOTTOM_NOTCH: f32 = 10.0;
@@ -272,10 +295,16 @@ pub const HUD_LOAD_BOTTOM: f32 = 5.0;
 /// Shadow: a soft drop (0, 8, 24) at black 45 %, then the state glow (blur 22).
 pub const HUD_SHADOW_ALPHA: f32 = 0.45;
 pub const HUD_GLOW_BLUR: f32 = 22.0;
-/// The HUD window: the pill's max width plus room for the glow, and two
-/// lines of live text under the row.
-pub const HUD_WINDOW_W: f32 = 600.0;
-pub const HUD_WINDOW_H: f32 = 200.0;
+/// The live transcript under the row: its width (the pill stays this wide
+/// while words arrive, so it does not jump), and the most it grows before it
+/// scrolls (ten BODY lines). Longer sessions scroll; the newest words stay in
+/// view unless the user scrolls back.
+pub const HUD_TEXT_MAX_W: f32 = 600.0;
+pub const HUD_TRANSCRIPT_MAX_H: f32 = 180.0;
+/// The HUD window: the pill's max width plus room for the glow, and the row
+/// plus the full transcript area and two note lines under it.
+pub const HUD_WINDOW_W: f32 = 680.0;
+pub const HUD_WINDOW_H: f32 = 320.0;
 
 /// Radii (§1.3).
 pub const RADIUS_KBD: f32 = 4.0;
@@ -608,6 +637,9 @@ pub const POPOVER_ORB: f32 = 22.0;
 /// Settings window per `spec-ui.md` B: 860 x 580, sidebar 208, 28 pt padding.
 pub const SETTINGS_WINDOW_W: f32 = 860.0;
 pub const SETTINGS_WINDOW_H: f32 = 580.0;
+/// The smallest Settings window: the sidebar plus a usable pane.
+pub const SETTINGS_MIN_W: f32 = 640.0;
+pub const SETTINGS_MIN_H: f32 = 420.0;
 pub const SETTINGS_NAV_W: f32 = 208.0;
 pub const SETTINGS_BODY_PAD: f32 = 28.0;
 
@@ -761,7 +793,7 @@ mod tests {
             (90, 180, 350, 800, 600)
         );
         assert_eq!((RADIUS_HUD_NOTCH_BOTTOM, RADIUS_HUD_CURSOR), (18.0, 14.0));
-        assert_eq!((HUD_MIN_W, HUD_MAX_W), (190.0, 560.0));
+        assert_eq!((HUD_MIN_W, HUD_MAX_W), (190.0, 640.0));
         assert_eq!(CONTROL_MIN_H, 26.0);
     }
 }

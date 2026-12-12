@@ -13,8 +13,10 @@ use jisuno_asr::setup::{Model as AsrModel, ModelRef};
 use jisuno_asr::transcribe::Streaming;
 use jisuno_logic::hold::Input;
 use jisuno_logic::settings::{self, Settings};
-use jisuno_ui::hud_model::{tail_text, HudState as UiHud, PARTIAL_TAIL_CHARS};
-use jisuno_ui::settings_model::CardDownload;
+use jisuno_ui::hud_model::{
+    tail_text, tail_word_confidence, HudState as UiHud, PARTIAL_TAIL_CHARS,
+};
+use jisuno_ui::settings_model::{short_model_label, CardDownload};
 
 use super::state::{text_summary, AppState};
 use super::worker::{worker_main, FromWorker, ToWorker};
@@ -102,6 +104,24 @@ pub(crate) fn latency_of(name: &str) -> Option<u32> {
     ModelRef::parse(name).ok().and_then(|spec| spec.latency_ms)
 }
 
+/// How often (ms) to ask the worker for live text while listening. A
+/// cache-aware model (Nemotron) adds words with every chunk it decodes and
+/// answers from what it has, so it is asked every 100 ms and new words reach
+/// the HUD as soon as a chunk lands. A pause-split model (Parakeet) has new
+/// text only after a pause, so 400 ms is enough.
+pub(crate) fn partial_poll_ms(name: &str) -> u64 {
+    let streaming = ModelRef::parse(name).map(|spec| spec.model.info().streaming);
+    match streaming {
+        Ok(jisuno_asr::transcribe::Streaming::CacheAware { .. }) => PARTIAL_POLL_STREAMING_MS,
+        _ => PARTIAL_POLL_MS,
+    }
+}
+
+/// Live-text interval for a cache-aware model ([`partial_poll_ms`]).
+pub(crate) const PARTIAL_POLL_STREAMING_MS: u64 = 100;
+/// Live-text interval for a pause-split model ([`partial_poll_ms`]).
+pub(crate) const PARTIAL_POLL_MS: u64 = 400;
+
 /// The registry id of a `ModelRef` string (`id` or `id@ms`).
 pub(crate) fn model_id_part(name: &str) -> &str {
     name.split_once('@').map_or(name, |(id, _)| id)
@@ -114,10 +134,59 @@ pub(crate) fn model_ready(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The model a selection falls back to when it is not downloaded or fails to
+/// load: Parakeet v3, the batch model every earlier release shipped as default.
+pub(crate) const FALLBACK_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
+
+/// The fallback for the `selected` ref: [`FALLBACK_MODEL`] when the selection
+/// is another model and the fallback is installed, else `None`.
+pub(crate) fn fallback_for(selected: &str, fallback_ready: bool) -> Option<&'static str> {
+    (model_id_part(selected) != FALLBACK_MODEL && fallback_ready).then_some(FALLBACK_MODEL)
+}
+
 // --- Model lifecycle ---
 
 impl AppState {
     // --- Model lifecycle ---
+
+    /// The ref the helper loads: the fallback while one is in use, else the
+    /// model chosen in settings.
+    pub(crate) fn active_model(&self) -> &str {
+        self.fallback_model.as_deref().unwrap_or(&self.model_name)
+    }
+
+    /// Switch to [`FALLBACK_MODEL`] for this run when the selected model
+    /// cannot be used (`reason`: "is not downloaded", "failed to load").
+    /// Returns false when there is no fallback (already on it, or it is not
+    /// installed). The HUD says so once; the selection in settings stays.
+    fn use_fallback(&mut self, cx: &mut App, reason: &str) -> bool {
+        if self.fallback_model.is_some() {
+            return false;
+        }
+        let Some(fallback) = fallback_for(&self.model_name, model_ready(FALLBACK_MODEL)) else {
+            return false;
+        };
+        let selected = short_model_label(&self.model_name);
+        self.log(&format!("{selected} {reason} · falling back to {fallback}"));
+        self.fallback_model = Some(fallback.to_string());
+        self.show_ephemeral(
+            cx,
+            UiHud::ConfigError {
+                location: "model".to_string(),
+                message: format!("{selected} {reason} · using Parakeet v3 for now"),
+            },
+            "model fallback",
+        );
+        true
+    }
+
+    /// Drop the fallback (the selection changed, or its files arrived): the
+    /// next load uses the selected model again.
+    pub(crate) fn clear_fallback(&mut self, why: &str) {
+        if self.fallback_model.take().is_some() {
+            self.log(&format!("model fallback cleared ({why})"));
+        }
+    }
 
     pub(crate) fn start_load(&mut self, cx: &mut App, why: &str) {
         if self.model_state == ModelState::Warm {
@@ -128,7 +197,7 @@ impl AppState {
             self.log(&format!("warm ({why}): already loading"));
             return;
         }
-        if !self.model_files_present() {
+        if !model_ready(self.active_model()) && !self.use_fallback(cx, "is not downloaded") {
             self.log(&format!("warm ({why}): model not downloaded"));
             self.show_ephemeral(cx, UiHud::ModelMissing, "model missing");
             return;
@@ -142,9 +211,12 @@ impl AppState {
             .handle(Input::LoadStarted, self.now_ms());
         let _ = self.to_worker.send(ToWorker::Load {
             gen,
-            name: self.model_name.clone(),
+            name: self.active_model().to_string(),
         });
-        self.log(&format!("model load started ({why})"));
+        self.log(&format!(
+            "model load started ({why}): {}",
+            self.active_model()
+        ));
     }
 
     pub(crate) fn cancel_load(&mut self) {
@@ -153,8 +225,12 @@ impl AppState {
             // worker unloads whatever the press started.
             self.model_gen += 1;
             self.model_state = ModelState::Unloaded;
+            self.machine
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_model_warm(false);
             let _ = self.to_worker.send(ToWorker::Cancel { gen });
-            self.log("model load cancelled (tap)");
+            self.log("model load cancelled");
         }
     }
 
@@ -304,6 +380,15 @@ impl AppState {
             (Some(Ok(())), _) => {
                 self.download_errors.remove(&model_id);
                 self.log(&format!("download {model_id}: finished"));
+                // The selected model arrived while the fallback ran: drop the
+                // fallback so the next hold loads the selection.
+                if model_id == model_id_part(&self.model_name)
+                    && self.fallback_model.is_some()
+                    && self.can_unload()
+                {
+                    self.clear_fallback("selected model downloaded");
+                    self.unload_model("selected model downloaded");
+                }
             }
             (_, true) => self.log(&format!("download {model_id}: cancelled")),
             (Some(Err(err)), false) => {
@@ -356,6 +441,14 @@ impl AppState {
             self.child_rss_mb = None;
             self.set_socket_rss(None);
             self.log(&format!("model unloaded ({why})"));
+        } else if matches!(self.model_state, ModelState::Loading { .. }) {
+            // Unload during a load stops it instead of letting it finish warm.
+            self.cancel_load();
+            self.log(&format!("load stopped ({why})"));
+        } else if self.model_state == ModelState::Failed {
+            // A failed load holds nothing; the next hold tries again.
+            self.model_state = ModelState::Unloaded;
+            self.log(&format!("unload ({why}): cleared failed load"));
         } else {
             self.log(&format!("unload ({why}): nothing loaded"));
         }
@@ -569,12 +662,32 @@ impl AppState {
                 if gen != self.model_gen {
                     return;
                 }
-                self.model_state = ModelState::Failed;
                 self.machine
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .handle(Input::LoadFailed, self.now_ms());
                 self.log(&format!("model load failed: {err}"));
+                // Try Parakeet v3 once before giving up; a hold already
+                // running keeps recording and decodes behind the new load.
+                self.model_state = ModelState::Unloaded;
+                if self.use_fallback(cx, "failed to load") {
+                    self.start_load(cx, "fallback");
+                    return;
+                }
+                self.model_state = ModelState::Failed;
+                if !self.mic_open && self.pending.is_none() {
+                    self.show_ephemeral(
+                        cx,
+                        UiHud::ConfigError {
+                            location: "model".to_string(),
+                            message: format!(
+                                "{} failed to load · tries again on next hold",
+                                short_model_label(self.active_model())
+                            ),
+                        },
+                        "model load failed",
+                    );
+                }
             }
             FromWorker::Partial {
                 stream,
@@ -584,8 +697,11 @@ impl AppState {
             } => {
                 self.partial_in_flight = false;
                 if self.settings.partials && self.stream == Some(stream) && self.mic_open {
-                    let tail = tail_text(text.trim(), PARTIAL_TAIL_CHARS).to_string();
+                    let full = text.trim();
+                    let tail = tail_text(full, PARTIAL_TAIL_CHARS).to_string();
                     if !tail.is_empty() {
+                        // Keep the scores aligned with the kept words.
+                        let word_confidence = tail_word_confidence(full, &tail, &word_confidence);
                         self.partial_text = Some(tail.clone());
                         if let Some(listening) = &mut self.listening {
                             listening.partial = Some(tail.clone());
@@ -648,7 +764,10 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{download_failure_reason, latency_of, model_id_part, model_ref};
+    use super::{
+        download_failure_reason, fallback_for, latency_of, model_id_part, model_ref,
+        partial_poll_ms, FALLBACK_MODEL, PARTIAL_POLL_MS, PARTIAL_POLL_STREAMING_MS,
+    };
     use jisuno_logic::settings::{Model, Settings};
 
     fn settings(text: &str) -> Settings {
@@ -689,7 +808,11 @@ mod tests {
 
     #[test]
     fn parakeet_refs_take_no_latency() {
-        assert_eq!(model_ref(&Settings::default()), "parakeet-tdt-0.6b-v3-int8");
+        // The default is Nemotron streaming at its default latency.
+        assert_eq!(
+            model_ref(&Settings::default()),
+            "nemotron-speech-streaming-en-0.6b-int8@560"
+        );
         // A latency setting does not change a Parakeet ref, so it never restarts the model.
         let with_latency =
             settings("{\"model\": \"parakeet-tdt-0.6b-v2-int8\", \"model_latency_ms\": 80}");
@@ -739,5 +862,38 @@ mod tests {
             let spec = jisuno_asr::setup::ModelRef::parse(name).expect(name);
             assert_eq!(spec.to_string(), name);
         }
+    }
+
+    #[test]
+    fn streaming_models_are_asked_for_live_text_more_often() {
+        assert_eq!(
+            partial_poll_ms("nemotron-speech-streaming-en-0.6b-int8@560"),
+            PARTIAL_POLL_STREAMING_MS
+        );
+        assert_eq!(
+            partial_poll_ms("nemotron-speech-streaming-en-0.6b-int8"),
+            PARTIAL_POLL_STREAMING_MS
+        );
+        assert_eq!(
+            partial_poll_ms("parakeet-tdt-0.6b-v3-int8"),
+            PARTIAL_POLL_MS
+        );
+        assert_eq!(partial_poll_ms("not-a-model"), PARTIAL_POLL_MS);
+    }
+
+    #[test]
+    fn the_fallback_is_parakeet_v3_and_only_for_other_models() {
+        let parakeet = settings("{\"model\": \"parakeet-tdt-0.6b-v3-int8\"}");
+        assert_eq!(model_ref(&parakeet), FALLBACK_MODEL);
+        let nemotron = "nemotron-speech-streaming-en-0.6b-int8@560";
+        assert_eq!(fallback_for(nemotron, true), Some(FALLBACK_MODEL));
+        // Not installed: nothing to fall back to.
+        assert_eq!(fallback_for(nemotron, false), None);
+        // Already on the fallback: a failure there is final.
+        assert_eq!(fallback_for(FALLBACK_MODEL, true), None);
+        assert_eq!(
+            fallback_for("parakeet-tdt-0.6b-v2-int8", true),
+            Some(FALLBACK_MODEL)
+        );
     }
 }

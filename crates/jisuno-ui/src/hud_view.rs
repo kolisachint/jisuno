@@ -9,12 +9,14 @@
 //! faces from `/System/Library/Fonts` at startup, since no font files ship
 //! with the app; on Linux it loads nothing.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
-    AnyWindowHandle, App, BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla, Rgba,
-    Stateful, StyledText, TextRun, UnderlineStyle, Window, WindowHandle,
+    canvas, div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    AnyWindowHandle, App, Bounds, BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla,
+    Pixels, Rgba, ScrollHandle, Stateful, StyledText, TextRun, UnderlineStyle, Window,
+    WindowHandle,
 };
 
 /// Load the macOS system faces at runtime: SF Pro (`SFNS.ttf`) and SF Mono
@@ -60,8 +62,8 @@ use crate::hud_model::{
 use crate::tokens::{
     mono_font, ui_font, CAPTION, HUD_BADGE_H, HUD_BAR_H, HUD_CHIP_H, HUD_CHIP_ORB, HUD_CONTROL,
     HUD_LOAD_BOTTOM, HUD_LOAD_INSET, HUD_MAX_W, HUD_ORB, HUD_PILL_MIN_W, HUD_PILL_PAD_L,
-    HUD_PILL_PAD_R, HUD_PILL_TOP_GAP, HUD_ROW_H, HUD_SHADOW_ALPHA, HUD_TEXT_RADIUS, HUD_TOKENS,
-    HUD_WAVE_BAR_W, HUD_WAVE_GAP,
+    HUD_PILL_PAD_R, HUD_PILL_TOP_GAP, HUD_ROW_H, HUD_SHADOW_ALPHA, HUD_TEXT_MAX_W, HUD_TEXT_RADIUS,
+    HUD_TOKENS, HUD_TRANSCRIPT_MAX_H, HUD_WAVE_BAR_W, HUD_WAVE_GAP, HUD_WINDOW_H, HUD_WINDOW_W,
 };
 use crate::tokens::{BODY, GRID};
 
@@ -84,6 +86,25 @@ pub fn update_hud_window(
     Ok(())
 }
 
+/// Show `state` (and the current key labels) in the open HUD window, the
+/// one window the app keeps for a whole session: states change in place, so
+/// no second pill ever fades in over the first.
+pub fn present_in_hud_window(
+    handle: AnyWindowHandle,
+    state: HudState,
+    keys: KeyLabels,
+    cx: &mut App,
+) -> anyhow::Result<()> {
+    let handle: WindowHandle<HudView> = handle
+        .downcast()
+        .ok_or_else(|| anyhow::anyhow!("HUD window changed type"))?;
+    handle.update(cx, |view, _, cx| {
+        view.keys = keys;
+        view.set_state(state, cx);
+    })?;
+    Ok(())
+}
+
 /// Close the HUD window, if it is still open.
 pub fn close_hud_window(handle: AnyWindowHandle, cx: &mut App) {
     if let Some(typed) = handle.downcast::<HudView>() {
@@ -93,12 +114,51 @@ pub fn close_hud_window(handle: AnyWindowHandle, cx: &mut App) {
     }
 }
 
-/// A HUD pill showing one state. The app replaces the state (and the view)
-/// on every HUD change; one state at a time (§3.2).
+/// How the HUD window lays out its pill: the transcript column's width (the
+/// app picks it from the display's size) and which window edge the pill
+/// hugs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudLayout {
+    /// Width of the live transcript column, in points.
+    pub text_w: f32,
+    /// The window sits above the line being typed: the pill hugs the
+    /// window's bottom edge, nearest the line, instead of its top.
+    pub anchor_bottom: bool,
+}
+
+impl Default for HudLayout {
+    fn default() -> Self {
+        Self {
+            text_w: HUD_TEXT_MAX_W,
+            anchor_bottom: false,
+        }
+    }
+}
+
+impl HudLayout {
+    /// The HUD window size for this layout: the transcript column plus the
+    /// pill's padding and room for the glow, as `HUD_WINDOW_W` is for the
+    /// default column.
+    pub fn window_size(&self) -> (f32, f32) {
+        (self.text_w + (HUD_WINDOW_W - HUD_TEXT_MAX_W), HUD_WINDOW_H)
+    }
+}
+
+/// A HUD pill showing one state at a time (§3.2). The app keeps one window
+/// per session and replaces the state in place.
 pub struct HudView {
     state: HudState,
     keys: KeyLabels,
     on_intent: Option<IntentCallback>,
+    /// The live transcript's scroll position.
+    transcript: ScrollHandle,
+    /// Keep the newest words in view. Off once the user scrolls back; on
+    /// again when they scroll to the bottom or a new session starts.
+    follow: bool,
+    /// The pill's bounds in window coordinates, from the last paint: the
+    /// only part of the window that takes the mouse (macOS hit testing).
+    pill_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    layout: HudLayout,
 }
 
 impl HudView {
@@ -110,13 +170,48 @@ impl HudView {
             state,
             keys,
             on_intent,
+            transcript: ScrollHandle::new(),
+            follow: true,
+            pill_bounds: Rc::new(Cell::new(None)),
+            layout: HudLayout::default(),
         }
     }
 
-    /// Replace the shown state (the app calls this, or rebuilds the view).
+    /// Start with `layout` instead of the default one.
+    pub fn with_layout(mut self, layout: HudLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    /// Lay the pill out for `layout` (column width, anchored edge).
+    pub fn set_layout(&mut self, layout: HudLayout, cx: &mut Context<Self>) {
+        if self.layout != layout {
+            self.layout = layout;
+            cx.notify();
+        }
+    }
+
+    /// The current layout.
+    pub fn layout(&self) -> HudLayout {
+        self.layout
+    }
+
+    /// Replace the shown state. A state without a transcript (decoding, a
+    /// result, an error) ends the session's scroll position, so the next
+    /// session starts at its newest words.
     pub fn set_state(&mut self, state: HudState, cx: &mut Context<Self>) {
+        if partial_text(&state).is_none() {
+            self.follow = true;
+            self.transcript = ScrollHandle::new();
+        }
         self.state = state;
         cx.notify();
+    }
+
+    /// The pill's bounds in window coordinates from the last paint, if it
+    /// has been painted: the window takes mouse input only there.
+    pub fn pill_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.pill_bounds.get()
     }
 
     /// Replace the key labels (after the user rebinds a key).
@@ -128,16 +223,58 @@ impl HudView {
 
 impl Render for HudView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // Follow the newest words unless the user scrolled back (read from
+        // the last layout); scrolling back to the bottom resumes following.
+        let max = self.transcript.max_offset().y;
+        if max > px(0.0) {
+            self.follow = self.transcript.offset().y <= -(max - px(FOLLOW_SLACK));
+        }
+        if self.follow {
+            self.transcript.scroll_to_bottom();
+        }
+        let scroll = TranscriptScroll {
+            handle: self.transcript.clone(),
+            text_w: self.layout.text_w,
+        };
+        let bounds_cell = self.pill_bounds.clone();
+        let island = hud_island_scrolling(
+            &self.state,
+            &self.keys,
+            self.on_intent.as_ref(),
+            Some(&scroll),
+        )
+        .child(
+            canvas(
+                move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
         // Transparent margins around the pill: the window is the fixed
         // HUD_WINDOW size, the pill sizes to its content and the rest shows
-        // the desktop through (the window background is transparent).
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(hud_island(&self.state, &self.keys, self.on_intent.as_ref()).flex_none())
+        // the desktop through (the window background is transparent). Above
+        // the caret's line the pill sits at the bottom, nearest the line.
+        let root = div().size_full().flex().flex_col().items_center();
+        let root = if self.layout.anchor_bottom {
+            root.justify_end().pb(px(HUD_PILL_TOP_GAP))
+        } else {
+            root
+        };
+        root.child(island.flex_none())
     }
+}
+
+/// How close to the bottom (px) still counts as following the newest words.
+const FOLLOW_SLACK: f32 = 6.0;
+
+/// The live transcript's scroll state, owned by the [`HudView`].
+pub struct TranscriptScroll {
+    handle: ScrollHandle,
+    /// Width of the transcript column ([`HudLayout::text_w`]).
+    text_w: f32,
 }
 
 /// A colour at `alpha`: `hex` is `0xRRGGBB`.
@@ -169,12 +306,12 @@ fn glow_colour(accent: HudAccent) -> u32 {
 
 /// The pill capsule: dark glass, a 1 px white rim, the drop shadow and the
 /// state glow (spec A). `radius` is half the row height, or 22 with text.
-fn pill(radius: f32, glow: u32) -> Div {
+fn pill(radius: f32, glow: u32, max_w: f32) -> Div {
     div()
         .relative()
         .mt(px(HUD_PILL_TOP_GAP))
         .min_w(px(HUD_PILL_MIN_W))
-        .max_w(px(HUD_MAX_W))
+        .max_w(px(max_w))
         .flex()
         .flex_col()
         .rounded(px(radius))
@@ -547,6 +684,18 @@ fn elapsed(ms: u64) -> Div {
 /// text area under the row for partials, notes and the confirm body. `keys`
 /// feeds the key hints; `on_intent` receives the control presses.
 pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentCallback>) -> Div {
+    hud_island_scrolling(state, keys, on_intent, None)
+}
+
+/// [`hud_island`] with the live transcript tracked by `scroll` (the
+/// [`HudView`] keeps it across states so the newest words stay in view).
+/// Without one the transcript still scrolls, from the top.
+pub fn hud_island_scrolling(
+    state: &HudState,
+    keys: &KeyLabels,
+    on_intent: Option<&IntentCallback>,
+    scroll: Option<&TranscriptScroll>,
+) -> Div {
     let model: HudModel = render_model(state, keys);
     let row_form = is_row(state);
     let row_h = if row_form { HUD_ROW_H } else { HUD_CHIP_H };
@@ -565,6 +714,9 @@ pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentC
     let has_text = partial.is_some() || !body.is_empty() || !notes.is_empty();
 
     let glow = glow_colour(model.accent);
+    // The transcript column's width: the view's layout, or the default for
+    // a still render (snapshots, tests).
+    let text_w = scroll.map_or(HUD_TEXT_MAX_W, |scroll| scroll.text_w);
     let mut pill_el = pill(
         if has_text {
             HUD_TEXT_RADIUS
@@ -572,6 +724,7 @@ pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentC
             row_h / 2.0
         },
         glow,
+        text_w + (HUD_MAX_W - HUD_TEXT_MAX_W),
     );
 
     // The row: orb, waveform, label, elapsed, meta, badge, controls.
@@ -619,7 +772,7 @@ pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentC
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .max_w(px(520.0))
+            .max_w(px(text_w))
             .px(px(18.0))
             .pb(px(GRID * 3.0));
         if let Some(text) = partial {
@@ -629,7 +782,12 @@ pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentC
                 stable_len(state),
                 LIVE_TAIL_CHARS,
             );
-            area = area.child(live_text(&spans, accent));
+            // While words arrive the pill holds its full width, so it does
+            // not grow word by word; the transcript scrolls once it fills
+            // the area.
+            area = area
+                .w(px(text_w))
+                .child(transcript(live_text(&spans, accent), scroll));
         }
         for line in body {
             area = area.child(
@@ -658,6 +816,64 @@ pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentC
     pill_el
 }
 
+/// The scrolling transcript: wraps to the area's width (no sideways
+/// scrolling), grows to [`HUD_TRANSCRIPT_MAX_H`], then scrolls vertically
+/// with a thin thumb on the right showing where the view is.
+fn transcript(text: Div, scroll: Option<&TranscriptScroll>) -> Div {
+    let mut scroller = div()
+        .id("hud-transcript")
+        .w_full()
+        .max_h(px(HUD_TRANSCRIPT_MAX_H))
+        .overflow_y_scroll()
+        .pr(px(10.0))
+        .child(text);
+    let mut wrap = div().relative().w_full();
+    if let Some(scroll) = scroll {
+        scroller = scroller.track_scroll(&scroll.handle);
+        if let Some((top, height)) = scroll_thumb(&scroll.handle) {
+            wrap = wrap.child(
+                div()
+                    .absolute()
+                    .right(px(0.0))
+                    .top(px(top))
+                    .w(px(SCROLL_THUMB_W))
+                    .h(px(height))
+                    .rounded_full()
+                    .bg(tint(HUD_TOKENS.soft, 0.55)),
+            );
+        }
+    }
+    wrap.child(scroller)
+}
+
+/// Width of the transcript's scroll thumb.
+const SCROLL_THUMB_W: f32 = 4.0;
+/// The shortest the thumb gets, so it stays easy to see.
+const SCROLL_THUMB_MIN_H: f32 = 18.0;
+
+/// The thumb's (top, height) in px from the last layout, or `None` when the
+/// transcript fits (nothing to scroll).
+fn scroll_thumb(handle: &ScrollHandle) -> Option<(f32, f32)> {
+    let viewport = f32::from(handle.bounds().size.height);
+    let max = f32::from(handle.max_offset().y);
+    thumb_geometry(viewport, max, -f32::from(handle.offset().y))
+}
+
+/// Thumb geometry for a `viewport` px tall view over `viewport + max` px of
+/// content, scrolled `scrolled` px down: (top, height), or `None` when
+/// nothing scrolls.
+pub fn thumb_geometry(viewport: f32, max: f32, scrolled: f32) -> Option<(f32, f32)> {
+    if viewport <= 0.0 || max <= 0.5 {
+        return None;
+    }
+    let content = viewport + max;
+    let height = (viewport * viewport / content)
+        .max(SCROLL_THUMB_MIN_H)
+        .min(viewport);
+    let fraction = (scrolled / max).clamp(0.0, 1.0);
+    Some((fraction * (viewport - height), height))
+}
+
 fn word_confidence(state: &HudState) -> &[f32] {
     match state {
         HudState::ListeningDictate {
@@ -675,5 +891,37 @@ fn stable_len(state: &HudState) -> Option<usize> {
         HudState::ListeningDictate { stable_len, .. }
         | HudState::ListeningCommand { stable_len, .. } => *stable_len,
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_grows_with_the_transcript_column() {
+        assert_eq!(
+            HudLayout::default().window_size(),
+            (HUD_WINDOW_W, HUD_WINDOW_H)
+        );
+        let wide = HudLayout {
+            text_w: 756.0,
+            anchor_bottom: true,
+        };
+        assert_eq!(wide.window_size(), (756.0 + 80.0, HUD_WINDOW_H));
+    }
+
+    #[test]
+    fn thumb_tracks_the_scroll_position() {
+        assert_eq!(thumb_geometry(180.0, 0.0, 0.0), None);
+        assert_eq!(thumb_geometry(0.0, 100.0, 0.0), None);
+        // Content twice the viewport: half-height thumb, top to bottom.
+        assert_eq!(thumb_geometry(180.0, 180.0, 0.0), Some((0.0, 90.0)));
+        assert_eq!(thumb_geometry(180.0, 180.0, 180.0), Some((90.0, 90.0)));
+        assert_eq!(thumb_geometry(180.0, 180.0, 90.0), Some((45.0, 90.0)));
+        // Very long content: the thumb keeps its minimum height.
+        let (top, height) = thumb_geometry(180.0, 100_000.0, 100_000.0).unwrap_or_default();
+        assert_eq!(height, SCROLL_THUMB_MIN_H);
+        assert!((top - (180.0 - SCROLL_THUMB_MIN_H)).abs() < 1e-3);
     }
 }

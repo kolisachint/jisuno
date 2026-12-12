@@ -38,6 +38,26 @@ pub fn is_crashed(err: &anyhow::Error) -> bool {
     err.downcast_ref::<WorkerCrashed>().is_some()
 }
 
+/// A call got no reply in time while the child was still running. The
+/// child may be wedged; callers that cannot wait decide whether to drop it.
+#[derive(Debug)]
+pub struct WorkerTimedOut {
+    what: String,
+}
+
+impl std::fmt::Display for WorkerTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "worker {} timed out", self.what)
+    }
+}
+
+impl std::error::Error for WorkerTimedOut {}
+
+/// True when `err` is (or wraps) a [`WorkerTimedOut`].
+pub fn is_timed_out(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<WorkerTimedOut>().is_some()
+}
+
 type HypWaiter = mpsc::Sender<Result<Hypothesis, String>>;
 
 #[derive(Default)]
@@ -210,7 +230,13 @@ impl AsrWorker {
         self.send(REQ_STATUS, &[])?;
         match rx.recv_timeout(timeout) {
             Ok(json) => Ok(json),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.timeout_or_crash("STATUS")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Free the slot so one slow reply does not refuse every later
+                // STATUS; a late reply then answers the next call, which is
+                // harmless for a status snapshot.
+                self.pending.lock().expect("pending mutex poisoned").status = None;
+                Err(self.timeout_or_crash("STATUS"))
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(WorkerCrashed.into()),
         }
     }
@@ -229,7 +255,10 @@ impl AsrWorker {
         self.send(REQ_PING, &[])?;
         match rx.recv_timeout(timeout) {
             Ok(()) => Ok(()),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.timeout_or_crash("PING")),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.pending.lock().expect("pending mutex poisoned").pong = None;
+                Err(self.timeout_or_crash("PING"))
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(WorkerCrashed.into()),
         }
     }
@@ -303,10 +332,14 @@ impl AsrWorker {
     }
 
     /// A call that got no reply: blame the child when it is dead, else a
-    /// plain timeout (the waiter stays registered; a late reply is dropped).
+    /// [`WorkerTimedOut`]. LOAD and hypothesis waiters stay registered (a late
+    /// reply is dropped); STATUS and PING free theirs.
     fn timeout_or_crash(&self, what: &str) -> anyhow::Error {
         if self.is_alive() {
-            anyhow!("worker {what} timed out")
+            WorkerTimedOut {
+                what: what.to_string(),
+            }
+            .into()
         } else {
             WorkerCrashed.into()
         }

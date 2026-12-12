@@ -5,6 +5,10 @@ Settings has eight panes. Each control writes its file at once, and the app relo
 source of truth. Settings is a view over them: any change you make in a file shows in Settings, and the
 reverse.
 
+The window can be resized; it starts at its usual size and goes down to 640 x 420 points. To zoom, press
+**⌘ =** / **⌘ +** to zoom in, **⌘ -** to zoom out and **⌘ 0** to reset (Ctrl on Linux), or use the Zoom
+control at the bottom of the sidebar. Zoom goes from 70% to 200% and lasts until the app quits.
+
 The window has a sidebar on the left with the app name and the version and model line, then the eight panes.
 Each pane is a page header and a set of cards. A card groups related rows. A row has its name and a short
 description on the left, and its control on the right. Settings keys (for example `hud_confidence`) are shown
@@ -27,7 +31,7 @@ in the file and in [Config files](config-files.md), not in the rows.
 
 | Control | Key | Default | Notes |
 |---|---|---|---|
-| Position | `hud` | Notch | Notch, Cursor or Off. Off hides the HUD. Failures still show in the popover and the icon. |
+| Position | `hud` | Text cursor | Text cursor, Notch, Mouse or Off. Text cursor puts the HUD beside the line you are typing (Notch when the app does not report its cursor). Off hides the HUD. Failures still show in the popover and the icon. |
 | Live text | `partials` | on | Shows finished segments in the HUD while you speak. Needs a warm model. |
 | Show confidence | `hud_confidence` | on | Shows the confidence badge in the HUD and marks low-confidence words in live text. |
 
@@ -37,6 +41,7 @@ in the file and in [Config files](config-files.md), not in the rows.
 |---|---|---|---|
 | Insert text by | `insert` | Paste | Paste keeps the clipboard. Type is used for apps in `insert_type_apps` and when paste fails. |
 | Apps that take typing | `insert_type_apps` | none | Bundle IDs (macOS), shown as a list. |
+| Dictionary | `dictionary` | none | The number of words, and **Edit**, which opens `settings.json` at the dictionary. See [Dictation](dictation.md#personal-dictionary). |
 | Restore clipboard | `restore_clipboard` | on | Puts the previous clipboard back after a paste. |
 
 **Session** card:

@@ -75,6 +75,19 @@ pub(crate) struct HudWindow {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) dismiss_at: Option<Instant>,
     pub(crate) sticky: bool,
+    /// Where the window was opened (or last moved) and its layout.
+    pub(crate) place: HudPlace,
+}
+
+/// Where a HUD window goes and how its pill is laid out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HudPlace {
+    /// Top-left corner, GPUI global points.
+    pub(crate) origin: (f64, f64),
+    pub(crate) layout: jisuno_ui::hud_view::HudLayout,
+    /// At an explicit point (mouse or caret), not the notch: Linux opens
+    /// the layer surface there instead of top centre.
+    pub(crate) free: bool,
 }
 
 pub(crate) struct ListeningUi {
@@ -168,6 +181,9 @@ pub(crate) struct AppState {
     pub(crate) model_state: ModelState,
     pub(crate) model_gen: u64,
     pub(crate) model_name: String,
+    /// The ref loaded in place of `model_name` when the selection is not
+    /// downloaded or failed to load (Parakeet v3); `None` uses the selection.
+    pub(crate) fallback_model: Option<String>,
     /// Streaming utterance against the helper child: `Some` while the mic
     /// is open (or the key-up transcribe is queued). Ids are app-local
     /// (0 is reserved for the worker one-shot path); the machine's
@@ -238,6 +254,12 @@ pub(crate) struct AppState {
     /// Shared with the `ShouldCapture` closure, which cannot borrow state.
     pub(crate) tap_capture: Arc<AtomicBool>,
     pub(crate) settings_win: Option<SettingsHandle>,
+    /// Settings window zoom (1.0 = 100 %), kept for the app session so a
+    /// reopened window keeps it.
+    pub(crate) settings_zoom: f32,
+    /// When the popover last closed on focus loss: the status-item click
+    /// that caused it must not reopen it.
+    pub(crate) popover_focus_closed_at: Option<Instant>,
     pub(crate) settings_tx: mpsc::Sender<SettingsIntent>,
     pub(crate) settings_rx: mpsc::Receiver<SettingsIntent>,
     pub(crate) welcome_win: Option<WelcomeHandle>,

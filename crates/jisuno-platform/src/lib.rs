@@ -13,6 +13,7 @@
 //! unit-tested on all OSes.
 
 pub mod actions;
+pub mod caret;
 pub mod frontmost;
 pub mod hud_placement;
 pub mod insert;

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use jisuno_asr::worker::{is_crashed, AsrWorker};
+use jisuno_asr::worker::{is_crashed, is_timed_out, AsrWorker};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -131,6 +131,26 @@ fn crash_mid_utterance_fails_pending_calls() {
     assert!(is_crashed(&err), "want WorkerCrashed, got {err:#}");
     assert!(!w.is_alive());
     assert!(is_crashed(&w.ping(TIMEOUT).unwrap_err()));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_stalled_child_times_out_and_status_recovers() {
+    let w = spawn_fake();
+    w.load("x", TIMEOUT).expect("load");
+    let pid = w.pid() as libc::pid_t;
+    // SIGSTOP: the child is alive but answers nothing, like a wedged decode.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    let err = w.status(Duration::from_millis(200)).unwrap_err();
+    assert!(is_timed_out(&err), "want WorkerTimedOut, got {err:#}");
+    assert!(!is_crashed(&err));
+    w.begin(3).expect("begin");
+    let err = w.finish(3, Duration::from_millis(200)).unwrap_err();
+    assert!(is_timed_out(&err), "want WorkerTimedOut, got {err:#}");
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+    // The timed-out STATUS freed its slot: the next one is not refused.
+    w.status(TIMEOUT).expect("status after the stall");
+    w.unload().expect("unload");
 }
 
 /// Real-model parity and overhead (ignored: needs the installed model).

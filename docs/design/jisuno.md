@@ -333,7 +333,7 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
 3. Pause and resume: ⌃⌥P (`voice.pause`, listening context) on both platforms, in hands-free sessions. Paused audio
    is not sent to the model and the dictation limit stops.
 4. A second ASR family: Nemotron Speech Streaming 0.6B int8, cache-aware, with 80, 160, 560 and 1120 ms chunks.
-   The default is 560 ms (provisional). Parakeet v3 stays the default model. The weights are under the NVIDIA Open
+   The default is 560 ms (provisional). Parakeet v3 stays the default model (superseded 2026-12-12: Nemotron is the app default). The weights are under the NVIDIA Open
    Model License, which requires its licence text with redistributed copies (`MODELS_NOTICE.md`).
 5. The HUD is a pill with a confidence badge gated by `hud_confidence` (default on). Palettes are `jisuno-dark`
    (default) and `jisuno-light`, with the token values in `app-ui.md` §1.1.
@@ -349,6 +349,41 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
    "new paragraph" as line breaks, and removal of the filler words "um", "uh", "uhm" and "erm" before
    insert and Recent. Off keeps the model's text as it is. Voice editing ("delete that") stays out of v1.
    No Settings UI control yet; the key is in `settings.json`.
+
+**2026-12-12** (owner request: UI fixes, model reliability, streaming default; supersedes round 7 item 4 on the default model)
+1. The app's default model is Nemotron Speech Streaming 0.6B int8 at 560 ms. Parakeet v3 is the fallback: when the
+   selected model is not downloaded or fails to load and v3 is installed, the app loads v3 for that run and shows a
+   HUD note; the selection in `settings.json` does not change. Downloading the selection or choosing another model
+   ends the fallback. Existing `settings.json` files keep the model they name. The CLI commands (`setup`,
+   `transcribe`, `serve`) keep Parakeet v3 as their default.
+2. Unloading during a load cancels the load. A failed load reads as cold and is retried on the next hold. A helper
+   call that times out while the helper is still running (a partial past 30 s, a decode past its budget) drops the
+   helper like a crash, so the next hold starts a fresh one instead of waiting behind it.
+3. The HUD uses one window per session, updated in place; states no longer close and reopen windows, which showed
+   two pills during the fade. Live text keeps the last 40,000 characters (was 90) in a wrapped, vertically scrolling
+   area up to 600 pt wide and 180 pt tall, which follows new text unless the user scrolls up. On macOS the window
+   passes clicks through except over the pill, so the transcript can be scrolled.
+4. The Settings window is resizable (minimum 640 x 420) and zooms from 70% to 200% in 10% steps: Cmd + / Cmd - /
+   Cmd 0 (Ctrl on Linux), or the Zoom control under the sidebar. The zoom lasts for the app session.
+5. The menu bar popover is a pop-up panel above other windows on every Space, and a click on the status item right
+   after the popover closed on focus loss no longer reopens it. The status item sets an autosave name and stays
+   visible. Opening the popover activates the app, so it takes focus and shows in front of the active app instead
+   of behind it.
+6. Input Monitoring reads as allowed while the key tap runs, whatever `IOHIDCheckAccess` reports (that check can
+   stay stale after a grant, mostly for re-signed builds). The tap is retried every 2 s while it is down, without
+   waiting for the check, and a tap that starts after launch clears the launch error.
+7. New `hud` value `caret`, now the default: the HUD opens next to the focused app's text caret (Accessibility
+   `AXSelectedTextRange` + `AXBoundsForRange`, 80 ms messaging timeout), below the caret's line or above it when
+   there is no room below, never over it, kept on the caret's display. Apps that report no caret get the notch
+   position. The window stays put for the session; a new session moves a reused window to the new caret. On macOS
+   the live text column is half the display width, 420 to 960 pt (was a fixed 600). Existing `settings.json` files
+   keep the `hud` they name.
+8. Live text is polled every 100 ms for a cache-aware model (Nemotron), 400 ms for Parakeet, so a decoded chunk
+   reaches the HUD within about 100 ms instead of up to 400 ms.
+9. New `settings.json` key `dictionary` (object, default empty): whole-word, case-insensitive replacements applied
+   to final dictated text after `dictation_cleanup`, longest key first, not to live text. Settings shows the count
+   and an Edit button that opens `settings.json`, adding an empty `dictionary` when the file has none. It does not
+   bias the model; vocabulary biasing is left open.
 
 ## 11. Open questions
 

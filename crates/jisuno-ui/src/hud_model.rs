@@ -480,12 +480,31 @@ pub fn tail_text(text: &str, max_chars: usize) -> &str {
     &text[idx..]
 }
 
-/// How many characters of partial text the HUD keeps (§3.3 H4).
-pub const PARTIAL_TAIL_CHARS: usize = 90;
+/// How many characters of partial text the HUD keeps (§3.3 H4). The live
+/// transcript scrolls, so this only bounds memory and layout cost for very
+/// long hands-free sessions (about an hour of speech).
+pub const PARTIAL_TAIL_CHARS: usize = 40_000;
 
-/// How many characters the pill's live-text area keeps: two lines of BODY
-/// text at the 520 pt max width (§3, H4/H5).
-pub const LIVE_TAIL_CHARS: usize = 130;
+/// How many characters the pill's live-text area draws: the whole kept
+/// partial (the area scrolls, newest words at the bottom).
+pub const LIVE_TAIL_CHARS: usize = PARTIAL_TAIL_CHARS;
+
+/// Drop the confidence entries of the words that [`tail_text`] cut from the
+/// front of `text`, so the scores stay aligned with the kept words.
+/// `word_confidence` is aligned with the words of the full `text`.
+pub fn tail_word_confidence(text: &str, tail: &str, word_confidence: &[f32]) -> Vec<f32> {
+    let cut = text.len().saturating_sub(tail.len());
+    if cut == 0 {
+        return word_confidence.to_vec();
+    }
+    // Words that end inside the cut prefix are gone (a word split by the cut
+    // keeps its score, since its tail is still shown).
+    let dropped = word_ranges(text)
+        .into_iter()
+        .take_while(|&(_, end)| end <= cut)
+        .count();
+    word_confidence.iter().skip(dropped).copied().collect()
+}
 
 /// The partial text of a listening state, when it has any words.
 pub fn partial_text(state: &HudState) -> Option<&str> {
@@ -799,6 +818,25 @@ pub fn format_elapsed(ms: u64) -> String {
 }
 
 /// One sample of every state, in spec order, for the gallery and eyeballing.
+/// A long dictation for the scrolling-transcript sample: more words than
+/// the transcript area shows, so it scrolls with the newest words at the
+/// bottom.
+pub const LONG_TRANSCRIPT_SAMPLE: &str = "Okay, notes from the planning call. \
+We agreed to ship the settings window changes first, then the transcription \
+popup, and then the model reliability work. The popup has to cope with long \
+sessions, so it keeps the whole transcript and scrolls instead of cutting it \
+to the last line. Sam asked whether the scroll position should follow the \
+newest words; yes, unless I scroll back to read something, and then it stays \
+put until I scroll down again. Next, the menu bar item: it must stay visible \
+and open its panel on the first click every time. For the model, a stuck load \
+should never leave the app waiting; if the streaming model fails we fall back \
+to Parakeet and say so in the HUD. Action items: Priya owns the release notes, \
+I will write the test plan, and we meet again on Thursday to review the build \
+on a real Mac with real audio before anything goes out. One more thing before \
+we wrap: the settings window should open at its usual size but stretch when \
+dragged, and zoom in and out for anyone who finds the text small. That covers \
+everything on the list for this week.";
+
 pub fn all_samples() -> Vec<(&'static str, HudState)> {
     vec![
         (
@@ -1133,6 +1171,38 @@ pub fn all_samples() -> Vec<(&'static str, HudState)> {
         (
             "model downloading",
             HudState::ModelDownloading { percent: 42 },
+        ),
+        (
+            "H4 long hands-free transcript",
+            HudState::ListeningDictate {
+                level: 0.5,
+                hands_free: true,
+                loading: None,
+                partial: Some(LONG_TRANSCRIPT_SAMPLE.to_string()),
+                countdown_ms: None,
+                bluetooth: false,
+                missing_device: None,
+                confidence: None,
+                word_confidence: Vec::new(),
+                stable_len: None,
+                level_history: Vec::new(),
+            },
+        ),
+        (
+            "H4 short partial",
+            HudState::ListeningDictate {
+                level: 0.6,
+                hands_free: false,
+                loading: None,
+                partial: Some("Remind me to send the deck".to_string()),
+                countdown_ms: None,
+                bluetooth: false,
+                missing_device: None,
+                confidence: None,
+                word_confidence: Vec::new(),
+                stable_len: None,
+                level_history: Vec::new(),
+            },
         ),
     ]
 }
@@ -1495,6 +1565,25 @@ mod tests {
         assert_eq!(m.primary_text, "Model downloading · 42%");
         assert_eq!(m.progress, Some(0.42));
         assert_eq!(m.dismiss_after_ms, None);
+    }
+
+    #[test]
+    fn tail_word_confidence_drops_cut_words() {
+        let text = "one two three four";
+        let tail = tail_text(text, 9); // "hree four"
+        assert_eq!(
+            tail_word_confidence(text, tail, &[0.1, 0.2, 0.3, 0.4]),
+            vec![0.3, 0.4]
+        );
+        assert_eq!(
+            tail_word_confidence(text, text, &[0.1, 0.2]),
+            vec![0.1, 0.2]
+        );
+        let tail = tail_text(text, 4); // "four"
+        assert_eq!(
+            tail_word_confidence(text, tail, &[0.1, 0.2, 0.3]),
+            Vec::<f32>::new()
+        );
     }
 
     #[test]

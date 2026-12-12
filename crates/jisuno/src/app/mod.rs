@@ -416,7 +416,21 @@ pub fn run(opts: AppOptions) {
             KeyTap::start(tap_config, should_capture)
         };
         let (tap, tap_rx) = match tap_started {
-            Ok((tap, rx)) => (Some(tap), Some(rx)),
+            Ok((tap, rx)) => {
+                // A running tap is the proof that keys reach the app. The
+                // Input Monitoring check can still answer "denied" (a grant
+                // made for an earlier build, or a tap allowed through
+                // Accessibility), so never warn about it while keys work.
+                if missing.iter().any(|(p, _)| *p == Pane::InputMonitoring) {
+                    stamp(start, "input monitoring: check says no, but the tap runs");
+                    let notice = hotkeys_missing_message();
+                    startup_errors.retain(|hud| {
+                        !matches!(hud, UiHud::ConfigError { message, .. } if message == notice)
+                    });
+                    status.set_permission(Pane::InputMonitoring, true);
+                }
+                (Some(tap), Some(rx))
+            }
             Err(e) if cfg!(target_os = "linux") => {
                 stamp(start, &format!("no event tap: {e:#}"));
                 (None, None)
@@ -465,6 +479,7 @@ pub fn run(opts: AppOptions) {
             model_state: ModelState::Unloaded,
             model_gen: 0,
             model_name: model_ref(&settings),
+            fallback_model: None,
             stream: None,
             stream_seq: 0,
             stream_begun: false,
@@ -505,6 +520,8 @@ pub fn run(opts: AppOptions) {
             key_capturing: None,
             tap_capture,
             settings_win: None,
+            settings_zoom: 1.0,
+            popover_focus_closed_at: None,
             settings_tx,
             settings_rx,
             download: None,

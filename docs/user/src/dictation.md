@@ -85,8 +85,12 @@ hold starts.
 
 ## Live partials
 
-With `partials` set to `true` (default), the HUD shows text once a phrase is finished. A phrase ends at a
-pause of about 0.5 s after at least 1 s of speech. Partial text therefore appears at pauses, not word by word.
+With `partials` set to `true` (default), the HUD shows text while you speak. With Nemotron (the default
+model) words appear chunk by chunk, every `model_latency_ms` (560 ms by default); Jisuno asks for new
+words every 100 ms, so each chunk shows as soon as it is decoded. A lower `model_latency_ms` (80 or 160)
+shows words sooner at some cost in accuracy and CPU. With Parakeet the HUD
+shows text once a phrase is finished. A phrase ends at a
+pause of about 0.5 s after at least 1 s of speech, so Parakeet text appears at pauses, not word by word.
 A shorter cut (0.2 s) split phrases mid-word and decoded them empty, so 0.5 s is the default.
 Speech with no pause for 8 s is cut anyway, so text still appears during a long burst. Partials need a warm
 model. The partial text is only a preview. Only the final text is inserted, when you release the key.
@@ -104,14 +108,24 @@ Dictations into the same app read as one text. Jisuno adds one space before a di
 
 - The HUD is a dark pill. The orb on the left shows the state. Then a 13-bar level meter, the label
   (`Dictate`, `Command`, `Paused`, `Processing…`, `Done`), and a confidence badge such as `98%` when the
-  model reports one. Live text appears in a second line under the pill as words are confirmed. Words the
+  model reports one. Live text appears under the pill as words are confirmed. It wraps and grows to about
+  ten lines, then scrolls; it keeps the newest text in view unless you scroll up, and a thin bar on the
+  right shows where you are. The whole text of a session stays, up to the `dictation_limit_s` cap
+  (at most 10 minutes). Words the
   model is unsure of are underlined. Set `hud_confidence` to `false` to hide the badge and the underline.
-- Where the HUD appears is set by `hud`: `notch` (default), `cursor` or `off`. Set it in **Settings →
-  General** (Overlay → Position).
+- Where the HUD appears is set by `hud`: `caret` (default), `notch`, `cursor` or `off`. Set it in
+  **Settings → General** (Overlay → Position).
+  - `caret` (Text cursor): next to the text cursor of the app you are typing in, just below the line, or
+    just above it near the bottom of the screen, so it never covers the words you are writing. It opens
+    where the cursor is when you start speaking and stays there for that session. Apps that do not report
+    their text cursor to Accessibility (some terminals, games and web views) get the `notch` position
+    instead. macOS only; on Linux `caret` uses the top of the screen.
   - `notch`: hangs 8 points below the notch on a Mac that has one. On a Mac without a notch it sits under
     the menu bar, centred.
-  - `cursor`: 24 points below the mouse pointer, centred. It follows the pointer, not the text caret.
-  - The HUD does not take clicks, except the pause and stop buttons of a hands-free session. A click
+  - `cursor` (Mouse): 24 points below the mouse pointer, centred.
+  - On macOS the live text column is half the screen's width (420 to 960 points), so a large screen shows
+    more words per line.
+  - The HUD takes clicks and scrolling only on the pill itself (its buttons and the live text). A click
     elsewhere on the area under it reaches the window below.
 - Short tones play on start, stop and cancel when `sounds` is `true` (default). Dictation and command
   mode use different tones.
@@ -119,6 +133,25 @@ Dictations into the same app read as one text. Jisuno adds one space before a di
 ## What dictation does not do
 
 Jisuno does not edit text by voice ("delete that"). The model's own punctuation and casing are used.
+
+## Personal dictionary
+
+For words the model keeps getting wrong (names, product words, jargon), add them to `dictionary` in
+`settings.json`: each key is what Jisuno writes today, each value is how it should be written.
+
+```json
+"dictionary": {
+  "jisu no": "Jisuno",
+  "cube control": "kubectl"
+}
+```
+
+**Settings → General → Insertion → Dictionary → Edit** opens `settings.json` with the dictionary in it
+(it adds an empty one if the file has none). Save the file and the next dictation uses it. Keys match
+whole words in any case (`jisu no` also matches `Jisu-no`, never `jisunot`), and a longer key wins over a
+shorter one inside it. The replacement is written exactly as you typed it. The dictionary changes the
+inserted text and Recent; the live text in the HUD still shows what the model heard. It does not teach the
+model new words, so a word it hears differently each time needs a key for each spelling.
 
 The opt-in setting `dictation_cleanup` (`settings.json`, off by default; no Settings control yet) turns
 spoken punctuation into punctuation ("comma", "colon", "semicolon", "question mark", "exclamation mark",

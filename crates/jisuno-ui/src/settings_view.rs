@@ -1,6 +1,8 @@
-//! The Settings window view (macOS and Linux): renders a [`SettingsModel`] at
-//! 860 x 580 (`spec-ui.md` B): a 208 pt sidebar on `ground`, the pane on `bg`,
-//! and cards of rows built from `components`. System fonts (see `tokens::ui_font`).
+//! The Settings window view (macOS and Linux): renders a [`SettingsModel`]
+//! filling its window (opens at 860 x 580, `spec-ui.md` B, and resizes): a
+//! 208 pt sidebar on `ground`, the pane on `bg`, and cards of rows built from
+//! `components`. System fonts (see `tokens::ui_font`). Every length is in rems
+//! (`tokens::u`), so the host's window rem size zooms the whole view.
 //!
 //! The view emits [`SettingsIntent`]s through the callback; the host writes
 //! files and feeds updated models back. Key recording: the key cell enters
@@ -9,7 +11,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
+use gpui::{div, prelude::*, rgb, Div, FontWeight};
 use jisuno_logic::keybindings::Platform;
 
 use crate::components::{
@@ -18,13 +20,14 @@ use crate::components::{
     tappable_row, tinted, toggle, ButtonKind, Segment, Tap, Tone,
 };
 use crate::settings_model::{
-    AppearanceModel, AudioModel, CardAction, CardDownload, CardStatus, FileRow, GeneralModel,
-    KeybindingRow, ModelCard, ModelPaneModel, Pane, PerfRow, SettingsIntent, SettingsModel,
+    zoom_label, AppearanceModel, AudioModel, CardAction, CardDownload, CardStatus, FileRow,
+    GeneralModel, KeybindingRow, ModelCard, ModelPaneModel, Pane, PerfRow, SettingsIntent,
+    SettingsModel, ZoomChange,
 };
 use crate::tokens::{
-    parse_hex, ui_font, Theme, BODY, CARD_RADIUS, CARD_ROW_MIN_H, LABEL, RADIUS_KBD, RADIUS_WINDOW,
-    SECTION_GAP, SETTINGS_BODY_PAD, SETTINGS_NAV_W, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W,
-    SIDEBAR_HEADER_ORB, SIDEBAR_ITEM_H, TITLE,
+    parse_hex, u, ui_font, Theme, BODY, CARD_RADIUS, CARD_ROW_MIN_H, LABEL, RADIUS_KBD,
+    RADIUS_WINDOW, SECTION_GAP, SETTINGS_BODY_PAD, SETTINGS_NAV_W, SIDEBAR_HEADER_ORB,
+    SIDEBAR_ITEM_H, TITLE, ZOOM_MAX, ZOOM_MIN,
 };
 
 /// Host callback: receives the intent plus the GPUI window/app so the
@@ -123,10 +126,9 @@ fn int_stepper(
 /// Render the Settings window. `on_intent` receives every interaction.
 pub fn settings_view(model: &SettingsModel, theme: &Theme, on_intent: SettingsEmit) -> Div {
     div()
-        .w(px(SETTINGS_WINDOW_W))
-        .h(px(SETTINGS_WINDOW_H))
+        .size_full()
         .bg(rgb(theme.palette.bg))
-        .rounded(px(RADIUS_WINDOW))
+        .rounded(u(RADIUS_WINDOW))
         .overflow_hidden()
         .flex()
         .flex_row()
@@ -135,13 +137,13 @@ pub fn settings_view(model: &SettingsModel, theme: &Theme, on_intent: SettingsEm
             div()
                 .id("settings-pane")
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(u(0.0))
                 .h_full()
                 .overflow_y_scroll()
                 .bg(rgb(theme.palette.bg))
-                .px(px(SETTINGS_BODY_PAD))
-                .pt(px(SETTINGS_BODY_PAD))
-                .pb(px(SETTINGS_BODY_PAD))
+                .px(u(SETTINGS_BODY_PAD))
+                .pt(u(SETTINGS_BODY_PAD))
+                .pb(u(SETTINGS_BODY_PAD))
                 .child(pane_body(model, theme, &on_intent)),
         )
 }
@@ -161,24 +163,24 @@ fn pane_glyph(pane: Pane) -> &'static str {
 }
 
 fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Div {
-    let mut nav = div().flex().flex_col().gap(px(2.0)).pt(px(SECTION_GAP));
+    let mut nav = div().flex().flex_col().gap(u(2.0)).pt(u(SECTION_GAP));
     for pane in Pane::all() {
         nav = nav.child(sidebar_item(pane, pane == model.pane, theme, on_intent));
     }
     let header = div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(4.0))
+        .gap(u(10.0))
+        .px(u(4.0))
         .child(mic_orb(SIDEBAR_HEADER_ORB))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .min_w(px(0.0))
+                .min_w(u(0.0))
                 .child(
                     div()
-                        .text_size(px(TITLE.size))
+                        .text_size(u(TITLE.size))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_family(ui_font())
                         .text_color(rgb(theme.palette.text))
@@ -189,36 +191,56 @@ fn sidebar(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
     // Two lines: the model (with its latency) and its state.
     let (model_name, model_state) = model.model.sidebar_parts();
     let model_line = div()
-        .px(px(4.0))
-        .pt(px(8.0))
+        .px(u(4.0))
+        .pt(u(8.0))
         .flex()
         .flex_col()
         .child(caption(model_name, theme))
         .child(caption(model_state, theme));
     div()
-        .w(px(SETTINGS_NAV_W))
+        .w(u(SETTINGS_NAV_W))
         .h_full()
         .flex_shrink_0()
         .bg(rgb(theme.palette.ground))
-        .px(px(12.0))
-        .pt(px(18.0))
+        .px(u(12.0))
+        .pt(u(18.0))
         .flex()
         .flex_col()
         .child(header)
         .child(model_line)
         .child(nav)
+        .child(div().flex_1())
+        .child(zoom_row(model.zoom, theme, on_intent))
+}
+
+/// The sidebar's zoom stepper (`−  100%  +`): the same steps as Cmd/Ctrl
+/// with `-`, `=` and `0`.
+fn zoom_row(zoom: f32, theme: &Theme, on_intent: &SettingsEmit) -> Div {
+    let out = (zoom > ZOOM_MIN + 1e-3)
+        .then(|| emit_tap(on_intent, SettingsIntent::Zoom(ZoomChange::Out)));
+    let zin =
+        (zoom < ZOOM_MAX - 1e-3).then(|| emit_tap(on_intent, SettingsIntent::Zoom(ZoomChange::In)));
+    div()
+        .px(u(4.0))
+        .pb(u(14.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(u(8.0))
+        .child(caption("Zoom", theme))
+        .child(stepper(zoom_label(zoom), theme, out, zin))
 }
 
 fn sidebar_item(pane: Pane, selected: bool, theme: &Theme, on_intent: &SettingsEmit) -> Div {
     let mut item = div()
         .relative()
-        .h(px(SIDEBAR_ITEM_H))
-        .px(px(10.0))
+        .h(u(SIDEBAR_ITEM_H))
+        .px(u(10.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .rounded(px(8.0))
-        .text_size(px(BODY.size))
+        .gap(u(10.0))
+        .rounded(u(8.0))
+        .text_size(u(BODY.size))
         .font_family(ui_font());
     if selected {
         item = item
@@ -228,10 +250,10 @@ fn sidebar_item(pane: Pane, selected: bool, theme: &Theme, on_intent: &SettingsE
             .child(
                 div()
                     .absolute()
-                    .left(px(0.0))
-                    .top(px((SIDEBAR_ITEM_H - 16.0) / 2.0))
-                    .w(px(3.0))
-                    .h(px(16.0))
+                    .left(u(0.0))
+                    .top(u((SIDEBAR_ITEM_H - 16.0) / 2.0))
+                    .w(u(3.0))
+                    .h(u(16.0))
                     .rounded_full()
                     .bg(rgb(theme.dictate_fill)),
             );
@@ -261,7 +283,7 @@ fn page(title: &str, subtitle: &str, sections: Vec<Div>, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(SECTION_GAP))
+        .gap(u(SECTION_GAP))
         .child(page_header(title, subtitle, theme))
         .children(sections)
 }
@@ -285,9 +307,14 @@ fn general_pane(general: &GeneralModel, theme: &Theme, on_intent: &SettingsEmit)
         vec![
             card_row(
                 "Position",
-                Some("Where the HUD appears. Off hides it; failures still show in the popover and icon."),
+                Some("Where the HUD appears. Text cursor keeps it beside the line you are typing, at the notch when an app does not say where its cursor is. Off hides it; failures still show in the popover and icon."),
                 options(
-                    &[("notch", "Notch"), ("cursor", "Cursor"), ("off", "Off")],
+                    &[
+                        ("caret", "Text cursor"),
+                        ("notch", "Notch"),
+                        ("cursor", "Mouse"),
+                        ("off", "Off"),
+                    ],
                     &general.hud,
                     theme,
                     "settings",
@@ -354,6 +381,30 @@ fn general_pane(general: &GeneralModel, theme: &Theme, on_intent: &SettingsEmit)
                 "Apps that take typing",
                 Some("Bundle ids from insert_type_apps"),
                 mono(apps, theme),
+                theme,
+            ),
+            card_row(
+                "Dictionary",
+                Some("Words Jisuno writes wrong, and how to write them, e.g. \"jisu no\": \"Jisuno\". Edit opens the dictionary in settings.json."),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(u(10.0))
+                    .child(caption(
+                        match general.dictionary_words {
+                            0 => "No words".to_string(),
+                            1 => "1 word".to_string(),
+                            n => format!("{n} words"),
+                        },
+                        theme,
+                    ))
+                    .child(button(
+                        "Edit",
+                        ButtonKind::Secondary,
+                        theme,
+                        true,
+                        Some(emit_tap(on_intent, SettingsIntent::EditDictionary)),
+                    )),
                 theme,
             ),
             card_row(
@@ -478,7 +529,7 @@ fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
             if selected {
                 content = content.child(
                     div()
-                        .text_size(px(LABEL.size))
+                        .text_size(u(LABEL.size))
                         .text_color(rgb(theme.dictate_text))
                         .child("✓ In use"),
                 );
@@ -487,7 +538,7 @@ fn audio_pane(audio: &AudioModel, theme: &Theme, on_intent: &SettingsEmit) -> Di
         })
         .collect();
     let mut sections = vec![section("Input device", rows, theme)];
-    let mut notes = div().flex().flex_col().gap(px(8.0));
+    let mut notes = div().flex().flex_col().gap(u(8.0));
     let mut has_note = false;
     if let Some(warning) = audio.bluetooth_warning() {
         notes = notes.child(notice(warning, Tone::Warning, theme));
@@ -548,7 +599,7 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(6.0))
+        .gap(u(6.0))
         .child(label(card.name.clone(), theme));
     for name in &card.badges {
         traits = if matches!(name.as_str(), "Default" | "Streaming") {
@@ -562,8 +613,8 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         .flex()
         .flex_col()
         .flex_1()
-        .min_w(px(0.0))
-        .gap(px(4.0))
+        .min_w(u(0.0))
+        .gap(u(4.0))
         .child(traits)
         .child(caption(card.description.clone(), theme));
     if let Some(line) = card.progress_line() {
@@ -579,7 +630,7 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
         .flex()
         .flex_col()
         .items_end()
-        .gap(px(8.0))
+        .gap(u(8.0))
         .flex_shrink_0()
         .child(badge(
             card.status.label(),
@@ -590,10 +641,10 @@ fn model_card_view(card: &ModelCard, theme: &Theme, on_intent: &SettingsEmit) ->
     let mut root = div()
         .flex()
         .items_center()
-        .gap(px(16.0))
-        .px(px(14.0))
-        .py(px(12.0))
-        .rounded(px(CARD_RADIUS))
+        .gap(u(16.0))
+        .px(u(14.0))
+        .py(u(12.0))
+        .rounded(u(CARD_RADIUS))
         .border_1()
         .border_color(rgb(theme.palette.border))
         .bg(rgb(theme.palette.panel))
@@ -627,9 +678,9 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
     let speech = div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(u(6.0))
         .child(group_label("Speech models", theme))
-        .child(div().flex().flex_col().gap(px(8.0)).children(cards));
+        .child(div().flex().flex_col().gap(u(8.0)).children(cards));
     let mut sections = vec![speech];
     if let Some(latency) = &model.latency {
         let options = latency
@@ -652,8 +703,8 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
                     theme,
                 ),
                 div()
-                    .px(px(14.0))
-                    .py(px(10.0))
+                    .px(u(14.0))
+                    .py(u(10.0))
                     .child(caption(latency.caption(), theme)),
             ],
             theme,
@@ -710,26 +761,26 @@ fn model_pane(model: &ModelPaneModel, theme: &Theme, on_intent: &SettingsEmit) -
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
-        .min_h(px(CARD_ROW_MIN_H))
-        .px(px(14.0))
-        .py(px(10.0))
+        .gap(u(12.0))
+        .min_h(u(CARD_ROW_MIN_H))
+        .px(u(14.0))
+        .py(u(10.0))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(u(8.0))
                 .child(status_dot(state_tone, theme))
                 .child(body(model.state_line(), theme)),
         );
     if let CardDownload::Running(percent) = model.download {
-        state = state.child(div().w(px(120.0)).child(progress_bar(percent, theme)));
+        state = state.child(div().w(u(120.0)).child(progress_bar(percent, theme)));
     }
     state = state.child(
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(u(8.0))
             .flex_shrink_0()
             .child(button(
                 "Warm now",
@@ -763,13 +814,13 @@ fn keybindings_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
     let mut rows = vec![div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .py(px(8.0))
-        .child(div().w(px(190.0)).child(group_label("Command", theme)))
-        .child(div().w(px(130.0)).child(group_label("Key", theme)))
-        .child(div().w(px(90.0)).child(group_label("When", theme)))
-        .child(div().w(px(50.0)).child(group_label("Mode", theme)))
+        .gap(u(10.0))
+        .px(u(14.0))
+        .py(u(8.0))
+        .child(div().w(u(190.0)).child(group_label("Command", theme)))
+        .child(div().w(u(130.0)).child(group_label("Key", theme)))
+        .child(div().w(u(90.0)).child(group_label("When", theme)))
+        .child(div().w(u(50.0)).child(group_label("Mode", theme)))
         .child(div().flex_1())];
     for row in &model.keybinding_rows {
         rows.push(keybinding_row_view(model, row, theme, on_intent));
@@ -817,15 +868,15 @@ fn hyprland_rows(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEmit)
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(14.0))
-            .px(px(14.0))
-            .pb(px(10.0))
+            .gap(u(14.0))
+            .px(u(14.0))
+            .pb(u(10.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
-                    .min_w(px(0.0))
+                    .gap(u(4.0))
+                    .min_w(u(0.0))
                     .child(mono(line.clone(), theme))
                     .child(caption(model.hyprland_source_detail.clone(), theme)),
             )
@@ -862,9 +913,9 @@ fn keybinding_row_view(
     };
     let (command, when) = (row.command, row.when);
     let mut key_cell = key_cap(key_copy, theme)
-        .min_h(px(26.0))
-        .px(px(10.0))
-        .rounded(px(RADIUS_KBD));
+        .min_h(u(26.0))
+        .px(u(10.0))
+        .rounded(u(RADIUS_KBD));
     if !read_only {
         key_cell = key_cell
             .cursor_pointer()
@@ -880,7 +931,7 @@ fn keybinding_row_view(
     }
     let reset = (!read_only).then(|| {
         div()
-            .text_size(px(BODY.size))
+            .text_size(u(BODY.size))
             .font_family(ui_font())
             .text_color(rgb(theme.dictate_text))
             .cursor_pointer()
@@ -893,22 +944,22 @@ fn keybinding_row_view(
     let mut line = div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .py(px(8.0))
-        .min_h(px(40.0))
+        .gap(u(10.0))
+        .px(u(14.0))
+        .py(u(8.0))
+        .min_h(u(40.0))
         .child(
             div()
-                .w(px(190.0))
+                .w(u(190.0))
                 .child(mono(row.command.id().to_string(), theme)),
         )
-        .child(div().w(px(130.0)).child(key_cell))
+        .child(div().w(u(130.0)).child(key_cell))
         .child(
             div()
-                .w(px(90.0))
+                .w(u(90.0))
                 .child(caption(row.when_display().to_string(), theme)),
         )
-        .child(div().w(px(50.0)).child(caption(
+        .child(div().w(u(50.0)).child(caption(
             if row.hold {
                 "hold".into()
             } else {
@@ -925,9 +976,9 @@ fn keybinding_row_view(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(14.0))
-                    .pb(px(8.0))
+                    .gap(u(8.0))
+                    .px(u(14.0))
+                    .pb(u(8.0))
                     .child(body(taken, theme))
                     .child(button(
                         "Replace",
@@ -948,7 +999,7 @@ fn keybinding_row_view(
     }
     if let Some((command, message)) = &model.keybinding_error {
         if *command == row.command {
-            pane = pane.child(div().px(px(14.0)).pb(px(8.0)).child(notice(
+            pane = pane.child(div().px(u(14.0)).pb(u(8.0)).child(notice(
                 message.clone(),
                 Tone::Caution,
                 theme,
@@ -957,7 +1008,7 @@ fn keybinding_row_view(
     }
     if let Some((command, warning)) = &model.keybinding_warning {
         if *command == row.command {
-            pane = pane.child(div().px(px(14.0)).pb(px(8.0)).child(notice(
+            pane = pane.child(div().px(u(14.0)).pb(u(8.0)).child(notice(
                 warning.clone(),
                 Tone::Warning,
                 theme,
@@ -1032,20 +1083,20 @@ fn command_row_view(say: &str, steps: &str, confirm: bool, theme: &Theme) -> Div
     let mut row = div()
         .flex()
         .items_center()
-        .gap(px(12.0))
-        .min_h(px(CARD_ROW_MIN_H))
-        .px(px(14.0))
-        .py(px(10.0))
+        .gap(u(12.0))
+        .min_h(u(CARD_ROW_MIN_H))
+        .px(u(14.0))
+        .py(u(10.0))
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(u(0.0))
                 .child(body(format!("\u{201c}{say}\u{201d}"), theme)),
         )
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(u(0.0))
                 .child(caption(steps.to_string(), theme)),
         );
     if confirm {
@@ -1145,7 +1196,7 @@ fn accent_value(hex: &str, theme: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(u(8.0))
         .child(swatch(color))
         .child(mono(hex.to_string(), theme))
 }
@@ -1154,11 +1205,11 @@ fn performance_pane(model: &SettingsModel, theme: &Theme, on_intent: &SettingsEm
     let mut rows = vec![div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .py(px(8.0))
-        .child(div().w(px(300.0)).child(group_label("Metric", theme)))
-        .child(div().w(px(130.0)).child(group_label("Target", theme)))
+        .gap(u(10.0))
+        .px(u(14.0))
+        .py(u(8.0))
+        .child(div().w(u(300.0)).child(group_label("Metric", theme)))
+        .child(div().w(u(130.0)).child(group_label("Target", theme)))
         .child(div().flex_1().child(group_label("Measured", theme)))];
     for row in &model.perf {
         rows.push(perf_row(row, theme));
@@ -1199,7 +1250,7 @@ fn perf_row(row: &PerfRow, theme: &Theme) -> Div {
     let mut measured_text = caption(row.measured_display().to_string(), theme);
     if measured {
         measured_text = div()
-            .text_size(px(BODY.size))
+            .text_size(u(BODY.size))
             .font_family(ui_font())
             .text_color(rgb(theme.palette.text))
             .child(row.measured_display().to_string());
@@ -1207,19 +1258,11 @@ fn perf_row(row: &PerfRow, theme: &Theme) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .py(px(7.0))
-        .child(
-            div()
-                .w(px(300.0))
-                .child(body(row.metric.to_string(), theme)),
-        )
-        .child(
-            div()
-                .w(px(130.0))
-                .child(mono(row.target.to_string(), theme)),
-        )
+        .gap(u(10.0))
+        .px(u(14.0))
+        .py(u(7.0))
+        .child(div().w(u(300.0)).child(body(row.metric.to_string(), theme)))
+        .child(div().w(u(130.0)).child(mono(row.target.to_string(), theme)))
         .child(div().flex_1().child(measured_text))
 }
 
@@ -1232,21 +1275,21 @@ fn files_pane(files: &[FileRow], theme: &Theme, on_intent: &SettingsEmit) -> Div
             let mut row = div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
-                .px(px(14.0))
-                .py(px(10.0))
+                .gap(u(6.0))
+                .px(u(14.0))
+                .py(u(10.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap(u(12.0))
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(0.0))
+                                .min_w(u(0.0))
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.0))
+                                .gap(u(2.0))
                                 .child(mono(file.name.to_string(), theme))
                                 .child(caption(file.path.clone(), theme)),
                         )
