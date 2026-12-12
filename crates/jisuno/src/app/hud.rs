@@ -16,7 +16,7 @@ use jisuno_platform::hud_placement::{
     caret_placement, hud_origin, menu_bar_height, mouse_position_gpui, Display, HudSize, Screen,
 };
 #[cfg(target_os = "linux")]
-use jisuno_ui::hud_layer::{open_hud_layer, LayerPlacement};
+use jisuno_ui::hud_layer::{open_hud_layer, sync_hud_input_region, LayerPlacement};
 use jisuno_ui::hud_model::{
     render_model, HudIntent as UiIntent, HudState as UiHud, KeyLabels, Mode as UiMode,
 };
@@ -449,6 +449,11 @@ impl AppState {
         #[cfg(target_os = "macos")]
         if let Some(hud) = &self.hud {
             sync_hud_mouse(hud.handle, cx);
+        }
+        // Linux: the layer surface takes input only over the pill.
+        #[cfg(target_os = "linux")]
+        if let Some(hud) = &self.hud {
+            sync_hud_input_region(hud.handle, cx);
         }
         if self.hud.is_none() {
             if self.listening.is_none() {

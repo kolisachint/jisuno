@@ -1,9 +1,14 @@
 //! Hosting the HUD and the popover as Wayland layer-shell surfaces (Linux,
 //! Hyprland). The macOS equivalents are `hud_window` (NSPanel) and the
 //! status-item popover; on Linux both are GPUI `WindowKind::LayerShell`
-//! surfaces with a transparent background, so the pill floats over the
-//! desktop and the transparent margins stay click-through to the windows
-//! underneath (the compositor routes input to the pill only where it draws).
+//! surfaces with a transparent background (no opaque region, no blur, no
+//! compositor frame), so the pill floats over the desktop.
+//!
+//! A Wayland surface takes input over its whole area unless it sets an input
+//! region, transparent pixels included, so the HUD's empty margins would
+//! swallow clicks meant for the windows underneath: an invisible box around
+//! the pill. [`sync_hud_input_region`] (called from the app tick) limits the
+//! HUD's input region to the pill's painted bounds.
 //!
 //! HUD: namespace `jisuno-hud`, overlay layer, no keyboard focus. Top-centre
 //! mode anchors `TOP` only (the compositor centres it on the output); cursor
@@ -14,8 +19,8 @@
 use gpui::{
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     prelude::*,
-    px, size, App, Bounds, Point, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
+    px, size, AnyWindowHandle, App, Bounds, Point, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::hud_model::{HudState, KeyLabels};
@@ -97,4 +102,20 @@ pub fn open_hud_layer(
     cx.open_window(options, |_, cx| {
         cx.new(|_| HudView::new(state, keys, on_intent))
     })
+}
+
+/// Limit the HUD surface's input region to the pill's painted bounds, so the
+/// transparent margins pass clicks through to the windows underneath. Before
+/// the first paint the whole surface keeps the default region. The region is
+/// sent only when the pill's bounds change (each change commits the
+/// surface). A closed window is a no-op.
+pub fn sync_hud_input_region(handle: AnyWindowHandle, cx: &mut App) {
+    let Some(typed) = handle.downcast::<HudView>() else {
+        return;
+    };
+    let _ = typed.update(cx, |view, window, _| {
+        if let Some(bounds) = view.take_input_region_change() {
+            window.set_input_region(Some(&[bounds]));
+        }
+    });
 }
