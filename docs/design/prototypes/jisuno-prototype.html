@@ -305,6 +305,7 @@ html[data-theme="light"] .go{color:#fff}
 
 /* ---------- the desk (prototype only) ---------- */
 .desk2{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--win);background:linear-gradient(135deg,#c7c2e8 0%,#e9d7ef 45%,#bfd8ea 100%);text-align:left}
+html[data-theme="dark"] .desk2,html[data-theme="dark"] .lb{color-scheme:dark}
 html[data-theme="dark"] .desk2{background:linear-gradient(135deg,#1d1838 0%,#2a1736 50%,#0f2533 100%)}
 .desk2.flash .nw,.desk2.flash .hudanchor,.desk2.flash .popw,.desk2.flash .ovw{animation:fl .3s ease}
 @keyframes fl{from{filter:brightness(1.25)}to{filter:none}}
@@ -1156,7 +1157,7 @@ function thumbHtml(fi){
 function railHtml(){
   return '<h2>Flows</h2>' + FLOWS.map(function(f, i){
     var pips = f.steps.map(function(s, j){ return '<i' + (i === UI.flow && j <= UI.step ? ' class="on"' : '') + '></i>'; }).join('');
-    return '<button class="fcard" data-flow="' + i + '" aria-current="' + (i === UI.flow) + '"><div class="thumb"><div class="fit">' + thumbHtml(i) + '</div></div><div class="ft"><span class="grow">' + esc(f.t) + '</span>' + (f.plat === 'linux' ? '<span class="plt">Linux</span>' : '') + '</div><div class="pips">' + pips + '</div></button>';
+    return '<button class="fcard" data-flow="' + i + '" aria-current="' + (i === UI.flow) + '"><div class="thumb" aria-hidden="true"><div class="fit">' + thumbHtml(i) + '</div></div><div class="ft"><span class="grow">' + esc(f.t) + '</span>' + (f.plat === 'linux' ? '<span class="plt">Linux</span>' : '') + '</div><div class="pips">' + pips + '</div></button>';
   }).join('');
 }
 function goHtml(g, alt){
@@ -1235,7 +1236,7 @@ function renderParts(){
   GROUPS.forEach(function(g, i){ h += '<button class="gp" data-group="' + i + '" aria-pressed="' + (i === UI.group) + '"' + (i === 0 ? ' data-pin="P1"' : '') + '>' + esc(g.t) + ' <b>' + g.items.length + '</b></button>'; });
   h += '</div><div class="grid g-' + UI.group + '">';
   GROUPS[UI.group].items.forEach(function(it){
-    h += '<button class="pc" data-comp="' + it.id + '" data-pin="' + it.pin + '"><div class="pv"><div class="fit">' + cardPreview(it) + '</div></div><div class="ph"><span class="grow">' + esc(it.t) + '</span>' + (it.plat === 'linux' ? '<span class="plt">Linux</span>' : '') + '</div></button>';
+    h += '<button class="pc" data-comp="' + it.id + '" data-pin="' + it.pin + '"><div class="pv" aria-hidden="true"><div class="fit">' + cardPreview(it) + '</div></div><div class="ph"><span class="grow">' + esc(it.t) + '</span>' + (it.plat === 'linux' ? '<span class="plt">Linux</span>' : '') + '</div></button>';
   });
   return h + '</div></div>';
 }
