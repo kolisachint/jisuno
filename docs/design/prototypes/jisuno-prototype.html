@@ -1147,7 +1147,7 @@ function keyHit(e, k){
 var RAIL_CACHE = {};
 function thumbHtml(fi){
   var f = FLOWS[fi], key = UI.theme + fi;
-  if (!RAIL_CACHE[key]) RAIL_CACHE[key] = withState(function(){ setupStep(fi, f.thumb); var keepL = UI.liveN; UI.liveN = null; var h = deskHtml(scene(fi, f.thumb), false); UI.liveN = keepL; return h.replace(/ id="hudLive"/g, '').replace(/ data-pin="[^"]*"/g, '').replace(/ data-act="[^"]*"/g, ''); });
+  if (!RAIL_CACHE[key]) RAIL_CACHE[key] = withState(function(){ setupStep(fi, f.thumb); var keepL = UI.liveN; UI.liveN = null; var h = deskHtml(scene(fi, f.thumb), false); UI.liveN = keepL; return h.replace(/ id="hudLive"/g, '').replace(/ data-pin="[^"]*"/g, '').replace(/ data-act="[^"]*"/g, '').replace(/<button\b/g, '<span').replace(/<\/button>/g, '</span>').replace(/<a\b/g, '<span').replace(/<\/a>/g, '</span>'); });
   return RAIL_CACHE[key];
 }
 function railHtml(){
@@ -1224,7 +1224,7 @@ function partHtml(it){ UI.plat = it.plat || 'mac'; base(); if (it.setup) it.setu
 var PART_CACHE = {};
 function cardPreview(it){
   var key = UI.theme + it.id;
-  if (!PART_CACHE[key]) PART_CACHE[key] = withState(function(){ return partHtml(it).replace(/ data-act="[^"]*"/g, '').replace(/ data-pin="[^"]*"/g, '').replace(/ id="[^"]*"/g, ''); });
+  if (!PART_CACHE[key]) PART_CACHE[key] = withState(function(){ return partHtml(it).replace(/ data-act="[^"]*"/g, '').replace(/ data-pin="[^"]*"/g, '').replace(/ id="[^"]*"/g, '').replace(/<button\b/g, '<span').replace(/<\/button>/g, '</span>').replace(/<a\b/g, '<span').replace(/<\/a>/g, '</span>'); });
   return PART_CACHE[key];
 }
 function renderParts(){
