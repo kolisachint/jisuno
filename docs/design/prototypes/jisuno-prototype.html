@@ -396,7 +396,7 @@ html[data-theme="dark"] .micon{background:rgba(22,20,32,.75);color:#ece9f5}
 .nsbox{position:relative;width:270px}
 .nsbox .nsmenu{position:relative!important;right:auto!important;top:auto!important}
 .hudbg{background:#2a2738;padding:14px 16px;border-radius:12px;display:inline-block;background-image:linear-gradient(135deg,#1d1838,#2a1736 50%,#0f2533)}
-.wbp{width:330px;display:flex;flex-direction:column;gap:6px}
+.wbp{width:max-content;min-width:330px;display:flex;flex-direction:column;gap:6px}
 .wbp .wbar{border-radius:8px}
 .wtip2{align-self:flex-end;background:#181825;color:#cdd6f4;border:1px solid #45475a;border-radius:8px;padding:8px 10px;font:12px/1.5 "JetBrains Mono",ui-monospace,monospace;white-space:pre}
 .wcls{font:11px var(--mono);color:var(--muted);align-self:flex-end}
@@ -418,6 +418,7 @@ body.notes-open .plb{right:440px}
 /* labels mode */
 body.labels [data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:2px}
 body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:9;pointer-events:none}
+body.labels .pc[data-pin]::after{top:6px;right:6px}
 body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) .nsmenu[data-pin]{position:absolute}
 
 @media (max-width:860px){
@@ -431,7 +432,7 @@ body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) 
   .parts{padding:14px 10px 40px}
   .gstrip{flex-wrap:nowrap}
   .grid,.grid.g-3,.grid.g-4{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
-  .pc .pcv{max-height:200px;padding:8px 6px}
+  .pc .pcv{max-height:200px;padding:8px 6px;flex:1}
 }
 @media (max-width:760px){
   .notes{width:100%}
