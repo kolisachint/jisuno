@@ -967,7 +967,7 @@ var TRY = [
   ['notch', function(){ return 'In General, set Position to Notch or Mouse, then dictate.'; }],
   ['type', function(){ return 'In General, set Insert by to Type, then dictate.'; }],
   ['cmd', function(){ return 'Pick “light mode” under Say, then hold <b>' + esc(key('command')) + '</b>.'; }],
-  ['access', function(){ return 'Turn on the Accessibility off situation, dictate, then find the text in Recent.'; }],
+  ['access', function(){ return 'Turn on the ' + (mac() ? 'Accessibility off' : 'Text insertion off') + ' situation, then dictate. ' + (mac() ? 'Find the text in Recent.' : 'The HUD shows the error.'); }],
   ['ideas', function(){ return 'Turn Ideas on in the pink bar. Amber tags mark what would change.'; }]
 ];
 function freshUI(){
@@ -1068,7 +1068,7 @@ function finish(){
   if (V.loading){ m.loading = false; m.warm = true; m.status[m.sel] = 'loaded'; V.loading = false; }
   var said = vwords().slice(0, V.n).join(' ');
   if (V.kind === 'cmd') return runCmd(said);
-  if (!UI.pop.perms[1]){ addRecent([said, 'pending']); showRes({ k:'err', text:"Can't insert: Accessibility is off · text in Recent" }); return; }
+  if (!UI.pop.perms[1]){ addRecent([said, 'pending']); showRes({ k:'err', text: mac() ? "Can't insert: Accessibility is off · text in Recent" : "Can't insert: text insertion is off" }); return; }
   insertText(said); addRecent([said, null]); UI.phrase++;
   var r = { k:'ins', words:V.n };
   if (UI.st.ap.latency) r.lat = m.sel === 'nem' ? 96 : 142;
@@ -1127,7 +1127,7 @@ function hudHtml(){
   if (UI.ideas){
     if (V.ph === 'listen' && V.kind === 'dict') x += '<span class="hb5 idea">→ Notes · Planning call ' + ideaTag('I2') + '</span>';
     if (s.k === 'ins' && UI.note.last) x += '<span class="hb5 idea"><button data-act="undoIns">Undo</button> ' + esc(key('quit').replace('Q', 'Z') || 'Ctrl+Z') + ' ' + ideaTag('I3') + '</span>';
-    if (s.k === 'err' && /Accessibility is off/.test(s.text)) x += '<span class="hb5 idea"><button data-act="fixAccess">Fix</button> opens the permission ' + ideaTag('I5') + '</span>';
+    if (s.k === 'err' && /Accessibility is off|text insertion is off/.test(s.text)) x += '<span class="hb5 idea"><button data-act="fixAccess">Fix</button> opens the permission ' + ideaTag('I5') + '</span>';
     if (s.k === 'err' && /Model not downloaded/.test(s.text)) x += '<span class="hb5 idea"><button data-act="fixModel">Download</button> ' + esc(MODELS[UI.st.m.sel].short) + ' ' + ideaTag('I5') + '</span>';
   }
   return h + (x ? '<div class="hudx">' + x + '</div>' : '');
@@ -1322,7 +1322,7 @@ var ACT = {
   winClose:function(){ if (phone()) UI.tab = 'notes'; else UI.stOpen = false; UI.front = 'notes'; },
   hudCtl:function(v){ if (v === 'pause') vPause(); else vEnd(); },
   undoIns:function(){ tt++; UI.note.last = null; if (UI.pop.recent[0]) UI.pop.recent.shift(); V = { ph:'idle' }; vclear(); toast('Removed the inserted text'); },
-  fixAccess:function(){ UI.pop.perms[1] = true; V = { ph:'idle' }; vclear(); toast('Prototype: Accessibility is now allowed'); },
+  fixAccess:function(){ UI.pop.perms[1] = true; V = { ph:'idle' }; vclear(); toast('Prototype: ' + (mac() ? 'Accessibility' : 'Text insertion') + ' is now allowed'); },
   fixModel:function(){ V = { ph:'idle' }; vclear(); runStDownload(UI.st.m.sel); },
   stPane:function(p){ UI.st.pane = p; UI.front = 'settings'; },
   stZoom:function(d){ UI.st.zoom = Math.max(70, Math.min(200, UI.st.zoom + 10 * (+d))); },
