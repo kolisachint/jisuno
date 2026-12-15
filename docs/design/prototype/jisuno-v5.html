@@ -368,6 +368,9 @@ html[data-theme="dark"]{--idea:#fbbf24;--idea-soft:#3a2a06}
 .hudx{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .hudx .hb5{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:#141122;color:#f5f3ff;font:600 12px var(--sans);border:1px dashed var(--idea)}
 .hudx .hb5 button{color:#fbbf24;font-weight:700}
+/* pbar: scroll without a visible bar */
+.pbar{scrollbar-width:none}.pbar::-webkit-scrollbar{display:none}
+@media (max-width:1560px){.pbar .hint{display:none}}
 /* ideas */
 .idea{outline:1.5px dashed var(--idea);outline-offset:3px;border-radius:8px}
 .itag{display:inline-flex;align-items:center;gap:4px;background:var(--idea);color:#1a1205;font:700 10px/1.1 var(--sans);padding:3px 6px;border-radius:6px;white-space:nowrap;letter-spacing:.01em}
@@ -393,7 +396,8 @@ html[data-theme="light"] .itag{color:#fff}
 /* phone */
 body.phone .stage{padding:10px 8px 0;gap:10px}
 body.phone .dwrap{width:100%;max-width:560px}
-body.phone .ctrl{position:sticky;bottom:0;z-index:30;box-shadow:0 -6px 22px rgba(0,0,0,.18);border-radius:12px 12px 0 0;border-bottom:0;padding:8px 10px 10px;gap:6px}
+body.phone .ctrl{position:sticky;bottom:6px;z-index:30;box-shadow:0 -6px 22px rgba(0,0,0,.18);padding:8px 10px 10px;gap:6px;margin-bottom:6px}
+body.phone .ji .itag{top:50%;left:auto;right:calc(100% + 6px);transform:translateY(-50%)}
 body.phone .hb{padding:7px 10px;font-size:13px}
 .ptabs{display:flex;gap:6px;padding:10px 10px 0}
 .ptabs button{flex:1;padding:8px 6px;border-radius:10px;font-size:13px;font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--border);text-align:center;position:relative}
@@ -1247,7 +1251,7 @@ function ctrlHtml(){
 function stageHtml(){
   var L = curLayout();
   if (L === 'phone') return '<div class="dwrap" id="dwrap">' + deskPhone() + '</div>' + ctrlHtml();
-  return '<div class="dwrap" id="dwrap"><div class="flabel"><b>Desktop · ' + (mac() ? 'macOS' : 'Linux with Hyprland and Waybar') + '</b> · jisuno v0.3.4 as built' + (UI.ideas ? ', with ideas in amber' : '') + '</div>' + deskDesktop() + '</div>' + ctrlHtml();
+  return '<div class="dwrap" id="dwrap"><div class="flabel"><b>Desktop · ' + (mac() ? 'macOS' : 'Linux with Hyprland and Waybar') + '</b> · jisuno v0.3.4 as built' + (UI.ideas ? ', with ideas in amber' : '') + ' · pink parts are prototype controls</div>' + deskDesktop() + '</div>' + ctrlHtml();
 }
 function fitDesk(){
   var dw = $('dwrap'); if (!dw) return;
