@@ -262,7 +262,8 @@ html[data-theme="light"] .gal .gi{background:#e9e8ef;color:#3b3946}
 .stage{position:fixed;top:40px;left:0;right:0;bottom:0;overflow:auto;display:block}
 body.notes-open .stage{right:440px}
 .view{min-height:100%}
-.flows{display:grid;grid-template-columns:232px minmax(0,1fr);height:100%}
+.flows{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100%}
+.flows .rail,.flows .dev{min-height:0;overflow:auto}
 .rail{border-right:1px solid var(--border);background:var(--panel);overflow:auto;padding:12px 10px 30px;scrollbar-width:none}
 .rail::-webkit-scrollbar,.pbar::-webkit-scrollbar,.gstrip::-webkit-scrollbar{display:none}
 .pbar,.gstrip{scrollbar-width:none}
@@ -280,7 +281,7 @@ body.notes-open .stage{right:440px}
 .pips i{width:6px;height:6px;border-radius:50%;background:var(--border)}
 .pips i.on{background:var(--accent)}
 
-.dev{display:flex;flex-direction:column;align-items:center;padding:12px 18px 40px;min-width:0}
+.dev{display:flex;flex-direction:column;align-items:center;padding:12px 18px 24px;min-width:0}
 .dhead{display:flex;align-items:baseline;gap:10px;margin:0 0 10px;font-size:13px;color:var(--muted);flex-wrap:wrap;justify-content:center}
 .dhead b{color:var(--text);font-size:14px}
 .twin{transform-origin:top center}
@@ -419,6 +420,8 @@ body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) 
 
 @media (max-width:860px){
   .flows{display:block;height:auto}
+  .flows .rail,.flows .dev{overflow:visible}
+  .flows .rail{overflow-x:auto}
   .rail{border-right:0;border-bottom:1px solid var(--border);display:flex;gap:8px;overflow-x:auto;padding:10px;position:sticky;top:0;z-index:12}
   .rail h2{display:none}
   .fcard{flex:none;width:150px;margin:0}
@@ -1181,7 +1184,7 @@ function renderFlows(){ return '<div class="view flows"><nav class="rail" id="ra
 function fitDevice(){
   var tw = $('twin'), dev = $('dev'); if (!tw || !dev) return;
   tw.style.zoom = 1; if (narrow()) return;
-  var availW = dev.clientWidth - 24, availH = (window.innerHeight || 800) - 40 - 150;
+  var availW = dev.clientWidth - 24, availH = (window.innerHeight || 800) - 40 - 190;
   var z = Math.min(1, availW / DESK_W, Math.max(0.5, availH / DESK_H));
   if (z > 0 && z < 1) tw.style.zoom = z;
 }
