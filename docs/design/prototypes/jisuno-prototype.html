@@ -419,6 +419,8 @@ body.notes-open .plb{right:440px}
 body.labels [data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:2px}
 body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:9;pointer-events:none}
 body.labels .pc[data-pin]::after{top:6px;right:6px}
+body.labels .nw [data-pin]::after,body.labels .ovw [data-pin]::after{top:3px;right:3px}
+.desk2:not(.compact) .ovl{bottom:14px}.desk2:not(.compact) .ovl .wl{max-height:100%;overflow:auto}
 body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) .nsmenu[data-pin]{position:absolute}
 
 @media (max-width:860px){
@@ -432,7 +434,8 @@ body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) 
   .parts{padding:14px 10px 40px}
   .gstrip{flex-wrap:nowrap}
   .grid,.grid.g-3,.grid.g-4{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
-  .pc .pcv{max-height:200px;padding:8px 6px;flex:1}
+  .pc .pcv{max-height:200px;padding:8px 6px}
+.pc{background:var(--surface)}.pc .ph{margin-top:auto;background:var(--bg)}
 }
 @media (max-width:760px){
   .notes{width:100%}
