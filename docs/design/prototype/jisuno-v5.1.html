@@ -1,0 +1,1714 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jisuno · live prototype v5.1 (v0.3.4 + UI changes + ideas)</title>
+<style>
+:root{
+  --bg:#ffffff;--panel:#f7f7f8;--surface:#f2f2f5;--hover:#ececf0;--border:#e4e4e9;
+  --text:#18181b;--muted:#6b6b76;--faint:#a0a0aa;--accent:#00625c;
+  --pk:#db2777;--pk-soft:#fdf2f8;--pk-bg:#ffffff;--pk-text:#1f1f23;--pk-muted:#6b6b76;--pk-line:#e5e5ea;
+  --page:#ebebef;--pop:0 16px 48px rgba(0,0,0,.18);--win:0 12px 40px rgba(0,0,0,.18);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,Roboto,sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace;
+}
+html[data-theme="dark"]{
+  --bg:#151517;--panel:#1b1b1e;--surface:#232327;--hover:#29292e;--border:#2f2f35;
+  --text:#ececef;--muted:#9c9ca7;--faint:#66666f;--accent:#5cc8bb;
+  --pk:#f472b6;--pk-soft:#3b0a24;--pk-bg:#1c1c20;--pk-text:#ededf0;--pk-muted:#a0a0ab;--pk-line:#34343c;
+  --page:#0c0c0e;--pop:0 16px 48px rgba(0,0,0,.6);--win:0 12px 40px rgba(0,0,0,.55);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--page);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+input{font:inherit;color:inherit}
+[hidden]{display:none!important}
+code{font-family:var(--mono);font-size:.92em;background:var(--surface);padding:1px 4px;border-radius:4px}
+
+/* prototype bar (hoomate v2 format) */
+.pbar{position:fixed;inset:0 0 auto 0;height:40px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--pk-bg);border-bottom:2px solid var(--pk);color:var(--pk-text);z-index:50;white-space:nowrap;overflow-x:auto}
+.pbar .brand{font-weight:600;margin-right:6px}.pbar .brand b{color:var(--pk)}
+.pbar .sep{width:1px;height:20px;background:var(--pk-line);margin:0 4px;flex:none}
+.pseg{display:inline-flex;border:1px solid var(--pk-line);border-radius:7px;overflow:hidden;flex:none}
+.pseg button{padding:4px 9px;font-size:12px;color:var(--pk-muted)}
+.pseg button[aria-pressed="true"]{background:var(--pk-soft);color:var(--pk);font-weight:600}
+.pbtn{padding:4px 9px;border:1px solid var(--pk-line);border-radius:7px;font-size:12px;color:var(--pk-text);flex:none}
+.pbtn[aria-pressed="true"]{background:var(--pk-soft);color:var(--pk);border-color:var(--pk)}
+.pbar .hint{color:var(--pk-muted);font-size:11.5px;margin-left:auto;padding-left:8px}
+.stage{position:fixed;top:40px;left:0;right:0;bottom:0;display:flex}
+body.notes-open .stage{right:440px}
+body.labels [data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:2px}
+body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:8;pointer-events:none}
+.pin-pop{position:fixed;z-index:60;width:300px;background:var(--pk-bg);color:var(--pk-text);border:1px solid var(--pk);border-radius:10px;box-shadow:var(--pop);padding:10px 12px;font-size:12.5px}
+.pin-pop h4{margin:0 0 4px;font-size:13px}
+.pin-pop .ref{color:var(--pk-muted);font-size:11.5px;margin-top:6px;font-family:var(--mono);word-break:break-all}
+.notes{position:fixed;top:40px;right:0;bottom:0;width:440px;background:var(--pk-bg);color:var(--pk-text);border-left:2px solid var(--pk);z-index:45;display:flex;flex-direction:column}
+.notes-h{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--pk-line)}
+.notes-h b{flex:1}
+.notes-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px 12px;border-bottom:1px solid var(--pk-line);max-height:120px;overflow:auto}
+.notes-tabs button{padding:3px 8px;border-radius:6px;font-size:11.5px;color:var(--pk-muted);border:1px solid var(--pk-line)}
+.notes-tabs button[aria-pressed="true"]{color:var(--pk);border-color:var(--pk);background:var(--pk-soft);font-weight:600}
+.notes-b{flex:1;overflow:auto;padding:14px 16px 30px}
+.md{font-size:13px;line-height:1.55}
+.md h3{font-size:15px;margin:0 0 8px}
+.md table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 6px;text-align:left;vertical-align:top}
+.md ul,.md ol{padding-left:20px;margin:6px 0}.md li{margin:3px 0}
+.md p{margin:6px 0}
+.errbox{position:fixed;left:10px;right:10px;bottom:10px;z-index:99;background:#b91c1c;color:#fff;padding:10px 12px;border-radius:8px;font:12px/1.5 var(--mono);white-space:pre-wrap;display:none}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--pk);color:#fff;padding:7px 14px;border-radius:8px;font-size:12.5px;z-index:70;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+
+
+.md{font-size:13px;line-height:1.55}
+.md h3{font-size:15px;margin:0 0 8px}
+.md table{border-collapse:collapse;font-size:12px;margin:8px 0}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 6px;text-align:left;vertical-align:top}
+.md ul,.md ol{padding-left:20px;margin:6px 0}.md li{margin:3px 0}
+.md p{margin:6px 0}
+
+.md{color:var(--pk-text)}
+.md code{background:var(--pk-soft)}
+.md td,.md th{border:1px solid var(--pk-line);padding:4px 8px;text-align:left;vertical-align:top}
+.md ul,.md ol{padding-left:20px}
+.md li{margin:3px 0}
+.md h4{margin:14px 0 4px;font-size:13px}
+
+/* ---------- jisuno app tokens (crates/jisuno-ui/src/tokens.rs @ 79a8b60) ---------- */
+.jx{--jsans:"SF Pro Text",-apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;--jmono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,monospace;
+  --j-df:#8b5cf6;--j-cf:#06b6d4;font:13px/18px var(--jsans);color:var(--j-tx);-webkit-font-smoothing:antialiased}
+.jx.linux{--jsans:"Inter",system-ui,sans-serif;--jmono:"JetBrains Mono",ui-monospace,monospace}
+.jx.lt{--j-bg:#ffffff;--j-panel:#fbfaff;--j-ground:#f3f1f9;--j-code:#f8f7fc;--j-pop:#fdfcff;--j-line:#e6e2f0;--j-tx:#1c1a26;--j-soft:#625d73;--j-sel:#ece6fd;--j-chip:#f4f2fa;--j-chipl:#e0dcec;--j-cau:#c4314b;--j-ok:#1f7a4a;--j-warn:#9a5b00;--j-dt:#6d28d9;--j-ct:#0e7490;--j-bl:#ffffff}
+.jx.dk{--j-bg:#15131f;--j-panel:#1d1a2b;--j-ground:#0f0d18;--j-code:#1a1726;--j-pop:#1b1828;--j-line:#2d2940;--j-tx:#ece9f5;--j-soft:#9b96ad;--j-sel:#2e2550;--j-chip:#241f35;--j-chipl:#3a3452;--j-cau:#ff7b8a;--j-ok:#4ade80;--j-warn:#fbbf24;--j-dt:#c4b5fd;--j-ct:#67e8f9;--j-bl:#15131f}
+.jx button{font:inherit;color:inherit}
+.j-cap{font-size:12px;line-height:16px;color:var(--j-soft)}
+.j-mono{font:12px/18px var(--jmono);color:var(--j-tx);overflow-wrap:anywhere}
+.j-gl{font-size:11px;line-height:14px;font-weight:500;color:var(--j-soft);text-transform:uppercase}
+.j-body{font-size:13px;line-height:18px;color:var(--j-tx)}
+.j-label{font-size:13px;line-height:18px;font-weight:500;color:var(--j-tx)}
+.j-title{font-size:15px;line-height:22px;font-weight:600;color:var(--j-tx)}
+.j-disp{font-size:20px;line-height:26px;font-weight:600;color:var(--j-tx)}
+.j-sec{display:flex;flex-direction:column;gap:6px}
+.j-card{background:var(--j-panel);border:1px solid var(--j-line);border-radius:12px;overflow:hidden}
+.j-card>*+*{border-top:1px solid var(--j-line)}
+.j-row{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;padding:10px 14px}
+.j-row .l{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.j-row .r{display:flex;align-items:center;gap:8px;flex:none}
+.j-tap{cursor:pointer}.j-tap:hover{background:color-mix(in srgb,var(--j-tx) 5%,transparent)}
+.j-dot{width:8px;height:8px;border-radius:50%;flex:none;background:currentColor;display:inline-block}
+.j-badge{height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:500;display:inline-flex;align-items:center;white-space:nowrap;color:var(--t);background:color-mix(in srgb,var(--t) 16%,transparent);flex:none}
+.j-tag{height:20px;padding:0 7px;border-radius:999px;background:var(--j-chip);border:1px solid var(--j-chipl);font-size:11px;color:var(--j-soft);display:inline-flex;align-items:center;white-space:nowrap}
+.j-kc{min-height:18px;padding:0 6px;border-radius:4px;background:var(--j-chip);border:1px solid var(--j-chipl);font:11px/16px var(--jmono);color:var(--j-tx);display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.j-kc.big{min-height:26px;padding:0 10px}
+.j-kc.rec{border-color:var(--j-df);color:var(--j-dt)}
+.j-tg{width:36px;height:20px;border-radius:10px;background:var(--j-chipl);position:relative;flex:none;cursor:pointer;border:0;padding:0}
+.j-tg i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.j-tg.on{background:var(--j-df)}.j-tg.on i{left:18px}
+.j-seg{display:inline-flex;padding:2px;gap:2px;border-radius:8px;background:var(--j-chip);border:1px solid var(--j-chipl);flex:none}
+.j-seg button{min-height:20px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--j-soft);border:1px solid transparent;cursor:pointer;background:none;white-space:nowrap}
+.j-seg button.sel{background:var(--j-bg);border-color:var(--j-line);font-weight:600;color:var(--j-dt);cursor:default}
+.j-step{display:inline-flex;align-items:stretch;border:1px solid var(--j-chipl);border-radius:6px;overflow:hidden;flex:none}
+.j-step button{width:26px;height:26px;background:var(--j-chip);color:var(--j-tx);border:0;cursor:pointer;text-align:center}
+.j-step button:disabled{color:var(--j-soft);cursor:default}
+.j-step .v{min-width:64px;height:26px;padding:0 8px;background:var(--j-bg);font:12px/26px var(--jmono);text-align:center}
+.j-btn{min-height:26px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;cursor:pointer;border:1px solid transparent;flex:none}
+.j-btn.p{background:var(--j-df);color:var(--j-bl)}
+.j-btn.s{background:var(--j-chip);border-color:var(--j-chipl);color:var(--j-tx)}
+.j-btn.d{background:var(--j-chip);border-color:var(--j-chipl);color:var(--j-cau)}
+.j-btn:disabled,.j-btn.off{opacity:.45;cursor:default}
+.j-link{color:var(--j-dt);font-size:13px;cursor:pointer;background:none;border:0;white-space:nowrap}
+.j-notice{border-radius:6px;padding:8px 10px;font-size:13px;line-height:18px;color:var(--t);background:color-mix(in srgb,var(--t) 10%,transparent)}
+.j-pb{height:3px;border-radius:2px;background:var(--j-chipl);overflow:hidden}
+.j-pb i{display:block;height:100%;background:var(--j-df);border-radius:2px;transition:width .2s}
+.j-orb{border-radius:50%;background:linear-gradient(135deg,#a78bfa,#7c3aed);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;flex:none}
+.j-orb .cp{background:#fff;display:block}.j-orb .sd{background:#fff;display:block;margin-top:1px}
+.j-glyph{width:16px;text-align:center;font-size:14px;flex:none}
+.j-sw{width:14px;height:14px;border-radius:50%;display:inline-block;flex:none}
+.j-ph{display:flex;flex-direction:column;gap:4px;padding-bottom:18px}
+.j-empty{padding:10px 14px;color:var(--j-soft);font-size:12px}
+.j-toast{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;background:var(--j-tx);color:var(--j-bg);border-radius:6px;padding:6px 10px;font-size:12px;z-index:3}
+
+/* popover (popover_view.rs) */
+.j-pop{width:310px;padding:8px;display:flex;flex-direction:column;gap:8px;border-radius:12px;background:var(--j-pop);border:1px solid var(--j-line);box-shadow:0 12px 36px rgba(0,0,0,.28);position:relative}
+.j-pop .hd{display:flex;align-items:center;gap:10px;padding:4px 6px 0}
+.j-pop .hd .nm{font-size:14px;font-weight:600}
+.j-pop .grp{display:flex;flex-direction:column;gap:5px}
+.j-pop .grp>.j-gl{padding:0 6px}
+.j-pop .pr{display:flex;align-items:center;gap:8px;min-height:26px;padding:5px 10px}
+.j-pop .pr .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.j-pop .chev{color:var(--j-soft)}
+.j-pop .mr{display:flex;align-items:center;gap:8px;padding:8px 10px}
+.j-pop .mr .t{flex:1;min-width:0}
+
+/* desktop scenes */
+.desk{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--win);background:linear-gradient(135deg,#c7c2e8 0%,#e9d7ef 45%,#bfd8ea 100%);min-height:560px;max-width:1000px}
+html[data-theme="dark"] .desk{background:linear-gradient(135deg,#1d1838 0%,#2a1736 50%,#0f2533 100%)}
+.mbar{height:26px;display:flex;align-items:center;gap:16px;padding:0 12px;font:13px var(--jsans,system-ui);background:rgba(255,255,255,.55);color:#1c1a26;backdrop-filter:blur(12px)}
+html[data-theme="dark"] .mbar{background:rgba(22,20,32,.6);color:#ece9f5}
+.mbar .sp{flex:1}.mbar b{font-weight:700}
+.mbar .ji{display:inline-flex;align-items:center;justify-content:center;width:30px;height:22px;border-radius:5px;position:relative;cursor:pointer}
+.mbar .ji.open{background:rgba(127,127,127,.28)}
+.wbar{height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;background:#1e1e2e;color:#cdd6f4;font:12px "JetBrains Mono",ui-monospace,monospace}
+.wbar .m{padding:2px 8px;border-radius:6px;background:#313244}
+.wbar .m.on{background:#45475a}
+.wbar .sp{flex:1}
+.mb-icon{display:inline-flex;align-items:center;justify-content:center;position:relative;width:26px;height:20px}
+.mb-icon .bd{position:absolute;right:-3px;bottom:-2px;font-size:8px;line-height:1}
+.nsmenu{position:absolute;min-width:250px;padding:5px;border-radius:9px;background:rgba(246,246,248,.96);color:#1c1c1e;border:1px solid rgba(0,0,0,.12);box-shadow:0 10px 30px rgba(0,0,0,.25);font:13px -apple-system,system-ui,sans-serif;z-index:4}
+html[data-theme="dark"] .nsmenu{background:rgba(42,40,52,.96);color:#ececf0;border-color:rgba(255,255,255,.12)}
+.nsmenu .it{display:flex;justify-content:space-between;gap:20px;padding:3px 10px;border-radius:5px}
+.nsmenu .it:hover:not(.dis){background:#2f6fea;color:#fff}
+.nsmenu .it.dis{opacity:.45}
+.nsmenu .k{opacity:.6}
+.nsmenu hr{border:0;border-top:1px solid rgba(127,127,127,.3);margin:4px 6px}
+.wtip{position:absolute;background:#181825;color:#cdd6f4;border:1px solid #45475a;border-radius:8px;padding:8px 10px;font:12px/1.5 "JetBrains Mono",ui-monospace,monospace;white-space:pre}
+
+/* HUD (hud_view.rs, HUD_TOKENS: always dark) */
+.hud{--h-bg:rgba(20,17,34,.94);--h-tx:#f5f3ff;--h-soft:#9e98b5;--h-chip:#26213a;--h-dict:#a78bfa;--h-dictd:#7c3aed;--h-cmd:#22d3ee;--h-cmdd:#0891b2;--h-paused:#fbbf24;--h-proc:#60a5fa;--h-ok:#4ade80;--h-err:#f87171;
+  position:relative;margin-top:8px;min-width:240px;display:inline-flex;flex-direction:column;background:var(--h-bg);border:1px solid rgba(255,255,255,.09);box-shadow:0 0 22px color-mix(in srgb,var(--g) 35%,transparent),0 8px 24px rgba(0,0,0,.45);font-family:var(--jsans);color:var(--h-tx);vertical-align:top}
+.hud .row{display:flex;align-items:center;gap:10px;padding:0 14px 0 8px}
+.hud .lbl{font-size:13px;font-weight:600;white-space:nowrap}
+.hud .meta{font-size:11px;color:var(--h-soft);white-space:nowrap}
+.hud .meta.cd{color:var(--h-tx)}
+.hud .el{font-size:11px;color:var(--h-soft)}
+.hud .hb{height:22px;padding:0 8px;border-radius:11px;font:600 12px/22px var(--jmono);color:var(--t);background:color-mix(in srgb,var(--t) 18%,transparent)}
+.hud .wave{display:flex;align-items:center;gap:3px;height:26px;flex:none}
+.hud .wave i{width:3px;border-radius:2px;display:block;transition:height .09s}
+.hud .ctl{display:flex;gap:6px;margin-left:auto}
+.hud .ctl span{width:28px;height:28px;border-radius:50%;background:var(--h-chip);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.hud .area{display:flex;flex-direction:column;gap:4px;padding:0 18px 12px;max-width:600px}
+.hud .live{font-size:13px;line-height:18px}
+.hud .live .pv{font-style:italic;color:var(--h-soft)}
+.hud .live .lc{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--h-err) 85%,transparent);text-decoration-thickness:2px;text-underline-offset:3px}
+.hud .live .caret{color:var(--g)}
+.hud .note{font-size:12px;line-height:16px;color:var(--h-soft)}
+.hud .scr{max-height:180px;overflow:auto;padding-right:6px;scrollbar-width:thin}
+.hud .lb{position:absolute;left:18px;right:18px;bottom:5px;height:3px;border-radius:2px;background:var(--h-chip)}
+.hud .lb i{display:block;height:100%;border-radius:2px;background:var(--g)}
+.horb{border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative;box-sizing:border-box}
+.horb .mic{display:flex;flex-direction:column;align-items:center}
+.scene{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--win);background:#1b1b22;min-height:470px;max-width:1000px}
+html[data-theme="light"] .scene{background:#f4f4f7}
+.scene .ed{position:absolute;left:40px;top:60px;right:40px;bottom:40px;border-radius:10px;background:#ffffff;border:1px solid rgba(0,0,0,.08);padding:42px 26px 20px;font:14px/1.7 var(--jsans,system-ui);color:#26262c}
+html[data-theme="dark"] .scene .ed{background:#23232b;border-color:rgba(255,255,255,.06);color:#d6d6de}
+.scene .ed .tl{position:absolute;top:0;left:0;right:0;height:28px;border-bottom:1px solid rgba(127,127,127,.2);font-size:12px;display:flex;align-items:center;justify-content:center;opacity:.7}
+.scene .caretline{display:inline-block;width:2px;height:18px;background:#7c3aed;vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.scene .notch{position:absolute;top:0;left:50%;transform:translateX(-50%);width:190px;height:30px;background:#000;border-radius:0 0 12px 12px;z-index:2}
+.scene .hudpos{position:absolute;z-index:3}
+.scene .ptr{position:absolute;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:16px solid #fff;filter:drop-shadow(0 1px 1px #000);transform:rotate(-25deg);z-index:2}
+
+/* settings + welcome windows */
+.win{border-radius:12px;overflow:hidden;box-shadow:var(--win);border:1px solid var(--j-line);background:var(--j-bg);display:flex;position:relative}
+.win .tl3{position:absolute;top:12px;left:14px;display:flex;gap:7px;z-index:2}
+.win .tl3 i{width:11px;height:11px;border-radius:50%;background:#ff5f57}.win .tl3 i:nth-child(2){background:#febc2e}.win .tl3 i:nth-child(3){background:#28c840}
+.sw-side{width:208px;flex:none;background:var(--j-ground);padding:18px 12px 0;display:flex;flex-direction:column}
+.sw-side .hd{display:flex;align-items:center;gap:10px;padding:14px 4px 0}
+.sw-side .ml{padding:8px 4px 0}
+.sw-nav{display:flex;flex-direction:column;gap:2px;padding-top:16px}
+.sw-nav button{height:32px;padding:0 10px;display:flex;align-items:center;gap:10px;border-radius:8px;font-size:13px;color:var(--j-tx);position:relative;background:none;border:0;cursor:pointer;text-align:left}
+.sw-nav button:hover{background:color-mix(in srgb,var(--j-tx) 5%,transparent)}
+.sw-nav button .j-glyph{color:var(--j-soft)}
+.sw-nav button.sel{background:var(--j-sel);font-weight:600}
+.sw-nav button.sel .j-glyph{color:var(--j-dt)}
+.sw-nav button.sel::before{content:"";position:absolute;left:0;top:8px;width:3px;height:16px;border-radius:2px;background:var(--j-df)}
+.sw-zoom{margin-top:auto;padding:0 4px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sw-body{flex:1;min-width:0;overflow:auto;padding:28px}
+.sw-page{display:flex;flex-direction:column;gap:16px}
+.kb-h,.kb-r{display:flex;align-items:center;gap:10px;padding:8px 14px}
+.kb-r{min-height:40px}
+.kb-h .c,.kb-r .c{width:190px;flex:none;overflow:hidden}
+.kb-h .k,.kb-r .k{width:130px;flex:none}
+.kb-h .w,.kb-r .w{width:90px;flex:none}
+.kb-h .m,.kb-r .m{width:50px;flex:none}
+.kb-r .x{margin-left:auto}
+.perf-r{display:flex;align-items:center;gap:10px;padding:7px 14px}
+.perf-r .a{width:300px;flex:none}.perf-r .b{width:130px;flex:none}
+.mcard{display:flex;gap:16px;padding:12px 14px;border-radius:12px;border:1px solid var(--j-line);background:var(--j-panel)}
+.mcard.sel{border:2px solid var(--j-df);background:var(--j-sel);padding:11px 13px}
+.mcard .l{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.mcard .tr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mcard .r{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.wl{width:540px;border-radius:12px;background:var(--j-bg);border:1px solid var(--j-line);box-shadow:var(--win);padding:18px 24px;display:flex;flex-direction:column;gap:14px;position:relative}
+.wl .hero{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:10px 0 4px}
+.wl .st{background:var(--j-panel);border:1px solid var(--j-line);border-radius:12px;overflow:hidden}
+.wl .st .sh{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.wl .st .sh .t{flex:1}
+.wl .mk{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:none;background:var(--j-chip);color:var(--j-soft);border:1px solid var(--j-chipl)}
+.wl .mk.done{background:color-mix(in srgb,var(--j-ok) 16%,transparent);color:var(--j-ok);border-color:transparent}
+.wl .st .bd>*{border-top:1px solid var(--j-line)}
+.wl .ft{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.canvas{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
+.gal .gi{background:#17151f;border-radius:12px;padding:12px 14px 18px;color:#d8d6e2}
+html[data-theme="light"] .gal .gi{background:#e9e8ef;color:#3b3946}
+.gal .gi .n{font-size:11.5px;margin-bottom:4px;opacity:.85}
+.facts{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:12.5px;margin:14px 0;color:var(--muted)}
+.facts b{color:var(--text);font-weight:500}
+.ctlbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.ctlbar .lab{font-size:12px;color:var(--muted)}
+.cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
+.cbox{border:1px solid var(--border);border-radius:12px;padding:12px 14px 14px;background:var(--bg)}
+.cbox h4{margin:0 0 2px;font-size:13.5px}
+.cbox .ex{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px}
+.cbox .ex>.jx{flex:1;min-width:140px;padding:12px;border-radius:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start;background:var(--j-bg);border:1px solid var(--j-line)}
+
+@keyframes spin{to{transform:rotate(360deg)}}
+.hud{--jsans:"SF Pro Text",-apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;--jmono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,monospace;margin-top:0;text-align:left}
+
+/* ---------- the desk (prototype only) ---------- */
+.desk2{position:relative;border-radius:12px;overflow:hidden;box-shadow:var(--win);background:linear-gradient(135deg,#c7c2e8 0%,#e9d7ef 45%,#bfd8ea 100%);text-align:left}
+html[data-theme="dark"] .desk2,html[data-theme="dark"] .plb{color-scheme:dark}
+html[data-theme="dark"] .desk2{background:linear-gradient(135deg,#1d1838 0%,#2a1736 50%,#0f2533 100%)}
+.desk2.flash .nw,.desk2.flash .hudanchor,.desk2.flash .popw,.desk2.flash .ovw{animation:fl .3s ease}
+@keyframes fl{from{filter:brightness(1.25)}to{filter:none}}
+.desk2 .mbar{position:relative;z-index:6}
+.mbar .ap{width:13px;height:15px;border-radius:50% 50% 45% 45%;background:currentColor;display:inline-block;opacity:.85}
+.desk2 .wbar{position:relative;z-index:6}
+.wbar .wj{font-weight:600}
+.wbar .wb-dictate{background:#cba6f7;color:#1e1e2e}
+.wbar .wb-command{background:#89dceb;color:#1e1e2e}
+.wbar .wb-error{background:#f38ba8;color:#1e1e2e}
+.wbar .wb-loading{background:#f9e2af;color:#1e1e2e}
+.nw{position:absolute;left:70px;top:70px;width:620px;height:520px;border-radius:12px;background:#fff;color:#26262c;box-shadow:0 18px 50px rgba(0,0,0,.28);border:1px solid rgba(0,0,0,.08);font:15px/1.7 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif}
+html[data-theme="dark"] .nw{background:#25232c;color:#dcdbe2;border-color:rgba(255,255,255,.07)}
+.desk2.lx .nw{border-radius:6px;top:44px;left:12px;font-family:"Inter",system-ui,sans-serif}
+.nw .nt{height:34px;border-bottom:1px solid rgba(127,127,127,.2);font-size:12.5px;display:flex;align-items:center;justify-content:center;opacity:.75}
+.tl3n{position:absolute;top:11px;left:14px;display:flex;gap:7px}
+.tl3n i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.tl3n i:nth-child(2){background:#febc2e}.tl3n i:nth-child(3){background:#28c840}
+.nw .nb{padding:18px 26px}
+.nw .nl:first-child{font-weight:700;font-size:18px}
+.insd{background:color-mix(in srgb,#8b5cf6 22%,transparent);border-radius:3px;padding:0 2px}
+.cara{position:relative;display:inline-block;width:2px;height:20px;vertical-align:-4px}
+.caretline{display:block;width:2px;height:20px;background:#7c3aed;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.hudanchor{position:absolute;left:-18px;top:28px;width:660px;z-index:5;line-height:normal}
+.popw{position:absolute;right:96px;top:32px;z-index:7}
+.desk2 .nsmenu{z-index:8}
+.ovw{position:absolute;z-index:6}
+.ovs{left:170px;top:62px}
+.ovl{left:330px;top:44px}
+.ovw .wl,.ovw .win{box-shadow:0 24px 70px rgba(0,0,0,.4)}
+
+/* phone: the desk becomes a column you can read */
+.desk2.compact{width:100%;max-width:520px;border-radius:12px;padding:0 0 14px}
+.compact .mbar{gap:10px;padding:0 10px}
+.compact .mbar .mn{display:none}
+.compact .wbar .m:nth-child(n+2):not(.wj):not(:last-child){display:none}
+.compact .nw,.compact.lx .nw{position:relative;left:auto;top:auto;width:auto;height:auto;margin:12px 10px 0;font-size:14px;line-height:1.6;min-height:300px}
+.compact .nw .nb{padding:12px 14px 16px}
+.compact .nw .nl:first-child{font-size:16px}
+.compact .cara{display:inline}
+.compact .caretline{display:inline-block;vertical-align:-4px;height:18px}
+.compact .hudanchor{position:relative;display:block;left:auto;top:auto;width:auto;margin:10px -4px 0}
+.compact .hud{max-width:100%!important;min-width:0}
+.compact .hud .row{flex-wrap:wrap;row-gap:4px;padding:6px 12px 6px 8px}
+.compact .hud .lbl,.compact .hud .meta{white-space:normal}
+.compact .popw,.compact .nsmenu,.compact .ovw{position:relative!important;left:auto!important;right:auto!important;top:auto!important;margin:12px 10px 0}
+.compact.has-pop .nw{display:none}
+.compact.has-win .nw{display:none}
+.compact .j-pop{width:auto}
+.compact .nsmenu{min-width:0}
+.compact .wl,.lbin.compact .wl{width:auto;padding:14px}
+.compact .swz,.lbin.compact .swz{width:auto!important;height:auto!important}
+.compact .swzi,.lbin.compact .swzi{transform:none!important;width:auto!important}
+.compact .win,.lbin.compact .win{width:auto!important;height:auto!important;flex-direction:column}
+.compact .win .tl3{position:static;padding:12px 12px 0}
+.compact .sw-side{width:auto;padding:4px 12px 0}
+.compact .sw-side .hd{padding-top:6px}
+.compact .sw-nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;padding:10px 0 8px;gap:4px}
+.compact .sw-nav::-webkit-scrollbar{display:none}
+.compact .sw-nav button{flex:none}
+.compact .sw-nav button.sel::before{display:none}
+.compact .sw-zoom{display:none}
+.compact .sw-body{padding:14px 12px 18px;overflow:visible}
+.compact .j-row{flex-wrap:wrap;row-gap:8px}
+.compact .j-row .l{flex:1 1 170px}
+.compact .j-row .r{flex-wrap:wrap}
+.compact .sw-body .j-card{overflow-x:auto}
+.compact .kb-h .c,.compact .kb-r .c{width:150px}
+.compact .mcard{flex-wrap:wrap}
+.compact .mcard .r{flex-direction:row;align-items:center}
+.compact .perf-r .a{width:150px}
+.compact .wl .ft{flex-wrap:wrap}
+
+[data-act]{cursor:pointer}
+/* labels mode */
+body.labels [data-pin]{position:relative;outline:1.5px dashed var(--pk);outline-offset:2px}
+body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:9;pointer-events:none}
+body.labels .pc[data-pin]::after{top:6px;right:6px}
+body.labels .nw [data-pin]::after,body.labels .ovw [data-pin]::after{top:3px;right:3px}
+.desk2:not(.compact) .ovl{bottom:14px}.desk2:not(.compact) .ovl .wl{max-height:100%;overflow:auto}
+body.labels .desk2:not(.compact) .nw[data-pin],body.labels .desk2:not(.compact) .nsmenu[data-pin]{position:absolute}
+
+
+/* ---------- v5 stage ---------- */
+:root{--idea:#b45309;--idea-soft:#fef3c7}
+html[data-theme="dark"]{--idea:#fbbf24;--idea-soft:#3a2a06}
+.stage{position:fixed;top:40px;left:0;right:0;bottom:0;overflow:auto;display:flex;flex-direction:column;align-items:center;padding:12px 16px 16px;gap:12px}
+.dwrap{flex:none;display:flex;flex-direction:column;align-items:center}
+.flabel{font-size:12px;color:var(--muted);margin:0 0 8px;text-align:center}
+.flabel b{color:var(--text);font-weight:650}
+.desk2 .notch5{position:absolute;top:0;left:50%;transform:translateX(-50%);width:180px;height:26px;background:#000;border-radius:0 0 10px 10px;z-index:7}
+.desk2:not(.compact) .nw{left:48px;top:58px;width:620px;height:auto;min-height:440px;z-index:4}
+.desk2:not(.compact) .ovw{z-index:4}
+.desk2:not(.compact) .front{z-index:6}
+.desk2 .popw{right:16px;top:30px;z-index:20}
+.desk2 .nsmenu{z-index:20}
+.hudanchor{z-index:25}
+.hudtop{position:absolute;left:50%;top:32px;transform:translateX(-50%);z-index:25;line-height:normal;width:640px;display:flex;justify-content:center}
+.hudmouse{position:absolute;left:770px;top:470px;z-index:25;line-height:normal;width:420px}
+.desk2 .ptr{left:752px;top:444px;z-index:24}
+.desk2 .wbar .wj{cursor:pointer}
+.wtip5{position:absolute;right:150px;top:32px;z-index:20}
+.compact .wtip5,.compact .hudtop{position:relative;right:auto;left:auto;top:auto;transform:none;width:auto;margin:10px 10px 0}
+.compact .wtip5{display:block;white-space:pre-wrap}
+.nb .nl{min-height:1.7em}
+.hudx{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.hudx .hb5{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:#141122;color:#f5f3ff;font:600 12px var(--sans);border:1px dashed var(--idea)}
+.hudx .hb5 button{color:#fbbf24;font-weight:700}
+/* pbar: scroll without a visible bar */
+.pbar{scrollbar-width:none}.pbar::-webkit-scrollbar{display:none}
+@media (max-width:1560px){.pbar .hint{display:none}}
+/* ideas */
+.idea{outline:1.5px dashed var(--idea);outline-offset:3px;border-radius:8px}
+.itag{display:inline-flex;align-items:center;gap:4px;background:var(--idea);color:#1a1205;font:700 10px/1.1 var(--sans);padding:3px 6px;border-radius:6px;white-space:nowrap;letter-spacing:.01em}
+html[data-theme="light"] .itag{color:#fff}
+.ji .itag{position:absolute;top:25px;left:50%;transform:translateX(-50%);pointer-events:none}
+.ipop{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px}
+.ipop button{padding:4px 9px;border-radius:999px;border:1px solid var(--j-line);font-size:12px;color:var(--j-tx)}
+.ipop button.sel{border-color:var(--j-dt);color:var(--j-dt);font-weight:600}
+/* pink controls */
+.ctrl{width:100%;max-width:1200px;flex:none;border:1.5px dashed var(--pk);border-radius:12px;background:var(--pk-bg);color:var(--pk-text);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.crow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.crow .lab{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--pk-muted);font-weight:650;margin-right:2px}
+.hb{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:11px;background:var(--pk);color:#fff;font-weight:650;font-size:13.5px;-webkit-user-select:none;user-select:none;touch-action:none;-webkit-touch-callout:none;transition:transform .1s,box-shadow .1s}
+.hb.alt{background:transparent;color:var(--pk);border:1.5px solid var(--pk)}
+.hb[aria-pressed="true"]{box-shadow:0 0 0 4px color-mix(in srgb,var(--pk) 30%,transparent);transform:scale(.97)}
+.kc{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;border-radius:7px;background:rgba(255,255,255,.94);color:#111;border:1px solid rgba(0,0,0,.25);border-bottom-width:3px;font:600 12px var(--mono)}
+.hb.alt .kc{background:var(--pk-soft);color:var(--pk-text);border-color:var(--pk-line)}
+.chip{padding:4px 10px;border-radius:999px;border:1px solid var(--pk-line);font-size:12px;color:var(--pk-text);background:transparent}
+.chip[aria-pressed="true"]{border-color:var(--pk);color:var(--pk);background:var(--pk-soft);font-weight:600}
+.cstat{font-size:12.5px;color:var(--pk-muted);text-align:center;min-height:18px}
+.cstat b{color:var(--pk-text)}
+.cmore{font-size:12px;color:var(--pk);text-decoration:underline;text-underline-offset:2px}
+/* phone */
+body.phone .stage{padding:10px 8px 0;gap:10px}
+body.phone .dwrap{width:100%;max-width:560px}
+body.phone .ctrl{position:sticky;bottom:6px;z-index:30;box-shadow:0 -6px 22px rgba(0,0,0,.18);padding:8px 10px 10px;gap:6px;margin-bottom:6px}
+body.phone .ji .itag{top:50%;left:auto;right:calc(100% + 6px);transform:translateY(-50%)}
+body.phone .hb{padding:7px 10px;font-size:13px}
+body.phone .crow.r1{display:grid;align-items:stretch;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%;max-width:520px;margin:0 auto}
+body.phone .r1 .hb{flex-direction:column;justify-content:center;gap:4px;padding:7px 4px;font-size:12.5px;line-height:1.2;text-align:center}
+body.phone .r1 .kc{height:20px;min-width:0;font-size:10.5px;padding:0 6px}
+.ptabs{display:flex;gap:6px;padding:10px 10px 0}
+.ptabs button{flex:1;padding:8px 6px;border-radius:10px;font-size:13px;font-weight:600;color:var(--muted);background:var(--bg);border:1px solid var(--border);text-align:center;position:relative}
+.ptabs button[aria-pressed="true"]{color:var(--text);border-color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.ptabs button i{position:absolute;top:5px;right:7px;width:7px;height:7px;border-radius:50%;background:#8b5cf6}
+.compact .popw{display:flex;flex-direction:column;align-items:stretch}
+.compact .menubtns{display:flex;gap:8px;margin:10px 10px 0;flex-wrap:wrap}
+.compact .menubtns button{padding:6px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);font-size:12.5px}
+.compact .nsmenu{position:relative!important;right:auto!important;top:auto!important;margin:10px 10px 0}
+/* try panel */
+.trypan{position:fixed;top:48px;right:12px;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 60px);overflow:auto;background:var(--pk-bg);color:var(--pk-text);border:1.5px solid var(--pk);border-radius:12px;box-shadow:var(--pop);z-index:55;padding:10px 12px 12px}
+body.notes-open .trypan{right:452px}
+.trypan h4{margin:0 0 6px;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.trypan h4 span{flex:1}
+.trypan ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.trypan li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.45}
+.trypan li i{flex:none;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--pk-line);display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;margin-top:1px}
+.trypan li.done{color:var(--pk-muted)}
+.trypan li.done i{background:var(--pk);border-color:var(--pk);color:#fff}
+.trypan .tp{font-size:11.5px;color:var(--pk-muted);margin-top:8px}
+@media (max-width:760px){
+  .notes{width:100%}
+  body.notes-open .stage{right:0}
+  body.notes-open .trypan{right:12px}
+  .pbar .brand span{display:none}
+  .pbar .hint{display:none}
+}
+
+/* ---------- v5.1 UI changes (body.v51) ---------- */
+.ic51{flex:none;display:block}
+.p51-pill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 9px 0 7px;border-radius:999px;font-size:11.5px;font-weight:600;color:var(--t);background:color-mix(in srgb,var(--t) 14%,transparent);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.p51-pill .j-dot{width:7px;height:7px}
+.j-pop.p51{width:324px;padding:10px;gap:10px;border-radius:14px}
+.p51-hd{display:grid;grid-template-columns:30px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px;border-radius:12px;background:var(--j-panel);border:1px solid var(--j-line)}
+.p51-hd>.j-orb,.p51-hd>:first-child{grid-row:1/3;align-self:start}
+.p51-hd .nm{grid-column:2;font-size:15px;font-weight:650;display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
+.p51-hd .nm .j-cap{overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.p51-hd .st{grid-column:3;justify-self:end}
+.p51-hd .dt{grid-column:2/4;min-width:0}
+.p51-hd .ac{grid-column:2/4;justify-self:start;margin-top:6px}
+.p51-hd .pb{grid-column:1/-1}
+.p51-keys{display:flex;flex-wrap:nowrap;white-space:nowrap;align-items:center;gap:8px;padding:0 4px;font-size:12px;color:var(--j-soft)}
+.p51-keys .sep{opacity:.5}
+.j-pop.p51 .pr{min-height:32px;padding:6px 12px}
+.p51-ok .okic{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--j-ok);background:color-mix(in srgb,var(--j-ok) 16%,transparent);flex:none}
+.p51-warnh{background:color-mix(in srgb,var(--j-warn) 10%,transparent)}
+.p51-warnh .j-label{color:var(--j-warn)}
+.p51-bad .t{font-weight:500}
+.p51-gh{display:flex;align-items:center;justify-content:space-between;padding:0 6px}
+.p51-rec .mk{width:20px;height:20px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--j-dt);background:color-mix(in srgb,var(--j-df) 14%,transparent);font-size:12px}
+.p51-rec .mk.c{color:var(--j-ct);background:color-mix(in srgb,var(--j-cf) 14%,transparent)}
+.p51-rec .cp{color:var(--j-soft);opacity:0;transition:opacity .12s;flex:none}
+.p51-rec:hover .cp{opacity:1}
+.p51-empty{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;color:var(--j-soft)}
+.p51-empty .ic51{margin-top:1px;color:var(--j-dt)}
+.p51-empty .j-body{font-weight:500}
+.p51-ft{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.p51-ft button{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:0 10px 0 12px;border-radius:9px;background:var(--j-panel);border:1px solid var(--j-line);font-size:13px;color:var(--j-tx)}
+/* settings sidebar */
+.sw51 .ml{padding:10px 2px 0}
+.sw51 .ml .p51-pill{font-weight:500}
+.sw51q{display:flex;align-items:center;gap:7px;margin:12px 0 0;height:30px;padding:0 9px;border-radius:8px;background:var(--j-bg);border:1px solid var(--j-line);color:var(--j-soft)}
+.sw51q:focus-within{border-color:var(--j-df);box-shadow:0 0 0 3px color-mix(in srgb,var(--j-df) 22%,transparent)}
+.sw51q input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--j-tx);font-size:13px;padding:0}
+.sw51q input::placeholder{color:var(--j-soft)}
+.sw51 .sw-nav{padding-top:10px}
+.sw51 .sw-nav button .ic51{color:var(--j-soft)}
+.sw51 .sw-nav button.sel .ic51{color:var(--j-dt)}
+.sw51none{padding:8px 10px;font-size:12px;color:var(--j-soft)}
+.hit51{background:color-mix(in srgb,var(--j-df) 12%,transparent)!important;box-shadow:inset 3px 0 0 var(--j-df)}
+body.v51 .sw-body{padding:28px 32px}
+body.v51 .sw-page{gap:20px}
+body.v51 .j-row{min-height:48px;padding:11px 16px}
+body.v51 .j-gl{letter-spacing:.05em}
+body.v51 .j-sec{gap:8px}
+body.v51 .jx button:focus-visible,body.v51 .jx .j-tap:focus-visible{outline:2px solid var(--j-df);outline-offset:2px}
+.flabel .v51n{color:var(--accent);font-weight:600}
+/* phone */
+.compact .j-pop.p51{width:auto}
+.compact .sw51q{margin-top:8px}
+.compact .sw51 .ml{padding-top:6px}
+body.v51 .compact .sw-body{padding:14px 12px 18px}
+body.v51 .compact .j-row{padding:10px 12px}
+
+.p51-keys .kp{display:inline-flex;align-items:center;gap:5px}
+</style>
+</head>
+<body>
+<div class="pbar" id="pbar">
+  <span class="brand"><b>jisuno</b><span> live prototype · v5.1</span></span>
+  <span class="pseg" id="pVer" data-pin="VV" title="v5.1 shows the UI changes; v5 is the approved version, for comparison"><button data-v="v5">v5</button><button data-v="v51">v5.1</button></span>
+  <span class="sep"></span>
+  <span class="pseg" id="pLayout" data-pin="L1"><button data-v="auto">Auto</button><button data-v="desktop">Desktop</button><button data-v="phone">Phone</button></span>
+  <span class="sep"></span>
+  <span class="pseg" id="pTheme" data-pin="T1"><button data-v="System">System</button><button data-v="Light">Light</button><button data-v="Dark">Dark</button></span>
+  <span class="sep"></span>
+  <span class="pseg" id="pPlat" data-pin="PL"><button data-v="mac">macOS</button><button data-v="linux">Linux</button></span>
+  <span class="sep"></span>
+  <button class="pbtn" id="pIdeas" aria-pressed="false" data-pin="ID" title="Show suggested changes, marked in amber">Ideas</button>
+  <button class="pbtn" id="pTry" aria-pressed="false" data-pin="TR" title="A short list of things to try">What to try</button>
+  <button class="pbtn" id="pLabels" aria-pressed="false" title="Numbered points; click one to see its source">Labels</button>
+  <button class="pbtn" id="pNotes" aria-pressed="false" title="Written spec for agents: surfaces, wiring, ideas, tokens">Spec</button>
+  <button class="pbtn" id="pReset">Reset</button>
+  <span class="hint" id="pHint">Switch v5 / v5.1 to compare. Pink is prototype only. Amber marks ideas.</span>
+</div>
+<div class="stage" id="stage"></div>
+<div class="trypan" id="trypan" hidden></div>
+<aside class="notes" id="notes" hidden><div class="notes-h"><b>jisuno spec</b><button class="pbtn" id="nCopyMd">Copy as Markdown</button><button class="pbtn" id="nClose">✕</button></div><div class="notes-tabs" id="notesTabs"></div><div class="notes-b" id="notesB"></div></aside>
+<div class="errbox" id="errbox"></div>
+<div class="toast" id="toast"></div>
+<script>
+window.addEventListener('error', function(e){ var b = document.getElementById('errbox'); b.style.display = 'block'; b.textContent = 'Prototype error: ' + e.message + (e.lineno ? ' (line ' + e.lineno + ')' : ''); });
+(function(){
+'use strict';
+var POINTS = {"M1":["Popover","Left-click on the status item opens a 310 pt panel (popover fill, 1 px line, radius 12, padding 8, gap 8). Groups: header, Model, Permissions, optional secure-input notice, Recent, footer.","crates/jisuno-ui/src/popover_view.rs"],"M2":["Popover header","mic_orb 22, “Jisuno” 14 semibold, friendly model name as caption, then a status dot and the presence line.","popover_view.rs header (lines 136–170); popover_model.rs friendly_model_name"],"M3":["Model row","One row: dot, state copy, action. Idle and cold shows the ⌃⌥W key cap beside “Warm model”. Busy states make the button inert.","popover_model.rs ModelPresence; popover_view.rs model_section"],"M4":["Permissions","macOS: Microphone, Accessibility, Input Monitoring, each Allowed (ok) or Not allowed (warning) with a chevron that opens System Settings. Linux: Microphone, Text insertion, Hotkeys, not clickable.","popover_view.rs permissions"],"M5":["Secure input notice","Caution notice when another app holds secure input: “Secure input on (Terminal) · keys paused”.","popover_view.rs; popover_model.rs secure_input"],"M6":["Recent · memory only","Last results, newest first. Commands start with “⌘ ”. Tags: failed (caution), not inserted (soft). Click copies and shows the “Copied” toast. Empty: “Nothing yet.”","popover_view.rs recent_section"],"M7":["Footer","Settings… with ⌃⌥, (Linux Ctrl+Alt+,) and Quit Jisuno with ⌘Q (no key cap on Linux).","popover_view.rs footer"],"M8":["Right-click menu","Native NSMenu: model line (disabled), Warm model ⌃⌥W, Unload model, three permission lines, Settings…, Welcome…, Quit Jisuno ⌘Q. Drawn here as an approximation.","crates/jisuno-mac/src/status_item.rs"],"M9":["Status item icon","SF Symbol waveform, dimmed when the model is not warm; waveform.circle.fill while dictating; command.circle.fill for commands; lock and warning badges. After key-up the icon goes back to the idle waveform: there is no processing icon. Symbols are drawn with SVG here.","crates/jisuno-platform/src/status_item.rs; crates/jisuno/src/app/status.rs refresh_chrome"],"M10":["Waybar module","Linux has no popover host. Jisuno writes status.json for a Waybar custom module: text (idle, dictating, command, loading, error, plus \" !\" and \" (secure input)\"), a class list such as [\"dictate\"], and a tooltip of the state, the model line and the three permissions.","crates/jisuno-platform/src/linux_status.rs waybar_status"],"H1":["HUD row","Row form 52 pt with a 36 pt orb while listening; chip form 44 pt with a 28 pt orb for results. Pill radius is half the row, or 22 when a text area shows. Glow is the state accent at 35%.","hud_view.rs pill (326–340), row (730–830)"],"H2":["HUD orb","Mic and Command use gradients; Paused, Processing, Download, Error, Cancel and Info use a chip ring; Done is a solid ok fill with a check.","hud_view.rs orb_view"],"H3":["Level wave","13 bars, 3 pt wide, gap 3, height 4 + 22 × level × shape. Paused and decoding show a flat wave at 40%.","hud_view.rs wave"],"H4":["Confidence badge","Mono 12 semibold on the band colour at 18%: ≥ 90% ok, ≥ 70% amber, else red. Only when Show confidence is on.","hud_view.rs confidence_badge"],"H5":["Meta line","11 pt soft. The last 15 s of a dictation shows “0:15 left” in text colour. While the model loads it reads “loading model while you speak”.","hud_view.rs meta (486–515)"],"H6":["Hands-free controls","Pause (or resume) and stop circles, 28 pt, only for hands-free dictation and paused.","hud_model.rs shows_controls"],"H7":["Text area","Live words at 13 pt: provisional words italic and soft, low-confidence words underlined red, accent caret ▍. Long transcripts scroll at 180 pt.","hud_view.rs text_area; hud_model.rs detail_lines"],"S1":["Settings sidebar","208 pt on the ground fill: mic_orb 28, “Jisuno”, version caption.","settings_view.rs sidebar"],"S2":["Model line","Two captions: short model name (with latency for Nemotron) and loaded / downloaded / not downloaded.","settings_model.rs sidebar_parts"],"S3":["Pane list","Eight panes with glyphs ◎ ∿ ◈ ⌘ ⏎ ◐ ↯ ▤. Selected row: selection fill, semibold, 3 pt dictate bar.","settings_view.rs nav"],"S4":["Page header","DISPLAY title over a caption that names the file the pane writes.","components.rs page_header"],"S5":["Section card","Micro group label above a card of 44 pt rows with hairlines.","components.rs card, card_row"],"S6":["Segmented control","Position: Text cursor, Notch, Mouse, Off.","settings_view.rs general (306–495)"],"S7":["Model card","Name, badges, licence and size tags, description; status badge and one action (Download, Use, Remove, Cancel). Selected card: 2 pt dictate border.","settings_view.rs model_card (578–812)"],"S8":["Streaming latency","Only when Nemotron is selected: 80 / 160 / 560 / 1120 ms with the WER caption.","settings_view.rs model pane; settings_model.rs latency"],"S9":["Keybinding row","Command id (mono), key cap, when, hold. Click the key cap to record; “Set to default” resets. Read-only on Linux.","settings_view.rs keybindings (812–1060)"],"S10":["Conflict row","“Taken by <id> (<when>)” with Replace and Cancel.","settings_view.rs conflict_row"],"S11":["Zoom","Stepper 70–200% in steps of 10. Scales the whole window.","settings_view.rs sidebar zoom"],"W1":["Welcome hero","mic_orb 44, “Welcome to Jisuno”, “Hold a key, speak, let go. Three steps, then you're set.” (Five on Linux).","welcome_view.rs hero"],"W2":["Step card","Number marker (✓ when done), title, aside caption, rows. macOS step 1 is the three permissions.","welcome_view.rs step_card"],"W3":["Speech model step","Download, progress “Downloading 42% · 273 of 650 MB”, failure line, or Downloaded badge. Always names Parakeet v3.","welcome_view.rs model_step; welcome_model.rs"],"W4":["Try it","“Hold [Right ⌥] and speak”, aside “Text lands where your cursor is.”","welcome_view.rs try_step"],"W5":["Footer","Hint caption and Start Jisuno, enabled only when the required steps are done.","welcome_view.rs footer"],"V1":["Views","Flows: what a person does, step by step, on a sample desk. Parts: every state of every surface, with a large view that works.","prototype only"],"T1":["Theme","System follows your device. Light and Dark set it. The menu bar, desk and pink bar follow it. The app palette follows it while Settings › Appearance is System; Fixed uses the palette there. The HUD is always dark.","crates/jisuno-ui/src/tokens.rs; theme.json"],"D1":["Notes window","Prototype only. A Notes window with a text cursor. The HUD sits beside the cursor, and inserted text lands here, highlighted. Jisuno has no window like this.","prototype only"],"K1":["Prototype controls","Hold buttons work with a mouse, a finger or the real key (Right Option or Right Alt, Right Command or Right Super). A short tap plays a whole hold. Hands-free toggles with Ctrl+Option+Space. Say picks the command phrase. Situations change permissions and the model.","keybindings.rs defaults in crates/jisuno-logic"],"P1":["Groups","Menu bar, Popover, HUD, Settings, Welcome, Components. Click a card for the large view. Settings, popover and welcome cards work in the large view.","prototype only"],"L1":["Layout","Auto shows the desktop at a scale that fits, or the phone layout under 700 px wide. Desktop and Phone force one. Phone shows one surface at a time with tabs: Notes, Menu bar, Settings. Jisuno runs only on desktops; the phone layout is for viewing.","prototype only"],"PL":["Platform","macOS: menu bar item and popover. Linux: a Waybar module with a tooltip, Linux key names, and a read-only Keybindings pane.","crates/jisuno-platform/src/status_item.rs; linux_status.rs"],"ID":["Ideas","Turns on seven suggested changes, I1 to I7. Each has an amber dashed outline and an Idea tag. With Ideas off, the page shows the app as built.","prototype only; see the Ideas tab in Spec"],"TR":["What to try","A short checklist. Items tick when you do them on the desk.","prototype only"],"SI":["Situations","Secure input held by Terminal, Accessibility (or text insertion) off, and model not downloaded. Each changes the icon badges, the popover, and what happens when you dictate.","popover_model.rs sample_attention(); hud_model.rs error samples"]};
+var SPEC_MD = "### About\nLive prototype of **jisuno v0.3.4** (commit `79a8b60`). It has two readers.\n\n**For you:** one desktop with three surfaces that share one state. Click around and watch things happen.\n- **Menu bar:** the Jisuno icon. Click it for the popover, right-click it for the menu.\n- **Notes:** a note with a text cursor. Hold the dictation key: the HUD appears at the cursor, words appear while you speak, and the text lands in the note when you let go.\n- **Settings:** the real 860 × 580 window. Every pane works, and the changes reach the HUD and the popover at once.\n\n**For agents:** Labels shows numbered points with their source files. These tabs hold the spec: surfaces, wiring, ideas, tokens and gaps. Copy as Markdown copies all of it.\n\n**Layout:** Auto shows the desktop scaled to fit, or the phone layout under 700 px. Jisuno runs only on desktops (macOS and Linux). The phone layout is only for viewing on a phone: one surface at a time, with tabs.\n\n**As-is and ideas:** with Ideas off, the page shows the app as built. Ideas turns on seven suggested changes, marked in amber.\n\nNothing is saved and nothing leaves the page. Speech, model loading and text insertion are simulated.\n### v5.1 changes\nv5.1 keeps every v5 surface, state and idea. It changes how the popover, the Settings sidebar and the HUD look and read. Use **v5 / v5.1** in the pink bar to compare. Labels shows each change as a V point.\n\n| # | Change | Why |\n|---|---|---|\n| V1 | Popover: one status card with the model name, a state pill, one detail line and the model action. | v5 showed the warm line twice (header and Model group). One card answers \"can I dictate now?\" at a glance. |\n| V2 | Popover: a key hint under the card (\"Hold Right \u2325 to dictate \u00b7 Right \u2318 for a command\"). | New users find the two keys in the place they open first. |\n| V3 | Popover: permissions fold to one green row when all are allowed. Missing ones show alone, each with a Fix button. | Saves about 70 px when all is well. Problems stand out when they happen. |\n| V4 | Popover: Recent rows get a mic or \u2318 mark and a Copy hint. The empty state says how to make the first entry. | \"Nothing yet.\" told the user nothing to do. |\n| V5 | Settings: search box in the sidebar (filters panes, marks matching rows; Enter opens the first match, Esc clears). Line icons in place of mixed Unicode glyphs. Model state as a pill. | Eight panes and about 40 rows: search is faster than clicking through. The glyphs had different sizes and weights. |\n| V6 | Settings, General: each row description is one line. Page subtitle reads \"Changes save at once.\" | The Position text ran to five lines. File names and config keys belong in the spec, not the UI. |\n| V7 | HUD: while a hold key is down, the meta line says \"release to insert\" or \"release to run\". | Hold-to-talk is new for most people. The HUD now says what letting go does. |\n| V8 | Popover footer: Settings and Quit side by side, with their keys. | One row in place of two. |\n| \u2014 | More padding in Settings rows and pages; visible keyboard focus rings. | Easier to scan and to use with the keyboard. |\n\n#### Code to touch (for agents)\n- V1\u2013V4, V8: `crates/jisuno-ui/src/popover_view.rs` (header, model_section, permissions, recent_section, footer). Model presence copy: `popover_model.rs`.\n- V5: `settings_view.rs` sidebar. Search needs a keyword list per pane; the prototype list is `Q51`.\n- V6: `settings_view.rs` General pane copy.\n- V7: `hud_model.rs` meta line for Listening and Command when not hands-free.\n- Spacing: `tokens.rs` row padding 16 \u00d7 11, page padding 32.\n- In this file: `popover51`, `settingsWindow51`, `applyQ51`, CSS under \"v5.1 UI changes\". Everything sits behind `UI.v51`.\n\n#### Not changed\n- The HUD stays dark in both themes, as built.\n- Menu bar icon colours: still Idea I6.\n- Notes, Welcome and the phone tab layout.\n\n### Surfaces\n#### Menu bar\n- Icon: waveform (dimmed when the model is not warm), waveform.circle.fill while dictating, command.circle.fill for commands, lock and warning badges. After key-up it goes straight back to the idle waveform.\n- Popover: header, Model, Permissions, secure input notice, Recent (memory only), Settings… and Quit.\n- Model action: Download model, Warm model (⌃⌥W), or Unload model, from the model state.\n- Right-click menu: model line, Warm and Unload, permissions, Settings…, Welcome…, Quit.\n- Linux: the Waybar `custom/jisuno` module. Click it for its tooltip.\n\n#### Notes and the HUD\n- Hold **Right ⌥** (Linux: Right Alt): the HUD shows Listening, with a level wave. Words appear while you speak when Live text is on.\n- Let go: Processing, then the text goes in at the cursor. HUD: Inserted N words (1200 ms).\n- Hands-free, **⌃⌥Space**: stops after the silence time in General, or on ⌃⌥Space again. **⌃⌥P** pauses. The HUD has pause and stop buttons.\n- Hold **Right ⌘**: a voice command. The phrase comes from Say in the pink controls.\n- **Esc** cancels while listening.\n- If the model is not warm, it loads while you speak (H3), and Processing says \"finishing model load\".\n\n#### Settings\nAll eight panes: General, Audio, Model, Keybindings, Commands, Appearance, Performance, Files. Open it from the popover, the right-click menu, **⌃⌥,**, the pink button, or the \"open settings\" command.\n\n### Wiring\nWhat a change does on the desk. This is how the app works, unless the row says \"prototype\".\n\n| Change | What you see |\n|---|---|\n| General › Position | HUD at the text cursor, under the notch, beside the mouse pointer, or hidden |\n| General › Live text | Words in the HUD while you speak, or only the wave |\n| General › Show confidence | Confidence badge on Listening and Inserted |\n| General › Insert by | Paste puts the text in at once; Type types it |\n| General › Hands-free silence | How soon hands-free stops after the last word |\n| Audio › device | Bluetooth note or missing-device note in the HUD |\n| Model › Use | New model is selected and not warm: the next dictation loads it while you speak |\n| Model › Download, Remove | Popover model line, icon badge, and the \"Model not downloaded\" HUD |\n| Model › Streaming latency | Nemotron: the first word waits this long (prototype timing) |\n| Model › Warm now, Unload now | Popover line and the dimmed icon |\n| Model › Unload after idle | Popover line \"unloads in N min\" |\n| Keybindings | The key on the pink hold button. Right-side modifier keys also work on the real keyboard |\n| Appearance › Palette, Appearance | Popover and Settings colours. System follows the theme in the pink bar |\n| Appearance › Show latency | Milliseconds on the Inserted HUD |\n| Command \"open settings\" | Opens Settings |\n| Command \"light mode\", \"dark mode\" | Sets the palette and Appearance to Fixed (assumption: see As-is gaps) |\n| Command \"open jisuno\" | Opens the popover |\n| Command \"warm up\" | Warms the model |\n| Situation: Secure input | Lock badge, popover notice; holding the key shows \"Secure input on (Terminal) · keys paused\" |\n| Situation: Accessibility off | Warning badge; text is not inserted, it goes to Recent as \"not inserted\" |\n| Situation: Model not downloaded | Warning badge; dictation shows \"Model not downloaded\" |\n\n### Ideas\nTurn Ideas on in the pink bar. Each idea has an amber tag. None of these is in the code today.\n\n| Idea | What changes | Why | Today |\n|---|---|---|---|\n| I1 Processing icon | Menu bar icon spins between key-up and the result | You can see that work goes on when the HUD is off or hidden | Icon goes back to idle at key-up |\n| I2 HUD names the app | A chip under the HUD: \"→ Notes · Planning call\" | You know where the text will go before you let go | HUD does not name the target |\n| I3 Undo from the HUD | Inserted HUD stays 4 s with an Undo button | One step to take back a wrong dictation | Inserted HUD closes after 1.2 s |\n| I4 Recent inserts again | Click a Recent row to insert it at the cursor | Gets back text that was not inserted, without copy and paste | Click copies the text |\n| I5 Fix from the HUD | Error HUDs get a Fix or Download button | Fewer steps from a problem to its fix | HUD only names the fix |\n| I6 Violet and cyan icon | Menu bar dictate and command tints use the app accents | One colour language across icon, HUD and Settings | Older blue and amber tints |\n| I7 Switch model in the popover | Downloaded models as chips in the popover | Change model without opening Settings | Only in Settings › Model |\n\nIterate: keep an idea by moving it into the as-is code path, or drop it from `IDEAS` and its `UI.ideas` branch.\n\n### Controls\n- **Pink bar:** Layout (Auto, Desktop, Phone), Theme (System, Light, Dark), Platform (macOS, Linux), Ideas, What to try, Labels, Spec, Reset.\n- **Pink controls under the desk:** Hold to dictate, Hold for a command, Hands-free, Cancel. Say picks the command phrase. Situations change the state. A status line says what is happening.\n- **Keyboard:** Right ⌥ or Right Alt holds dictation. Right ⌘ or Right Super holds a command. ⌃⌥Space, ⌃⌥P, ⌃⌥W, ⌃⌥, and Esc work as in the app.\n- **Links:** add `#layout=phone`, `#theme=light`, `#plat=linux`, `#ideas`, `#settings`, `#pane=model`, `#popover`, `#tab=settings`, `#try`, `#spec` or `#labels` to the address.\n\n### Tokens\n| Token | Light | Dark |\n|---|---|---|\n| bg | #ffffff | #15131f |\n| panel | #fbfaff | #1d1a2b |\n| ground | #f3f1f9 | #0f0d18 |\n| line | #e6e2f0 | #2d2940 |\n| text | #1c1a26 | #ece9f5 |\n| soft | #625d73 | #9b96ad |\n| selection | #ece6fd | #2e2550 |\n| ok | #1f7a4a | #4ade80 |\n| warning | #9a5b00 | #fbbf24 |\n| caution | #c4314b | #ff7b8a |\n| dictate text | #6d28d9 | #c4b5fd |\n| command text | #0e7490 | #67e8f9 |\n\nAccent fills: dictate `#8b5cf6`, command `#06b6d4`. HUD: bg `#141122` at 94%, text `#f5f3ff`, soft `#9e98b5`, chip `#26213a`, dictate `#a78bfa`, command `#22d3ee`, paused `#fbbf24`, processing `#60a5fa`, ok `#4ade80`, error `#f87171`.\n\n### Type\n| Role | Size / line | Weight |\n|---|---|---|\n| DISPLAY | 20 / 26 | semibold |\n| TITLE | 15 / 22 | semibold |\n| BODY | 13 / 18 | regular |\n| LABEL | 13 / 18 | medium |\n| CAPTION | 12 / 16 | regular, soft |\n| MICRO | 11 / 14 | medium, upper case |\n| MONO | 12 / 18 | mono |\n| KBD | 11 / 14 | mono |\n\nFonts: SF Pro and SF Mono on macOS; Inter and JetBrains Mono on Linux.\n\n### As-is gaps\nThese are in the code today. With Ideas off, the prototype shows them as they are.\n- Menu bar tints use the older blue `#095ad7`/`#7faffa` and amber `#865c0e`/`#e8a01c`, not the violet and cyan accents used everywhere else (Idea I6).\n- Welcome always offers Parakeet TDT 0.6B v3, but the shipped settings.json default is Nemotron streaming at 560 ms. The live desk starts with Parakeet v3 warm, as in the popover sample.\n- The Commands pane here shows the five shipped built-in commands. The \"light mode\" and \"dark mode\" commands run `theme.set`; the prototype also sets Appearance to Fixed so that the change is visible. The code was not checked for that second step.\n- There is no processing icon in the menu bar (Idea I1).\n\n### Not shown\n- The Notes window, the wallpaper and the pink controls are prototype only.\n- Native NSMenu and SF Symbols are drawn with HTML and SVG, so they look close but not exact.\n- Speech is fixed sample text. Word timing is simulated: Nemotron shows one word at a time after the latency setting; Parakeet shows words in groups.\n- Casing and punctuation after post-processing are not modelled.\n- Welcome (first run) is not on the live desk. It is in `jisuno-prototype.html`, Parts › Welcome.\n- Performance rows show \"not measured\": the repo has no benchmark numbers.\n- A custom dictation key that is not a right-side modifier changes the button label only; the keyboard keeps the default key.\n- Checked in Chrome on a cloud machine at 1440 × 900 (desktop) and at 390 wide in a phone frame, dark and light. Not checked on a real phone or in Safari.\n\n### Iterate\n- Change copy, tokens or states in the script at the bottom of the file. Search for the text you see.\n- The live state is `UI` (popover `UI.pop`, settings `UI.st`, the note `UI.note`). The voice state is `V`.\n- Dictation phrases are `PHRASES` and `HF_PHRASE`. Commands are `CMDS`.\n- Ideas are `IDEAS`; each is behind `UI.ideas`.\n- Renderers from the app code: `popover`, `nsMenu`, `menuIcon`, `hud`, `settingsWindow`. Desk: `deskDesktop`, `deskPhone`, `ctrlHtml`.\n- Labels shows the numbered points; each names its source file.\n";
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+/* ================= components (components.rs) ================= */
+var T = { ok:'var(--j-ok)', warning:'var(--j-warn)', caution:'var(--j-cau)', accent:'var(--j-dt)', soft:'var(--j-soft)' };
+function pin(p){ return p ? ' data-pin="' + p + '"' : ''; }
+function act(a, arg){ return a ? ' data-act="' + a + '"' + (arg != null ? ' data-arg="' + esc(arg) + '"' : '') : ''; }
+function cap(t){ return '<div class="j-cap">' + esc(t) + '</div>'; }
+function mono(t){ return '<div class="j-mono">' + esc(t) + '</div>'; }
+function gl(t){ return '<div class="j-gl">' + esc(t) + '</div>'; }
+function bodyT(t){ return '<div class="j-body">' + esc(t) + '</div>'; }
+function card(rows, p){ return '<div class="j-card"' + pin(p) + '>' + rows.join('') + '</div>'; }
+function section(label, rows, p){ return '<div class="j-sec"' + pin(p) + '>' + gl(label) + card(rows) + '</div>'; }
+function row(title, desc, ctrl, p, extra){ return '<div class="j-row' + (extra || '') + '"' + pin(p) + '><div class="l">' + bodyT(title) + (desc ? cap(desc) : '') + '</div><div class="r">' + (ctrl || '') + '</div></div>'; }
+function dot(tone){ return '<span class="j-dot" style="color:' + T[tone] + '"></span>'; }
+function badge(t, tone, p){ return '<span class="j-badge" style="--t:' + T[tone] + '"' + pin(p) + '>' + esc(t) + '</span>'; }
+function tag(t){ return '<span class="j-tag">' + esc(t) + '</span>'; }
+function kc(t, cls){ return '<span class="j-kc' + (cls ? ' ' + cls : '') + '">' + esc(t) + '</span>'; }
+function toggle(on, a, arg){ return '<button class="j-tg' + (on ? ' on' : '') + '" role="switch" aria-checked="' + on + '"' + act(a, arg) + '><i></i></button>'; }
+function seg(opts, sel, a){ return '<span class="j-seg">' + opts.map(function(o){ return '<button' + (o[0] === sel ? ' class="sel"' : act(a, o[0])) + '>' + esc(o[1]) + '</button>'; }).join('') + '</span>'; }
+function stepper(label, a, canDown, canUp){ return '<span class="j-step"><button' + (canDown ? act(a, '-1') : ' disabled') + '>−</button><span class="v">' + esc(label) + '</span><button' + (canUp ? act(a, '1') : ' disabled') + '>+</button></span>'; }
+function selbtn(v){ return '<span class="j-btn s">' + esc(v) + ' ▾</span>'; }
+function btn(label, kind, enabled, a, arg, p){ return '<button class="j-btn ' + kind + '"' + (enabled === false ? ' disabled' : act(a, arg)) + pin(p) + '>' + esc(label) + '</button>'; }
+function notice(t, tone){ return '<div class="j-notice" style="--t:' + T[tone] + '">' + esc(t) + '</div>'; }
+function prog(pct){ return '<div class="j-pb"><i style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></div>'; }
+function orb(s){ var w = s * 0.22, h = s * 0.36; return '<span class="j-orb" style="width:' + s + 'px;height:' + s + 'px"><i class="cp" style="width:' + w + 'px;height:' + h + 'px;border-radius:' + (w / 2) + 'px"></i><i class="sd" style="width:' + (s * 0.36) + 'px;height:2px"></i></span>'; }
+function glyph(g){ return '<span class="j-glyph">' + esc(g) + '</span>'; }
+function swatch(hex){ return '<span class="j-sw" style="background:' + hex + '"></span>'; }
+function pageHead(title, sub, p){ return '<div class="j-ph"' + pin(p) + '><div class="j-disp">' + esc(title) + '</div>' + cap(sub) + '</div>'; }
+function jx(inner, cls){ return '<div class="jx ' + (appTheme() === 'light' ? 'lt' : 'dk') + (UI.plat === 'linux' ? ' linux' : '') + (cls ? ' ' + cls : '') + '">' + inner + '</div>'; }
+
+/* ================= UI state ================= */
+var VIEWS = ['menubar', 'hud', 'settings', 'welcome', 'components'];
+function freshPop(){ return { presence:'warm', pct:42, perms:[true, true, true], secure:null, recent:[['the quick brown fox', null], ['start working', 'cmd'], ['focus editor', 'cmdfail']], model:'parakeet-tdt-0.6b-v3-int8', menu:false, open:true, toast:null }; }
+function freshSettings(){
+  return { pane:'general', zoom:100,
+    g:{ hud:'caret', partials:true, conf:true, insert:'paste', apps:[], dict:0, restore:true, limit:120, silence:500, sounds:true, login:false },
+    a:{ dev:'system', devices:['system', 'MacBook Air Microphone'], testing:false },
+    m:{ sel:'v3', status:{ v3:'dl', v2:'no', nem:'no' }, warm:false, loading:false, dl:null, pct:0, cancelling:false, err:{}, load:'on_demand', idle:10, lat:160 },
+    k:{ rows:defaultRows(), rec:null, conflict:null, err:null, warn:null },
+    cmds:'sample',
+    ap:{ name:'jisuno-dark', appearance:'system', latency:false },
+    perf:{ running:false, measured:false },
+    files:{ err:null },
+    lx:{ written:true, omarchy:false } };
+}
+function freshWelcome(){ return { perms:[true, true, false], model:'no', pct:0, err:null, lx:{ dev:true, wtype:false, hypr:true, written:false, omarchy:false } }; }
+function mac(){ return UI.plat !== 'linux'; }
+
+/* ================= keys (jisuno-logic keybindings.rs defaults) ================= */
+var KEYS = {
+  dictate:['Right ⌥', 'Right Alt'], command:['Right ⌘', 'Right Super'], warm:['⌃⌥W', 'Ctrl+Alt+W'], hf:['⌃⌥Space', 'Ctrl+Alt+Space'],
+  pause:['⌃⌥P', 'Ctrl+Alt+P'], esc:['Esc', 'Esc'], ret:['Return', 'Return'], settings:['⌃⌥,', 'Ctrl+Alt+,'], quit:['⌘Q', '']
+};
+function key(k){ return KEYS[k][mac() ? 0 : 1]; }
+function defaultRows(){
+  return [
+    { id:'voice.dictate', k:'dictate', when:'global', hold:true },
+    { id:'voice.command', k:'command', when:'global', hold:true },
+    { id:'model.warm', k:'warm', when:'global' },
+    { id:'voice.hands_free_toggle', k:'hf', when:'global' },
+    { id:'voice.pause', k:'pause', when:'listening' },
+    { id:'voice.cancel', k:'esc', when:'listening' },
+    { id:'voice.cancel', k:'esc', when:'confirming' },
+    { id:'voice.confirm', k:'ret', when:'confirming' },
+    { id:'jisuno.settings', k:'settings', when:'global' },
+    { id:'model.unload', k:null, when:'global' },
+    { id:'jisuno.menu', k:null, when:'global' }
+  ];
+}
+
+/* ================= menu bar + popover ================= */
+var MODELS = {
+  v3:{ file:'parakeet-tdt-0.6b-v3-int8', name:'Parakeet TDT 0.6B v3', short:'Parakeet v3', desc:'Multilingual dictation model and the default for most languages.', badges:['Default', '25 languages', 'CC-BY-4.0'], size:'~671 MB' },
+  v2:{ file:'parakeet-tdt-0.6b-v2-int8', name:'Parakeet TDT 0.6B v2', short:'Parakeet v2', desc:'English-only dictation model. Optional download.', badges:['English', 'CC-BY-4.0'], size:'~661 MB' },
+  nem:{ file:'nemotron-speech-streaming-en-0.6b-int8', name:'Nemotron Speech Streaming 0.6B', short:'Nemotron streaming', desc:'Cache-aware streaming: words appear while you speak. Latency is set below.', badges:['Streaming', 'English', 'NVIDIA OML'], size:'~1.0 GB' }
+};
+function presenceLine(p){
+  switch (p.presence){
+    case 'notdl': return ['caution', 'Not downloaded', 'Download model', 'p', true];
+    case 'dl': return ['warning', 'Downloading ' + p.pct + '%', 'Downloading model…', 's', false];
+    case 'cancelling': return ['warning', 'Cancelling…', 'Cancelling…', 's', false];
+    case 'cold': return ['soft', 'Not loaded · loads on first use', 'Warm model', 's', true];
+    case 'loading': return ['warning', 'Loading…', 'Warm model', 's', false];
+    default: return ['ok', 'Warm · ~0.9 GB' + (UI.st && UI.st.m.idle ? ' · unloads in ' + UI.st.m.idle + ' min' : ''), 'Unload model', 's', true];
+  }
+}
+var MB_SCEN = [
+  ['sample', 'Popover · sample', 'PopoverModel::sample(): warm model, all allowed, three recent rows.'],
+  ['attention', 'Popover · needs attention', 'PopoverModel::sample_attention(): model not downloaded, Accessibility off, secure input held by Terminal, nothing recent.'],
+  ['downloading', 'Popover · downloading', 'Model presence Downloading 42%. The action button is inert while busy.'],
+  ['cancelling', 'Popover · cancelling', 'Model presence Cancelling. Line and button both read “Cancelling…”.'],
+  ['cold', 'Popover · cold', 'Downloaded, not loaded. Idle shows the ⌃⌥W key cap beside “Warm model”.'],
+  ['loading', 'Popover · loading', 'Loading: label stays “Warm model”, button inert.'],
+  ['nemotron', 'Popover · Nemotron streaming', 'Model ref nemotron…int8@560 shows the friendly name with the latency.'],
+  ['menu', 'Right-click menu', 'status_item.rs: the NSMenu that a right-click opens.'],
+  ['icons', 'Menu bar icon states', 'status_item.rs: SF Symbol, tint and badge per state.'],
+  ['waybar', 'Linux · Waybar module', 'On Linux there is no popover host: Jisuno writes status.json for a Waybar custom module.']
+];
+function setMbScen(id){
+  UI.mbScen = id; var p = freshPop();
+  if (id === 'attention'){ p.presence = 'notdl'; p.perms = [true, false, true]; p.secure = 'Terminal'; p.recent = []; }
+  else if (id === 'downloading'){ p.presence = 'dl'; }
+  else if (id === 'cancelling'){ p.presence = 'cancelling'; }
+  else if (id === 'cold'){ p.presence = 'cold'; }
+  else if (id === 'loading'){ p.presence = 'loading'; }
+  else if (id === 'nemotron'){ p.model = 'nemotron-speech-streaming-en-0.6b-int8@560'; }
+  else if (id === 'menu'){ p.open = false; p.menu = true; p.presence = 'cold'; }
+  UI.pop = p;
+}
+function friendly(ref){ var parts = ref.split('@'); var m = null; Object.keys(MODELS).forEach(function(k){ if (MODELS[k].file === parts[0]) m = MODELS[k]; }); var n = m ? m.name : parts[0]; return parts[1] ? n + ' · ' + parts[1] + ' ms' : n; }
+function shortLabel(ref){ var parts = ref.split('@'); var m = null; Object.keys(MODELS).forEach(function(k){ if (MODELS[k].file === parts[0]) m = MODELS[k]; }); var n = m ? m.short : parts[0]; return parts[1] ? n + ' · ' + parts[1] + ' ms' : n; }
+function popover(p){
+  if (UI.v51) return popover51(p);
+  var pl = presenceLine(p);
+  var head = '<div class="hd"' + pin('M2') + '>' + orb(22) + '<div style="display:flex;flex-direction:column;min-width:0;flex:1"><div class="nm">Jisuno</div>' + cap(friendly(p.model)) + '<div style="display:flex;align-items:center;gap:6px">' + dot(pl[0]) + cap(pl[1]) + '</div></div></div>';
+  var actionArea = '<span style="display:flex;align-items:center;gap:6px;flex:none">' + (pl[4] && pl[2] === 'Warm model' ? kc(key('warm')) : '') + btn(pl[2], pl[3], pl[4], 'popModel') + '</span>';
+  var model = '<div class="grp"' + pin('M3') + '>' + gl('Model') + card(['<div class="mr">' + dot(pl[0]) + '<span class="t j-body">' + esc(pl[1]) + '</span>' + actionArea + '</div>']) + '</div>';
+  var names = mac() ? ['Microphone', 'Accessibility', 'Input Monitoring'] : ['Microphone', 'Text insertion', 'Hotkeys'];
+  var perms = '<div class="grp"' + pin('M4') + '>' + gl('Permissions') + card(names.map(function(n, i){
+    return '<div class="pr' + (mac() ? ' j-tap' : '') + '"' + (mac() ? act('popPerm', i) : '') + '><span class="t j-body">' + esc(n) + '</span>' + (p.perms[i] ? badge('Allowed', 'ok') : badge('Not allowed', 'warning')) + (mac() ? '<span class="chev">›</span>' : '') + '</div>';
+  })) + '</div>';
+  var secure = p.secure ? '<div' + pin('M5') + '>' + notice('Secure input on (' + p.secure + ') · keys paused', 'caution') + '</div>' : '';
+  var rec = p.recent.length ? p.recent.map(function(r, i){
+    var txt = r[1] ? '⌘ ' + r[0] : r[0];
+    var tg = r[1] === 'cmdfail' ? badge('failed', 'caution') : r[1] === 'pending' ? badge('not inserted', 'soft') : '';
+    return '<div class="pr j-tap"' + act('popCopy', i) + '><span class="t j-body">' + esc(txt) + '</span>' + tg + '</div>';
+  }) : ['<div class="j-empty">Nothing yet.</div>'];
+  var recent = '<div class="grp"' + pin('M6') + '>' + gl('Recent · memory only') + card(rec) + '<div style="padding:0 6px">' + cap('Recent is kept in memory until you quit') + '</div></div>';
+  var foot = card(['<div class="pr j-tap"' + act('popSettings') + '><span class="t j-body">Settings…</span>' + kc(key('settings')) + '</div>',
+    '<div class="pr j-tap"' + act('popQuit') + '><span class="t j-body">Quit Jisuno</span>' + (mac() ? kc(key('quit')) : '') + '</div>'], 'M7');
+  var toast = p.toast ? '<div class="j-toast">' + esc(p.toast) + '</div>' : '';
+  return '<div class="j-pop"' + pin('M1') + '>' + head + model + perms + secure + recent + foot + toast + '</div>';
+}
+var ICON_COL = { light:{ dict:'#095ad7', cmd:'#865c0e', lock:'#1f2225', warn:'#9e5f09' }, dark:{ dict:'#7faffa', cmd:'#e8a01c', lock:'#e6e6e6', warn:'#e0a23c' } };
+function wave(col, dim){ return '<svg width="18" height="14" viewBox="0 0 18 14" style="opacity:' + (dim ? .45 : 1) + '"><g stroke="' + col + '" stroke-width="1.6" stroke-linecap="round"><line x1="2" y1="5" x2="2" y2="9"/><line x1="5.5" y1="3" x2="5.5" y2="11"/><line x1="9" y1="1" x2="9" y2="13"/><line x1="12.5" y1="3.5" x2="12.5" y2="10.5"/><line x1="16" y1="5.5" x2="16" y2="8.5"/></g></svg>'; }
+function menuIcon(state, badges){
+  var t = UI.theme === 'light' ? ICON_COL.light : ICON_COL.dark, ink = UI.theme === 'light' ? '#1c1a26' : '#ece9f5', g;
+  if (state === 'dict') g = '<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8.5" fill="' + t.dict + '"/><g stroke="#fff" stroke-width="1.4" stroke-linecap="round"><line x1="5" y1="8" x2="5" y2="10"/><line x1="7.5" y1="6" x2="7.5" y2="12"/><line x1="10.5" y1="5" x2="10.5" y2="13"/><line x1="13" y1="7.5" x2="13" y2="10.5"/></g></svg>';
+  else if (state === 'cmd') g = '<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8.5" fill="' + t.cmd + '"/><text x="9" y="13" text-anchor="middle" font-size="11" fill="#fff">⌘</text></svg>';
+  else g = wave(ink, state === 'dim' || state === 'loading');
+  var b = '';
+  if (badges && badges.indexOf('lock') >= 0) b += '<span style="color:' + t.lock + '">🔒︎</span>';
+  if (badges && badges.indexOf('warn') >= 0) b += '<span style="color:' + t.warn + '">⚠︎</span>';
+  return '<span class="mb-icon">' + g + (b ? '<span class="bd">' + b + '</span>' : '') + (state === 'loading' ? '<span class="bd" style="left:-2px;right:auto;color:' + ink + '">◌</span>' : '') + '</span>';
+}
+function popIconState(p){ var b = []; if (p.secure) b.push('lock'); if (!p.perms.every(Boolean) || p.presence === 'notdl') b.push('warn'); return { st:p.presence === 'loading' ? 'loading' : p.presence === 'warm' ? 'idle' : 'dim', b:b }; }
+function nsMenu(p){
+  var pl = presenceLine(p);
+  var line = shortLabel(p.model) + ' · ' + pl[1];
+  var perm = function(n, ok){ return '<div class="it">' + esc(n) + ' — ' + (ok ? 'Allowed' : 'Not allowed') + '</div>'; };
+  return '<div class="nsmenu" style="right:120px;top:28px"' + pin('M8') + '><div class="it dis">' + esc(line) + '</div><div class="it"' + act('popModelMenu', 'warm') + '>Warm model<span class="k">⌃⌥W</span></div><div class="it' + (p.presence === 'warm' ? '' : ' dis') + '"' + act('popModelMenu', 'unload') + '>Unload model</div><hr>' + perm('Microphone', p.perms[0]) + perm('Accessibility', p.perms[1]) + perm('Input Monitoring', p.perms[2]) + '<hr><div class="it"' + act('popSettings') + '>Settings…<span class="k">⌃⌥,</span></div><div class="it"' + act('go', 'welcome') + '>Welcome…</div><div class="it"' + act('popQuit') + '>Quit Jisuno<span class="k">⌘Q</span></div></div>';
+}
+function macBar(iconHtml, open){
+  return '<div class="mbar"><b></b><b>Notes</b><span>File</span><span>Edit</span><span>View</span><span class="sp"></span><span class="ji' + (open ? ' open' : '') + '"' + act('popToggle') + pin('M9') + '>' + iconHtml + '</span><span>◔</span><span>Mon 14 Dec  9:41</span></div>';
+}
+/* ================= HUD (hud_model.rs all_samples) ================= */
+var LONG = 'Okay, notes from the planning call. We agreed to ship the settings window changes first, then the transcription popup, and then the model reliability work. The popup has to cope with long sessions, so it keeps the whole transcript and scrolls instead of cutting it to the last line. Sam asked whether the scroll position should follow the newest words; yes, unless I scroll back to read something, and then it stays put until I scroll down again. Next, the menu bar item: it must stay visible and open its panel on the first click every time. For the model, a stuck load should never leave the app waiting; if the streaming model fails we fall back to Parakeet and say so in the HUD. Action items: Priya owns the release notes, I will write the test plan, and we meet again on Thursday to review the build on a real Mac with real audio before anything goes out. One more thing before we wrap: the settings window should open at its usual size but stretch when dragged, and zoom in and out for anyone who finds the text small. That covers everything on the list for this week.';
+var HUDS = [
+  ['H1 listening dictate', { k:'dict', level:.7 }],
+  ['H1 hands-free', { k:'dict', level:.5, hf:true }],
+  ['H1 listening 98 percent', { k:'dict', level:.7, hf:true, conf:.98 }],
+  ['H1 listening 80 percent', { k:'dict', level:.6, conf:.8 }],
+  ['H1 listening 55 percent', { k:'dict', level:.6, conf:.55 }],
+  ['H1 paused', { k:'paused', ms:42000 }],
+  ['H1 level history', { k:'dict', level:.6, hist:[0.1, 0.3, 0.2, 0.5, 0.8, 0.6, 0.9, 0.7, 0.4, 0.6, 0.3, 0.5, 0.6] }],
+  ['H2 listening command', { k:'cmd', level:.6 }],
+  ['H3 model loads under speech', { k:'dict', level:.4, loading:.4 }],
+  ['H4 live partial text', { k:'dict', level:.8, text:'the quick brown fox jumps over the lazy dog', conf:.97, stable:20 }],
+  ['H4 live partial low-confidence word', { k:'dict', level:.8, hf:true, text:'the quick brown fox jumps over the lazy dog', conf:.86, wc:[.97, .95, .52, .96, .94, .93, .97, .9, .95], stable:20 }],
+  ['H4 live partial two lines', { k:'dict', level:.9, text:'the design stays out of your way and lets you flow naturally, so every sentence you speak lands where you expect it to land', conf:.93, stable:120 }],
+  ['H4 long hands-free transcript', { k:'dict', level:.6, hf:true, text:LONG }],
+  ['H4 short partial', { k:'dict', level:.6, text:'Remind me to send the deck' }],
+  ['H5 countdown', { k:'dict', level:.5, text:'still talking after almost two minutes', countdown:15000 }],
+  ['H6 decoding', { k:'dec' }],
+  ['H6 decoding while loading', { k:'dec', finishing:true }],
+  ['H7 inserted', { k:'ins', words:9 }],
+  ['H7 inserted with latency', { k:'ins', words:9, lat:142 }],
+  ['H7 inserted 98 percent', { k:'ins', words:9, conf:.98 }],
+  ['H8 ran command', { k:'ran', label:'start working' }],
+  ['H9 cancelled', { k:'cancel' }],
+  ['H10 confirm prompt', { k:'confirm', cmd:'clean build', step:'cargo clean' }],
+  ['H10 confirm timeout', { k:'expired' }],
+  ['H11 no match', { k:'nomatch', sug:'start working' }],
+  ['H11 no command', { k:'nocmd' }],
+  ['H11 resolve failed', { k:'err', text:'Could not run "open note": missing slot value' }],
+  ['H12 step failure', { k:'err', text:'Step 2 of 3 failed: window.tile · no window "terminal"' }],
+  ['H13 config error', { k:'err', text:'keybindings.json:12: unknown key "hald" · using last good config', ms:6000 }],
+  ['H14 focus lost', { k:'err', text:'Focus lost: text in Recent' }],
+  ['H15 secure input', { k:'err', text:'Secure input on (Terminal) · keys paused', ms:3000 }],
+  ['H16 bluetooth mic', { k:'dict', level:.6, text:'dictating over bluetooth', bt:true }],
+  ['H17 missing device', { k:'dict', level:.6, miss:'Scarlett 2i2' }],
+  ['H18 model ready', { k:'ready' }],
+  ['no microphone', { k:'err', text:'No microphone found · dictation off' }],
+  ['microphone off', { k:'err', text:'Microphone access is off · open System Settings' }],
+  ['accessibility off', { k:'err', text:"Can't insert: Accessibility is off · text in Recent" }],
+  ['model missing', { k:'err', text:'Model not downloaded · open Settings → Model' }],
+  ['model downloading', { k:'dl', pct:42 }]
+];
+var HC = { dict:'#a78bfa', dictd:'#7c3aed', cmd:'#22d3ee', cmdd:'#0891b2', paused:'#fbbf24', proc:'#60a5fa', ok:'#4ade80', err:'#f87171', soft:'#9e98b5', chip:'#26213a', bg:'#141122', tx:'#f5f3ff' };
+var SHAPE = [.45, .62, .80, .95, .70, .88, 1, .82, .92, .66, .84, .60, .40];
+function confBand(c){ return c >= .9 ? HC.ok : c >= .7 ? HC.paused : HC.err; }
+function hudModel(s){
+  var m = { orb:null, title:'', meta:null, wave:null, badge:null, controls:false, text:null, notes:[], body:null, progress:null, accent:HC.soft, row:false, dismiss:null };
+  switch (s.k){
+    case 'dict': m.orb = 'mic'; m.accent = HC.dict; m.row = true; m.title = 'Listening…'; m.wave = 'live';
+      m.meta = s.countdown ? '0:' + ('0' + Math.round(s.countdown / 1000)).slice(-2) + ' left' : s.hf ? 'hands-free · esc to cancel' : (UI.v51 ? 'release to insert · esc cancels' : 'esc to cancel');
+      if (s.loading != null){ m.progress = s.loading; m.meta = 'loading model while you speak'; }
+      if (s.conf != null) m.badge = s.conf; m.controls = !!s.hf; m.text = s.text || null;
+      if (s.bt) m.notes.push('Bluetooth mic: lower quality, more latency');
+      if (s.miss) m.notes.push('Mic "' + s.miss + '" not found · using system input');
+      break;
+    case 'cmd': m.orb = 'cmd'; m.accent = HC.cmd; m.row = true; m.title = 'Command'; m.meta = UI.v51 ? 'release to run · esc cancels' : 'esc to cancel'; m.wave = 'live'; break;
+    case 'paused': m.orb = 'paused'; m.accent = HC.paused; m.row = true; m.title = 'Paused'; m.wave = 'flat'; m.controls = true; m.meta = key('pause') + ' to resume · esc to cancel'; break;
+    case 'dec': m.orb = 'proc'; m.accent = HC.proc; m.row = true; m.title = 'Processing…'; m.wave = 'flat'; m.meta = s.finishing ? 'finishing model load' : 'decoding'; break;
+    case 'ins': m.orb = 'done'; m.accent = HC.ok; m.title = 'Inserted ' + s.words + ' word' + (s.words === 1 ? '' : 's'); if (s.lat) m.meta = s.lat + ' ms'; if (s.conf != null) m.badge = s.conf; m.dismiss = 1200; break;
+    case 'ran': m.orb = 'done'; m.accent = HC.ok; m.title = 'Ran "' + s.label + '"'; m.dismiss = 1300; break;
+    case 'cancel': m.orb = 'cancel'; m.title = 'Cancelled'; m.dismiss = 700; break;
+    case 'confirm': m.orb = 'cmd'; m.accent = HC.cmd; m.row = true; m.title = 'Command'; m.body = 'Run "' + s.cmd + '"? ' + s.step + ' · Return to run · Esc to cancel'; break;
+    case 'expired': m.orb = 'cancel'; m.title = 'Not run'; m.dismiss = 1000; break;
+    case 'nomatch': m.orb = 'info'; m.title = 'Did you mean "' + s.sug + '"?'; m.dismiss = 2500; break;
+    case 'nocmd': m.orb = 'info'; m.title = 'No command matched'; m.dismiss = 2500; break;
+    case 'err': m.orb = 'err'; m.accent = HC.err; m.title = s.text; m.dismiss = s.ms || 4000; break;
+    case 'dl': m.orb = 'dl'; m.title = 'Model downloading · ' + s.pct + '%'; m.progress = s.pct / 100; break;
+    case 'ready': m.orb = 'done'; m.accent = HC.ok; m.title = 'Model ready'; m.dismiss = 900; break;
+  }
+  return m;
+}
+function hudOrb(kind, size){
+  var ring = function(c){ return 'background:' + HC.chip + ';border:2px solid ' + c + '73;'; };
+  var st = 'width:' + size + 'px;height:' + size + 'px;', inner = '';
+  if (kind === 'mic'){ st += 'background:linear-gradient(135deg,' + HC.dictd + ',' + HC.dict + ');'; inner = '<span class="mic"><span style="width:8px;height:12px;border-radius:4px;background:#fff;display:block"></span><span style="width:12px;height:6px;border:2px solid #fff;border-top:0;border-radius:0 0 6px 6px;margin-top:-3px;display:block;box-sizing:border-box"></span><span style="width:2px;height:3px;background:#fff;display:block"></span></span>'; }
+  else if (kind === 'cmd'){ st += 'background:linear-gradient(135deg,' + HC.cmdd + ',' + HC.cmd + ');'; inner = '<span style="color:#fff;font-size:15px;font-weight:600">⌘</span>'; }
+  else if (kind === 'paused'){ st += ring(HC.paused); inner = '<span style="display:flex;gap:3px"><i style="width:3px;height:12px;background:' + HC.paused + ';display:block"></i><i style="width:3px;height:12px;background:' + HC.paused + ';display:block"></i></span>'; }
+  else if (kind === 'proc' || kind === 'dl'){ var c = kind === 'proc' ? HC.proc : HC.dict; st += ring(c); inner = '<span style="position:absolute;inset:-2px;border-radius:50%;border:2px solid transparent;border-top-color:' + c + ';border-right-color:' + c + ';animation:spin 1s linear infinite"></span>'; }
+  else if (kind === 'done'){ st += 'background:' + HC.ok + ';'; inner = '<span style="color:' + HC.bg + ';font-size:' + size * .5 + 'px;font-weight:700">✓</span>'; }
+  else if (kind === 'err' || kind === 'cancel'){ st += ring(HC.err); inner = '<span style="color:' + HC.err + ';font-size:' + size * .5 + 'px;font-weight:600">' + (kind === 'err' ? '!' : '×') + '</span>'; }
+  else { st += ring(HC.soft); inner = '<span style="color:' + HC.soft + ';font-size:' + size * .5 + 'px;font-weight:600">i</span>'; }
+  return '<span class="horb" style="' + st + '">' + inner + '</span>';
+}
+function waveBars(s, m, t){
+  var bars = [], i;
+  if (m.wave === 'flat'){ for (i = 0; i < 13; i++) bars.push('<i style="height:4px;background:' + m.accent + ';opacity:.4"></i>'); }
+  else if (s.hist){ var hs = s.hist.slice(-13); while (hs.length < 13) hs.unshift(0); for (i = 0; i < 13; i++) bars.push('<i style="height:' + (4 + 22 * hs[i]).toFixed(1) + 'px;background:' + m.accent + '"></i>'); }
+  else { var lv = s.level; if (t != null) lv = Math.max(.08, Math.min(1, s.level + .35 * Math.sin(t * 2.3 + 1) * Math.sin(t * 1.1))); for (i = 0; i < 13; i++){ var a = .45 + .55 * (1 - Math.abs(i - 6) / 6); bars.push('<i style="height:' + (4 + 22 * lv * SHAPE[i]).toFixed(1) + 'px;background:' + m.accent + ';opacity:' + a.toFixed(2) + '"></i>'); } }
+  return '<span class="wave"' + pin('H3') + '>' + bars.join('') + '</span>';
+}
+function liveText(s, accent){
+  var words = s.text.split(' '), pos = 0, out = [];
+  words.forEach(function(w, i){
+    pos += w.length + (i ? 1 : 0);
+    var prov = s.stable != null ? pos > s.stable : i === words.length - 1;
+    var low = s.wc && s.wc[i] != null && s.wc[i] < .7;
+    out.push(low ? '<span class="lc">' + esc(w) + '</span>' : prov ? '<span class="pv">' + esc(w) + '</span>' : esc(w));
+  });
+  return out.join(' ') + ' <span class="caret" style="color:' + accent + '">▍</span>';
+}
+function hud(s, t){
+  var m = hudModel(s), rowH = m.row ? 52 : 44, orbS = m.row ? 36 : 28;
+  var hasText = !!(m.text || m.body || m.notes.length);
+  var r = hasText ? 22 : rowH / 2;
+  var h = '<div class="row" style="min-height:' + rowH + 'px"' + pin('H1') + '>' + '<span' + pin('H2') + '>' + hudOrb(m.orb, orbS) + '</span>';
+  if (m.wave) h += waveBars(s, m, t);
+  h += '<span class="lbl">' + esc(m.title) + '</span>';
+  if (s.k === 'paused') h += '<span class="el">0:' + ('0' + Math.floor(s.ms / 1000) % 60).slice(-2) + '</span>';
+  if (m.meta) h += '<span class="meta' + (/left$/.test(m.meta) ? ' cd' : '') + '"' + pin('H5') + '>' + esc(m.meta) + '</span>';
+  if (m.badge != null) h += '<span class="hb" style="--t:' + confBand(m.badge) + '"' + pin('H4') + '>' + Math.round(m.badge * 100) + '%</span>';
+  if (m.controls) h += '<span class="ctl"' + pin('H6') + '><span' + act('hudCtl', 'pause') + ' title="' + (s.k === 'paused' ? 'Resume' : 'Pause') + '">' + (s.k === 'paused' ? '<span style="font-size:10px;color:' + HC.tx + '">▶</span>' : '<span style="display:flex;gap:3px"><i style="width:3px;height:12px;background:' + HC.tx + ';display:block"></i><i style="width:3px;height:12px;background:' + HC.tx + ';display:block"></i></span>') + '</span><span' + act('hudCtl', 'stop') + ' title="Stop"><i style="width:10px;height:10px;border-radius:2px;background:' + HC.err + ';display:block"></i></span></span>';
+  h += '</div>';
+  if (hasText){
+    h += '<div class="area"' + pin('H7') + '>';
+    if (m.text) h += s.text === LONG ? '<div class="scr live" data-scroll="end">' + liveText(s, m.accent) + '</div>' : '<div class="live">' + liveText(s, m.accent) + '</div>';
+    if (m.body) h += '<div class="live">' + esc(m.body) + '</div>';
+    m.notes.forEach(function(n){ h += '<div class="note">' + esc(n) + '</div>'; });
+    h += '</div>';
+  }
+  if (m.progress != null) h += '<div class="lb"><i style="width:' + Math.round(m.progress * 100) + '%"></i></div>';
+  return '<div class="hud" style="border-radius:' + r + 'px;--g:' + m.accent + ';max-width:640px' + (m.progress != null ? ';padding-bottom:6px' : '') + '">' + h + '</div>';
+}
+/* ================= Settings (settings_view.rs) ================= */
+var PANES = [['general', '◎', 'General'], ['audio', '∿', 'Audio'], ['model', '◈', 'Model'], ['keys', '⌘', 'Keybindings'], ['commands', '⏎', 'Commands'], ['appearance', '◐', 'Appearance'], ['performance', '↯', 'Performance'], ['files', '▤', 'Files']];
+var ST_SCEN = [
+  ['sample', 'Sample (General)', 'SettingsModel::sample(): Parakeet v3 selected and downloaded, not warm.'],
+  ['nemotron', 'Model · Nemotron selected', 'sample_with_model(Nemotron): latency card shows, 160 ms.'],
+  ['downloading', 'Model · downloading', 'Nemotron download running at 42%; its card action is Cancel.'],
+  ['failed', 'Model · download failed', 'A failed download shows a caution notice on its card.'],
+  ['warm', 'Model · warm', 'Selected model loaded; Unload now enabled.'],
+  ['bluetooth', 'Audio · Bluetooth input', 'A Bluetooth input shows the warning notice.'],
+  ['missing', 'Audio · missing device', 'A saved device that is not connected falls back to system input.'],
+  ['recording', 'Keybindings · recording', 'Click a key cell: “Press keys…” with the accent border.'],
+  ['conflict', 'Keybindings · conflict', 'New keys clash with another binding: Replace or Cancel.'],
+  ['kberror', 'Keybindings · error', 'The recorded keys are not valid for that command.'],
+  ['kbwarn', 'Keybindings · warning', 'Saved, but the chord is a common app shortcut.'],
+  ['defaults', 'Commands · built-in defaults', 'The defaults that ship in voice-control-config.json, instead of the test sample.'],
+  ['measured', 'Performance · measuring', 'Run benchmark pressed: button reads “Measuring…”.'],
+  ['fileerr', 'Files · error', 'keybindings.json has an error: Error badge, Copy error, notice.'],
+  ['linux', 'Linux · Hyprland', 'sample_linux(): Keybindings pane is read-only with the Hyprland section.'],
+  ['omarchy', 'Linux · Omarchy', 'sample_linux_omarchy(): binds live in shortcuts.lua.']
+];
+function setStScen(id){
+  UI.stScen = id; var st = freshSettings(); UI.st = st;
+  if (id === 'nemotron'){ st.pane = 'model'; st.m.sel = 'nem'; st.m.status.nem = 'dl'; }
+  else if (id === 'downloading'){ st.pane = 'model'; st.m.dl = 'nem'; st.m.pct = 42; }
+  else if (id === 'failed'){ st.pane = 'model'; st.m.err.nem = 'could not reach the download server'; }
+  else if (id === 'warm'){ st.pane = 'model'; st.m.warm = true; st.m.status.v3 = 'loaded'; }
+  else if (id === 'bluetooth'){ st.pane = 'audio'; st.a.dev = 'AirPods Pro (Bluetooth)'; st.a.devices = ['system', 'MacBook Air Microphone', 'AirPods Pro (Bluetooth)']; }
+  else if (id === 'missing'){ st.pane = 'audio'; st.a.dev = 'Scarlett 2i2 (not connected)'; }
+  else if (id === 'recording'){ st.pane = 'keys'; st.k.rec = 2; }
+  else if (id === 'conflict'){ st.pane = 'keys'; st.k.rec = 2; st.k.conflict = { row:2, by:'voice.hands_free_toggle', when:'global', keys:'⌃⌥Space' }; }
+  else if (id === 'kberror'){ st.pane = 'keys'; st.k.err = { row:2, msg:'"right_option" is a hold key · set "hold": true' }; }
+  else if (id === 'kbwarn'){ st.pane = 'keys'; st.k.rows[2].custom = '⌘S'; st.k.warn = { row:2, msg:'Warning: "cmd+s" is a common app shortcut (Save) · apps will stop getting it' }; }
+  else if (id === 'defaults'){ st.pane = 'commands'; st.cmds = 'defaults'; }
+  else if (id === 'measured'){ st.pane = 'performance'; st.perf.running = true; }
+  else if (id === 'fileerr'){ st.pane = 'files'; st.files.err = 'keybindings.json:12: unknown key "hald"'; }
+  else if (id === 'linux' || id === 'omarchy'){ st.pane = 'keys'; UI.plat = 'linux'; st.lx.omarchy = id === 'omarchy'; }
+}
+function modelCard(id){
+  var st = UI.st.m, M = MODELS[id], sel = st.sel === id, status = st.status[id];
+  var dl = st.dl === id ? (st.cancelling ? 'cancelling' : 'running') : null;
+  var action = dl === 'running' ? 'Cancel' : dl === 'cancelling' ? 'Cancelling…' : status === 'no' ? 'Download' : sel ? 'Remove' : 'Use';
+  var kind = action === 'Download' ? 'p' : action === 'Remove' ? 'd' : 's';
+  var enabled = action === 'Cancelling…' ? false : action === 'Download' ? !st.dl : true;
+  var tr = '<div class="tr"><span class="j-label" style="font-weight:600">' + esc(M.name) + '</span>' + M.badges.map(function(b){ return b === 'Default' || b === 'Streaming' ? badge(b, 'accent') : tag(b); }).join('') + tag(M.size) + '</div>';
+  var l = tr + cap(M.desc);
+  if (dl === 'running') l += cap('Downloading ' + st.pct + '%');
+  if (dl === 'cancelling') l += cap('Cancelling…');
+  if (!dl && st.err[id]) l += notice('Download failed: ' + st.err[id], 'caution');
+  var sLabel = status === 'loaded' ? ['Loaded', 'ok'] : status === 'dl' ? ['Downloaded', 'soft'] : ['Not downloaded', 'warning'];
+  return '<div class="mcard' + (sel ? ' sel' : '') + '"' + (id === 'v3' ? pin('S7') : '') + '><div class="l">' + l + '</div><div class="r">' + badge(sLabel[0], sLabel[1]) + btn(action, kind, enabled, 'mCard', id + ':' + action) + '</div></div>';
+}
+function paneGeneral(){
+  var g = UI.st.g;
+  return pageHead('General', UI.v51 ? 'Changes save at once.' : 'Written to settings.json at once and hot-reloaded.', UI.v51 ? 'V6' : 'S4') + section('Overlay', [
+    row('Position', (UI.v51 ? 'Where the HUD shows while you speak.' : 'Where the HUD appears. Text cursor keeps it beside the line you are typing, at the notch when an app does not say where its cursor is. Off hides it; failures still show in the popover and icon.'), seg([['caret', 'Text cursor'], ['notch', 'Notch'], ['cursor', 'Mouse'], ['off', 'Off']], g.hud, 'gSet:hud'), 'S6'),
+    row('Live text', 'Words appear as you speak. Needs a warm model.', toggle(g.partials, 'gTog', 'partials')),
+    row('Show confidence', 'Confidence badge in the HUD. Low-confidence words are underlined.', toggle(g.conf, 'gTog', 'conf'))], 'S5') +
+  section('Insertion', [
+    row('Insert by', (UI.v51 ? 'Paste keeps your clipboard. Type is the fallback.' : 'Paste keeps your clipboard. Type is used for the apps below and when paste fails.'), seg([['paste', 'Paste'], ['type', 'Type']], g.insert, 'gSet:insert')),
+    row('Apps that take typing', (UI.v51 ? 'Apps that only accept typed text.' : 'Bundle ids from insert_type_apps'), '<span class="j-mono" style="color:var(--j-soft)">' + (g.apps.length ? esc(g.apps.join(', ')) : 'None') + '</span>'),
+    row('Dictionary', (UI.v51 ? 'Fix words Jisuno gets wrong, like “jisu no” → “Jisuno”.' : 'Words Jisuno writes wrong, and how to write them, e.g. "jisu no": "Jisuno". Edit opens the dictionary in settings.json.'), '<span class="j-cap">' + (g.dict ? g.dict + ' word' + (g.dict === 1 ? '' : 's') : 'No words') + '</span>' + btn('Edit', 's', true, 'toastMsg', 'Opens settings.json in your editor')),
+    row('Restore clipboard', 'Put back what you copied after a paste.', toggle(g.restore, 'gTog', 'restore'))]) +
+  section('Session', [
+    row('Dictation limit', (UI.v51 ? 'Stops after this long. The last 15 s count down.' : 'Stops a dictation after this long. The HUD counts down the last 15 s.'), stepper(g.limit + ' s', 'gStep:limit', g.limit > 10, g.limit < 600)),
+    row('Hands-free stops after silence', (UI.v51 ? 'Hold keys end when you let go.' : 'Silence that ends a hands-free dictation. Hold keys end on key-up.'), stepper(g.silence + ' ms', 'gStep:silence', g.silence > 200, g.silence < 5000)),
+    row('Sounds', 'Short tone on start, stop and cancel.', toggle(g.sounds, 'gTog', 'sounds')),
+    row('Launch at login', 'Start Jisuno when you log in.', toggle(g.login, 'gTog', 'login'))]);
+}
+function devName(d){ return d === 'system' ? 'System input' : d; }
+function paneAudio(){
+  var a = UI.st.a, devs = a.devices.slice(); if (devs.indexOf(a.dev) < 0) devs.push(a.dev);
+  var rows = devs.map(function(d){ var on = d === a.dev; return '<div class="j-row j-tap"' + act('aDev', d) + '><div class="l">' + bodyT(devName(d)) + '</div><div class="r">' + (on ? '<span class="j-label" style="color:var(--j-dt)">✓ In use</span>' : '') + '</div></div>'; });
+  var notes = '';
+  if (/bluetooth/i.test(a.dev)) notes += notice('Bluetooth input: audio is compressed and latency is higher. Use the built-in microphone for dictation.', 'warning');
+  var mm = a.dev.match(/^(.*) \(not connected\)$/); if (mm) notes += notice('Mic "' + mm[1] + '" not found · using system input', 'caution');
+  var test = a.testing ? '<span style="width:120px;display:inline-block">' + prog(60) + '</span>' : '';
+  return pageHead('Audio', 'Devices come from the system. A missing device falls back to the system input with a HUD note.') + section('Input device', rows) + (notes ? '<div style="display:flex;flex-direction:column;gap:8px">' + notes + '</div>' : '') +
+    section('Check', [row('Test the microphone', 'Shows the level meter for two seconds. Nothing is recorded.', test + btn('Test', 's', !a.testing, 'aTest'))]);
+}
+function paneModel(){
+  var m = UI.st.m, sections = '<div class="j-sec">' + gl('Speech models') + '<div style="display:flex;flex-direction:column;gap:8px">' + ['v3', 'v2', 'nem'].map(modelCard).join('') + '</div></div>';
+  if (m.sel === 'nem') sections += section('Streaming latency', [row('Latency', 'Trades speed for accuracy.', seg([[80, '80 ms'], [160, '160 ms'], [560, '560 ms'], [1120, '1120 ms']].map(function(o){ return [String(o[0]), o[1]]; }), String(m.lat), 'mLat'), 'S8'),
+    '<div style="padding:10px 14px">' + cap('Lower latency shows words sooner; higher is more accurate. WER 8.4 / 7.7 / 7.1 / 6.9 % (NVIDIA model card).') + '</div>']);
+  var downloaded = m.status[m.sel] !== 'no';
+  var tone = m.warm ? 'ok' : (m.loading || m.dl) ? 'warning' : downloaded ? 'soft' : 'caution';
+  var line = m.dl ? (m.cancelling ? 'Cancelling…' : 'Downloading ' + m.pct + '%') : !downloaded ? 'Not downloaded' : m.warm ? 'Downloaded, loaded (warm)' : m.loading ? 'Downloaded, loading' : 'Downloaded, not loaded';
+  var stateRow = '<div class="j-row" style="gap:12px"><div style="display:flex;align-items:center;gap:8px;flex:1">' + dot(tone) + bodyT(line) + '</div>' + (m.dl && !m.cancelling ? '<span style="width:120px">' + prog(m.pct) + '</span>' : '') + '<div class="r">' + btn('Warm now', 's', downloaded && !m.warm && !m.loading, 'mWarm') + btn('Unload now', 's', m.warm, 'mUnload') + '</div></div>';
+  sections += section('Memory', [
+    row('Load', 'On demand loads at first use. At login loads when you log in.', seg([['on_demand', 'On demand'], ['at_login', 'At login']], m.load, 'mLoad')),
+    row('Unload after idle', "Frees the model's memory. 0 keeps it loaded.", stepper(m.idle === 0 ? 'never' : m.idle + ' min', 'mIdle', m.idle > 0, m.idle < 240)), stateRow]);
+  return pageHead('Model', 'One model is loaded at a time. Switching unloads the current one.') + sections;
+}
+function paneKeys(){
+  var k = UI.st.k, ro = !mac();
+  var head = '<div class="kb-h"><span class="c">' + gl('Command') + '</span><span class="k">' + gl('Key') + '</span><span class="w">' + gl('When') + '</span><span class="m">' + gl('Mode') + '</span></div>';
+  var rows = k.rows.map(function(r, i){
+    var rec = k.rec === i, label = rec ? (k.conflict && k.conflict.row === i ? k.conflict.keys : 'Press keys…') : r.custom || (r.k ? key(r.k) : 'Not set');
+    var h = '<div class="kb-r"' + (i === 0 ? pin('S9') : '') + '><span class="c">' + mono(r.id) + '</span><span class="k">' + (ro ? kc(label, 'big') : '<span class="j-kc big' + (rec ? ' rec' : '') + '" style="cursor:pointer"' + act('kRec', i) + '>' + esc(label) + '</span>') + '</span><span class="w">' + cap(r.when) + '</span><span class="m">' + (r.hold ? cap('hold') : '') + '</span>' + (ro ? '' : '<span class="x"><button class="j-link"' + act('kReset', i) + '>Set to default</button></span>') + '</div>';
+    if (k.conflict && k.conflict.row === i) h += '<div class="kb-r"' + pin('S10') + '><span style="flex:1">' + bodyT('Taken by ' + k.conflict.by + ' (' + k.conflict.when + ')') + '</span>' + btn('Replace', 'p', true, 'kReplace') + btn('Cancel', 's', true, 'kCancel') + '</div>';
+    if (k.err && k.err.row === i) h += '<div style="padding:0 14px 8px">' + notice(k.err.msg, 'caution') + '</div>';
+    if (k.warn && k.warn.row === i) h += '<div style="padding:0 14px 8px">' + notice(k.warn.msg, 'warning') + '</div>';
+    return h;
+  });
+  var sub = ro ? 'On Linux, Hyprland owns the keys. Edit keybindings.json, then write the Hyprland config.' : 'keybindings.json. Click a key, then press the new keys. Esc cancels. Save is immediate.';
+  var out = pageHead('Keybindings', sub) + '<div class="j-card">' + head + rows.join('') + '</div>';
+  if (ro){
+    var lx = UI.st.lx, src = lx.omarchy ? '~/.config/jisuno/shortcuts.lua' : 'source = ~/.config/hypr/jisuno.conf', det = lx.omarchy ? 'Omarchy loads this file when jisuno is the default dictation backend.' : 'Add this line to hyprland.conf. Jisuno does not edit it.';
+    out += section('Hyprland', [row('Hyprland config', lx.written ? 'Written to ~/.config/hypr/jisuno.conf' : 'Not written yet', btn('Write Hyprland config', 'p', true, 'lxWrite')),
+      '<div style="display:flex;align-items:center;gap:12px;padding:0 14px 10px"><div style="flex:1;min-width:0">' + mono(src) + cap(det) + '</div>' + btn('Copy', 's', true, 'toastMsg', 'Copied') + '</div>']);
+  }
+  return out;
+}
+function paneCommands(){
+  var builtin = UI.st.cmds === 'defaults' ? [['open jisuno', 'jisuno.menu'], ['open settings', 'jisuno.settings'], ['dark mode', 'theme.set jisuno-dark'], ['light mode', 'theme.set jisuno-light'], ['warm up', 'model.warm']] : [['open jisuno', 'jisuno.menu']];
+  var agents = UI.st.cmds === 'defaults' ? [] : [['open note', 'jisuno.settings']];
+  var r = function(c){ return '<div class="j-row" style="gap:12px"><div style="flex:1;min-width:0">' + bodyT('“' + c[0] + '”') + '</div><div style="flex:1;min-width:0">' + cap(c[1]) + '</div></div>'; };
+  var none = ['<div class="j-empty">None.</div>'];
+  return pageHead('Commands', 'voice-control-config.json. Read-only here: edit the file or use jisuno control.') + section('Built in', builtin.length ? builtin.map(r) : none) + section('Added by agents (' + agents.length + ')', agents.length ? agents.map(r) : none) + section('Workspaces', none);
+}
+function paneAppearance(){
+  var a = UI.st.ap;
+  return pageHead('Appearance', 'theme.json. Accents are fills; text uses the legible variants.') +
+    section('Palette', [row('Palette', 'Used when appearance is fixed.', seg([['jisuno-dark', 'Dark'], ['jisuno-light', 'Light']], a.name, 'apSet:name')), row('Appearance', 'System follows macOS. Fixed always uses the palette above.', seg([['system', 'System'], ['fixed', 'Fixed']], a.appearance, 'apSet:appearance'))]) +
+    section('Accents', [row('Dictate accent', 'Fill for dictation. Text uses a legible variant.', '<span style="display:flex;align-items:center;gap:8px">' + swatch('#8b5cf6') + mono('#8b5cf6') + '</span>'), row('Command accent', 'Fill for voice commands.', '<span style="display:flex;align-items:center;gap:8px">' + swatch('#06b6d4') + mono('#06b6d4') + '</span>')]) +
+    section('HUD', [row('HUD style', 'Island is the only style in v1.', mono('island')), row('Show latency', 'Milliseconds after the result line.', toggle(a.latency, 'apTog'))]);
+}
+var PERF = [['Key-up → text, warm, 5 s clip', '≤ 150 ms'], ['Tail flush', '≤ 15 ms'], ['Final decode, 5 s clip', '≤ 100 ms'], ['Post-process', '≤ 2 ms'], ['Insert (paste + clipboard restore)', '≤ 10 ms'], ['Key-up → text, cold', 'no target set'], ['Warm decode, 2 s / 15 s clips', 'no target set'], ['Cold load', '≤ 1.5 s'], ['Memory, warm', '< 1.2 GB'], ['Memory, unloaded', '< 60 MB']];
+function panePerf(){
+  var p = UI.st.perf;
+  var rows = ['<div class="perf-r"><span class="a">' + gl('Metric') + '</span><span class="b">' + gl('Target') + '</span><span>' + gl('Measured') + '</span></div>'].concat(PERF.map(function(r){ return '<div class="perf-r"><span class="a">' + bodyT(r[0]) + '</span><span class="b">' + mono(r[1]) + '</span><span>' + cap('not measured') + '</span></div>'; }));
+  return pageHead('Performance', 'Targets from jisuno.md §6 and §6.1. Measured values come from jisuno-bench on the reference Mac.') + section('Targets', rows) + cap('Reference machine: MacBook Air M1, 8 GB, macOS 27.3. Numbers are recorded, not gated.') +
+    section('Benchmark', [row('Run jisuno-bench', 'Measures the rows above on this Mac. Nothing is simulated.', btn(p.running ? 'Measuring…' : 'Run benchmark', 's', !p.running, 'perfRun'))]);
+}
+function paneFiles(){
+  var names = ['settings.json', 'keybindings.json', 'theme.json', 'voice-control-config.json'], err = UI.st.files.err;
+  var rows = names.map(function(n){
+    var e = err && n === 'keybindings.json';
+    return '<div style="display:flex;flex-direction:column;gap:6px;padding:10px 14px"><div style="display:flex;align-items:center;gap:12px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">' + mono(n) + cap('~/.config/jisuno/' + n) + '</div>' + badge(e ? 'Error' : 'OK', e ? 'caution' : 'ok') + btn('Open', 's', true, 'toastMsg', 'Opens ' + n + ' in your editor') + btn('Copy error', 's', !!e, 'toastMsg', 'Error copied') + '</div>' + (e ? notice(err, 'caution') : '') + '</div>';
+  });
+  return pageHead('Files', 'Files are the settings. Open one in your editor, or copy its last error.') + section('Config files', rows) + cap('Folder: ~/.config/jisuno/');
+}
+function settingsWindow(){
+  if (UI.v51) return settingsWindow51();
+  var st = UI.st, m = st.m, M = MODELS[m.sel];
+  var name = M.short + (m.sel === 'nem' ? ' · ' + m.lat + ' ms' : ''), state = m.warm ? 'loaded' : m.status[m.sel] !== 'no' ? 'downloaded' : 'not downloaded';
+  var side = '<div class="sw-side"' + pin('S1') + '><div class="hd">' + orb(28) + '<div>' + '<div class="j-title">Jisuno</div>' + cap('v0.3.4') + '</div></div><div class="ml"' + pin('S2') + '>' + cap(name) + cap(state) + '</div><div class="sw-nav"' + pin('S3') + '>' +
+    PANES.map(function(p){ return '<button class="' + (st.pane === p[0] ? 'sel' : '') + '"' + act('stPane', p[0]) + '>' + glyph(p[1]) + esc(p[2]) + '</button>'; }).join('') + '</div><div class="sw-zoom"' + pin('S11') + '>' + cap('Zoom') + stepper(st.zoom + '%', 'stZoom', st.zoom > 70, st.zoom < 200) + '</div></div>';
+  var pane = { general:paneGeneral, audio:paneAudio, model:paneModel, keys:paneKeys, commands:paneCommands, appearance:paneAppearance, performance:panePerf, files:paneFiles }[st.pane]();
+  var z = st.zoom / 100;
+  return '<div class="swz" style="width:' + Math.round(860 * z) + 'px;height:' + Math.round(580 * z) + 'px"><div class="swzi" style="transform:scale(' + z + ');transform-origin:0 0;width:860px">' + jx('<div class="win" style="width:860px;height:580px">' + (mac() ? '<div class="tl3"><i' + act('winClose') + '></i><i></i><i></i></div>' : '') + side + '<div class="sw-body"><div class="sw-page">' + pane + '</div></div></div>') + '</div></div>';
+}
+
+/* ================= Welcome (welcome_view.rs) ================= */
+var WL_SCEN = [['sample', 'macOS · first run', 'WelcomeModel::sample(): Microphone and Accessibility allowed, Input Monitoring not yet; model not downloaded.'], ['downloading', 'macOS · downloading', 'sample_downloading(): 42% · 273 of 650 MB.'], ['failed', 'macOS · download failed', 'A failed download shows a caution line; Download tries again.'], ['ready', 'macOS · ready to start', 'All three permissions allowed and the model downloaded.'], ['linux', 'Linux · Hyprland', 'sample_linux(): wtype missing, Hyprland config not written yet.'], ['omarchy', 'Linux · Omarchy', 'sample_linux_omarchy(): binds written to shortcuts.lua.'], ['linuxdl', 'Linux · downloading', 'sample_linux_downloading(): 10% · 65 of 650 MB.']];
+function setWlScen(id){
+  UI.wlScen = id; var w = freshWelcome(); UI.wl = w;
+  if (id === 'downloading'){ w.model = 'dl'; w.pct = 42; }
+  else if (id === 'failed'){ w.err = 'could not reach the download server'; }
+  else if (id === 'ready'){ w.perms = [true, true, true]; w.model = 'done'; }
+  else if (id === 'linux' || id === 'omarchy' || id === 'linuxdl'){ UI.plat = 'linux'; if (id === 'omarchy'){ w.lx.written = true; w.lx.omarchy = true; w.lx.wtype = true; } if (id === 'linuxdl'){ w.model = 'dl'; w.pct = 10; } }
+  else UI.plat = 'mac';
+}
+function stepCard(n, done, title, aside, rows, p){
+  return '<div class="st"' + pin(p) + '><div class="sh"><span class="mk' + (done ? ' done' : '') + '">' + (done ? '✓' : n) + '</span><span class="t j-label" style="font-weight:600">' + esc(title) + '</span>' + (aside ? cap(aside) : '') + '</div><div class="bd">' + rows.join('') + '</div></div>';
+}
+function modelStep(w, n){
+  var line, ctl;
+  if (w.model === 'done'){ line = 'Downloaded'; ctl = badge('Downloaded', 'ok'); }
+  else if (w.model === 'dl'){ var mb = Math.round(650 * w.pct / 100); line = 'Downloading ' + w.pct + '% · ' + mb + ' of 650 MB'; ctl = ''; }
+  else if (w.err){ line = 'Download failed: ' + w.err + '. Press Download to try again.'; ctl = btn('Download', 'p', true, 'wDl'); }
+  else { line = 'Not downloaded. Dictation works once the download finishes.'; ctl = btn('Download', 'p', true, 'wDl'); }
+  var body = '<div class="j-row"><div class="l">' + bodyT('Parakeet TDT 0.6B v3, int8 · about 650 MB') + '<div class="j-cap"' + (w.err && w.model !== 'done' ? ' style="color:var(--j-cau)"' : '') + '>' + esc(line) + '</div>' + (w.model === 'dl' ? '<div style="margin-top:4px">' + prog(w.pct) + '</div>' : '') + '</div><div class="r">' + ctl + '</div></div>';
+  return stepCard(n, w.model === 'done', 'Speech model', null, [body], 'W3');
+}
+function tryStep(n){ return stepCard(n, false, 'Try it', 'Text lands where your cursor is.', ['<div class="j-row"><div style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:500">Hold ' + kc(key('dictate'), 'big') + ' and speak</div></div>'], 'W4'); }
+function welcome(){
+  var w = UI.wl, h = '', ready;
+  h += '<div class="hero"' + pin('W1') + '>' + orb(44) + '<div class="j-disp">Welcome to Jisuno</div>' + cap('Hold a key, speak, let go. ' + (mac() ? 'Three' : 'Five') + " steps, then you're set.") + '</div>';
+  if (mac()){
+    var names = [['Microphone', 'Records only while you hold a key.'], ['Accessibility', 'Inserts text and moves windows.'], ['Input Monitoring', 'Lets the hold keys work in every app.']];
+    var allOk = w.perms.every(Boolean);
+    h += stepCard(1, allOk, 'Permissions', 'Config written to ~/.config/jisuno/', names.map(function(x, i){ return row(x[0], x[1], w.perms[i] ? badge('Allowed', 'ok') : badge('Not allowed', 'warning') + btn('Open System Settings', 's', true, 'wPerm', i)); }), 'W2');
+    h += modelStep(w, 2) + tryStep(3);
+    ready = allOk; h += '<div class="ft"' + pin('W5') + '>' + cap(ready ? '' : 'Allow the three permissions to start.') + btn('Start Jisuno', 'p', ready, 'wStart') + '</div>';
+  } else {
+    var lx = w.lx;
+    h += stepCard(1, lx.dev, 'Microphone', 'Config written to ~/.config/jisuno/', [row('Input device', 'Records only while you hold a key.', lx.dev ? badge('Allowed', 'ok') : badge('No input device', 'warning'))], 'W2');
+    h += stepCard(2, lx.wtype, 'Text insertion', null, [row('wtype', lx.wtype ? 'Types the dictated text where your cursor is.' : 'Install wtype: sudo pacman -S wtype wl-clipboard', lx.wtype ? badge('Allowed', 'ok') : badge('Missing', 'warning') + btn('Copy', 's', true, 'wCopy'))]);
+    var hy = lx.written ? [row('Hyprland binds', 'The hold keys and the toggle run jisuno ctl.', badge('Allowed', 'ok')), '<div style="display:flex;align-items:center;gap:12px;padding:0 14px 10px"><div style="flex:1;min-width:0">' + mono(lx.omarchy ? '~/.config/jisuno/shortcuts.lua' : 'source = ~/.config/hypr/jisuno.conf') + cap(lx.omarchy ? 'Written. Reload Hyprland to pick up the binds.' : 'Written. Add this line to hyprland.conf, then reload Hyprland.') + '</div>' + btn('Copy', 's', true, 'wCopy') + '</div>']
+      : [row('Hyprland binds', 'Lets the hold keys work in every app.', badge('Missing', 'warning') + btn('Write Hyprland config', 'p', true, 'wHypr')), '<div style="display:flex;align-items:center;gap:12px;padding:0 14px 10px"><div style="flex:1;min-width:0">' + mono('source = ~/.config/hypr/jisuno.conf') + cap('Add this line to hyprland.conf after writing the config.') + '</div>' + btn('Copy', 's', true, 'wCopy') + '</div>'];
+    h += stepCard(3, lx.written, 'Hotkeys', null, hy);
+    h += modelStep(w, 4) + tryStep(5);
+    ready = lx.dev && lx.wtype && lx.written; h += '<div class="ft"' + pin('W5') + '>' + cap(ready ? '' : 'Finish the first three steps to start.') + btn('Start Jisuno', 'p', ready, 'wStart') + '</div>';
+  }
+  return jx('<div class="wl" style="' + (mac() ? '' : 'min-height:720px') + '">' + h + '</div>');
+}
+
+/* ================= Components gallery ================= */
+var COMPS = [
+  ['Type roles', 'tokens.rs: DISPLAY 20/26 semibold · TITLE 15/22 semibold · BODY 13/18 · LABEL 13/18 medium · CAPTION 12/16 soft · MICRO 11/14 medium · MONO 12/18 · KBD 11/14 mono.', function(){ return '<div class="j-disp">Display</div><div class="j-title">Title</div>' + bodyT('Body text') + '<div class="j-label">Label</div>' + cap('Caption') + gl('Micro group label') + mono('mono 12/18') + kc('⌃⌥W'); }],
+  ['card + card_row', 'Panel fill, 1 px border, radius 12, rows 44 min, 14/10 padding, hairlines between rows.', function(){ return '<div style="width:100%">' + section('Section', [row('Title', 'Caption description', toggle(true)), row('Second row', null, btn('Action', 's'))]) + '</div>'; }],
+  ['status_dot', '8 px dot in a tone: ok, warning, caution, accent, soft.', function(){ return '<div style="display:flex;gap:10px">' + ['ok', 'warning', 'caution', 'accent', 'soft'].map(dot).join('') + '</div>'; }],
+  ['badge', 'Pill, height 20, tone at 16% fill, 11 px medium tone text.', function(){ return '<div style="display:flex;gap:6px;flex-wrap:wrap">' + badge('Allowed', 'ok') + badge('Not allowed', 'warning') + badge('failed', 'caution') + badge('Default', 'accent') + badge('not inserted', 'soft') + '</div>'; }],
+  ['tag', 'Pill, height 20, chip fill, chip-line border, soft 11 px.', function(){ return '<div style="display:flex;gap:6px">' + tag('CC-BY-4.0') + tag('~671 MB') + '</div>'; }],
+  ['key_cap', 'Min height 18, radius 4, mono 11. Keybindings use the 26 pt form; recording uses the accent border.', function(){ return '<div style="display:flex;gap:6px;align-items:center">' + kc('⌃⌥W') + kc('Right ⌥', 'big') + kc('Press keys…', 'big rec') + '</div>'; }],
+  ['toggle', '36 × 20, white 16 pt knob. On = dictate fill, off = chip line.', function(){ return '<div style="display:flex;gap:10px">' + toggle(true) + toggle(false) + '</div>'; }],
+  ['segmented', 'Track pad 2, gap 2, radius 8. Selected: page fill, border, semibold, dictate text.', function(){ return seg([['a', 'Text cursor'], ['b', 'Notch'], ['c', 'Mouse'], ['d', 'Off']], 'a'); }],
+  ['stepper', '26 × 26 chip buttons around a 64 pt mono value. A button at its limit is soft and inert.', function(){ return stepper('120 s', null, true, true) + stepper('never', null, false, true); }],
+  ['button', 'Min height 26, radius 6, 13 medium. Primary, Secondary, Destructive; disabled at 45% opacity.', function(){ return '<div style="display:flex;gap:6px;flex-wrap:wrap">' + btn('Download', 'p') + btn('Use', 's') + btn('Remove', 'd') + btn('Cancelling…', 's', false) + '</div>'; }],
+  ['notice', 'Radius 6, 10/8 padding, tone at 10% fill, tone text.', function(){ return notice('Secure input on (Terminal) · keys paused', 'caution') + notice('Bluetooth input: audio is compressed…', 'warning'); }],
+  ['progress_bar', '3 pt track in chip line, dictate fill.', function(){ return '<div style="width:100%">' + prog(42) + '</div>'; }],
+  ['mic_orb', 'Gradient 135° HUD dictate → deep, white capsule and stand. Sizes 22 (popover), 28 (sidebar), 44 (welcome).', function(){ return '<div style="display:flex;gap:12px;align-items:center">' + orb(22) + orb(28) + orb(44) + '</div>'; }],
+  ['glyph + swatch', 'Sidebar glyphs (16 wide, 14 px) and the 14 pt accent swatch.', function(){ return '<div style="display:flex;gap:8px;align-items:center">' + PANES.map(function(p){ return glyph(p[1]); }).join('') + swatch('#8b5cf6') + swatch('#06b6d4') + '</div>'; }],
+  ['page_header', 'DISPLAY title over a caption, gap 4, 18 below.', function(){ return pageHead('Model', 'One model is loaded at a time.'); }],
+  ['HUD orbs', 'hud_view.rs orb_view: Mic, Command, Paused, Processing, Download, Done, Error, Cancel, Info.', function(){ return '<div style="display:flex;gap:8px;flex-wrap:wrap;background:#141122;padding:8px;border-radius:10px">' + ['mic', 'cmd', 'paused', 'proc', 'dl', 'done', 'err', 'cancel', 'info'].map(function(k){ return hudOrb(k, 28); }).join('') + '</div>'; }],
+  ['HUD confidence badge', 'Bands: ≥ 90% ok, ≥ 70% amber, below that red. Mono 12 semibold on the band at 18%.', function(){ return '<div class="hud" style="--g:#a78bfa;border-radius:22px;min-width:0;padding:8px"><div class="row" style="padding:0">' + [.98, .8, .55].map(function(c){ return '<span class="hb" style="--t:' + confBand(c) + '">' + Math.round(c * 100) + '%</span>'; }).join('') + '</div></div>'; }]
+];
+/* ================= jisuno v5 shell: one live desk, three surfaces ================= */
+var NOTE_TITLE = 'Planning call · Monday';
+var NOTE_BASE = ['Ship the settings window changes first, then the popup.', 'Action items:', '• Priya owns the release notes'];
+var PHRASES = ['send the deck to Priya before Thursday', 'book the review room for Friday at ten', 'ask Sam to check the scroll fix on a real Mac'];
+var HF_PHRASE = 'I will write the test plan and we meet again on Thursday to review the build';
+/* the shipped built-in commands (voice-control-config.json defaults), plus one phrase that matches nothing */
+var CMDS = [['open settings', 'jisuno.settings'], ['light mode', 'theme.set jisuno-light'], ['dark mode', 'theme.set jisuno-dark'], ['open jisuno', 'jisuno.menu'], ['warm up', 'model.warm'], ['open the notes', null]];
+var DESK_W = 1200, DESK_H = 760;
+var IDEAS = {
+  I1:'Processing icon', I2:'HUD names the app', I3:'Undo from the HUD', I4:'Recent inserts again', I5:'Fix from the HUD', I6:'Violet and cyan icon', I7:'Switch model in the popover'
+};
+var TRY = [
+  ['icon', function(){ return mac() ? 'Click the Jisuno icon in the menu bar. Right-click it for the menu.' : 'Click the jisuno module in Waybar for its tooltip.'; }],
+  ['dict', function(){ return 'Hold <b>' + esc(dictKey()) + '</b> (or the pink Hold button) and let go to insert into Notes. A short tap plays a whole hold.'; }],
+  ['settings', function(){ return 'Open Settings: Settings… in the popover, or ' + esc(key('settings')) + '.'; }],
+  ['nem', function(){ return 'In Model, download and use Nemotron streaming, then dictate again. Try 80 ms and 1120 ms.'; }],
+  ['notch', function(){ return 'In General, set Position to Notch or Mouse, then dictate.'; }],
+  ['type', function(){ return 'In General, set Insert by to Type, then dictate.'; }],
+  ['cmd', function(){ return 'Pick “light mode” under Say, then hold <b>' + esc(key('command')) + '</b>.'; }],
+  ['access', function(){ return 'Turn on the ' + (mac() ? 'Accessibility off' : 'Text insertion off') + ' situation, then dictate. ' + (mac() ? 'Find the text in Recent.' : 'The HUD shows the error.'); }],
+  ['ideas', function(){ return 'Turn Ideas on in the pink bar. Amber tags mark what would change.'; }]
+];
+function freshUI(){
+  var st = freshSettings(); st.cmds = 'defaults'; st.m.warm = true; st.m.status.v3 = 'loaded';
+  var p = freshPop(); p.open = false; p.recent = [];
+  return { v51:true, layout:'auto', themePick:'System', theme:'dark', plat:'mac', ideas:false, labels:false, notes:false, notesTab:0, tryOpen:false, more:false,
+    tab:'notes', front:'notes', stOpen:false, pop:p, st:st, note:{ lines:NOTE_BASE.slice(), cur:'• ', last:null }, cmdPick:0, phrase:0, done:{} };
+}
+var UI = freshUI();
+try { var sv = JSON.parse(localStorage.getItem('jisunoProto51') || 'null'); if (sv){ ['v51', 'layout', 'themePick', 'plat', 'ideas'].forEach(function(k){ if (sv[k] != null) UI[k] = sv[k]; }); if (sv.done) UI.done = sv.done; } } catch (x) {}
+function save(){ try { localStorage.setItem('jisunoProto51', JSON.stringify({ v51:UI.v51, layout:UI.layout, themePick:UI.themePick, plat:UI.plat, ideas:UI.ideas, done:UI.done })); } catch (x) {} }
+if (['auto', 'desktop', 'phone'].indexOf(UI.layout) < 0) UI.layout = 'auto';
+if (['System', 'Light', 'Dark'].indexOf(UI.themePick) < 0) UI.themePick = 'System';
+if (UI.plat !== 'linux') UI.plat = 'mac';
+
+function resolveTheme(){
+  var dark = UI.themePick === 'Dark';
+  if (UI.themePick === 'System'){ try { dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (x) {} }
+  UI.theme = dark ? 'dark' : 'light';
+}
+/* the app palette (Appearance pane): System follows the system theme, Fixed uses the palette */
+function appTheme(){ var a = UI.st && UI.st.ap; if (a && a.appearance === 'fixed') return a.name === 'jisuno-light' ? 'light' : 'dark'; return UI.theme; }
+function curLayout(){ if (UI.layout !== 'auto') return UI.layout; return (window.innerWidth || 1200) < 700 ? 'phone' : 'desktop'; }
+function phone(){ return curLayout() === 'phone'; }
+function dictKey(){ var r = UI.st.k.rows[0]; return r.custom && r.custom !== 'Not set' ? r.custom : key('dictate'); }
+function mark(k){ if (!UI.done[k]){ UI.done[k] = true; save(); if (UI.tryOpen) renderTry(); } }
+function ideaTag(id, extra){ return '<span class="itag" title="' + esc(IDEAS[id]) + '">Idea ' + id + (extra ? ' · ' + esc(extra) : '') + '</span>'; }
+
+/* ---------- one model state: the popover reads what Settings holds ---------- */
+function syncPop(){
+  var p = UI.pop, m = UI.st.m;
+  p.model = MODELS[m.sel].file + (m.sel === 'nem' ? '@' + m.lat : '');
+  p.presence = m.dl === m.sel ? (m.cancelling ? 'cancelling' : 'dl') : m.status[m.sel] === 'no' ? 'notdl' : m.loading ? 'loading' : m.warm ? 'warm' : 'cold';
+  p.pct = m.pct;
+  var c = UI.ideas ? { dict:'#8b5cf6', cmd:'#06b6d4' } : null;
+  ICON_COL.light.dict = c ? '#7c3aed' : '#095ad7'; ICON_COL.dark.dict = c ? '#a78bfa' : '#7faffa';
+  ICON_COL.light.cmd = c ? '#0891b2' : '#865c0e'; ICON_COL.dark.cmd = c ? '#22d3ee' : '#e8a01c';
+}
+
+/* ---------- voice: hold, hands-free, commands ---------- */
+var V = { ph:'idle' }, vt = 0, tt = 0;
+function vclear(){ vt++; }
+function vlater(ms, fn){ var t = vt; setTimeout(function(){ if (t === vt) fn(); }, ms); }
+function vwords(){ return V.text.split(' '); }
+function vStart(kind, hf){
+  if (V.ph === 'listen') return false;
+  vclear(); UI.front = 'notes'; if (phone()) UI.tab = 'notes'; UI.pop.open = false; UI.pop.menu = false;
+  var m = UI.st.m;
+  if (UI.pop.secure){ showRes({ k:'err', text:'Secure input on (' + UI.pop.secure + ') · keys paused', ms:3000 }); return false; }
+  if (m.status[m.sel] === 'no'){
+    if (m.dl === m.sel) showRes({ k:'dl', pct:m.pct }, 1500);
+    else showRes({ k:'err', text:'Model not downloaded · open Settings → Model' });
+    return false;
+  }
+  V = { ph:'listen', kind:kind, hf:!!hf, n:0, paused:false, auto:false, loading:false, loadPct:0,
+    text:kind === 'cmd' ? CMDS[UI.cmdPick][0] : hf ? HF_PHRASE : PHRASES[UI.phrase % PHRASES.length] };
+  if (!m.warm){ V.loading = true; m.loading = true; loadTick(); }
+  grow(true);
+  mark(kind === 'cmd' ? 'cmdtry' : 'dict');
+  emit(); return true;
+}
+function loadTick(){
+  vlater(260, function(){
+    if (V.ph !== 'listen' && V.ph !== 'proc') return;
+    V.loadPct = Math.min(1, V.loadPct + .22);
+    if (V.loadPct >= 1){ var m = UI.st.m; m.loading = false; m.warm = true; m.status[m.sel] = 'loaded'; V.loading = false; emit(); return; }
+    emit(); loadTick();
+  });
+}
+/* words arrive while you speak; Nemotron's latency setting delays them */
+function grow(first){
+  if (V.ph !== 'listen' || V.paused) return;
+  var m = UI.st.m, nem = m.sel === 'nem', all = vwords().length;
+  if (V.n >= all){
+    if (V.hf) vlater(Math.max(600, UI.st.g.silence + 300), function(){ if (V.ph === 'listen' && !V.paused) vEnd(); });
+    else if (V.auto) vlater(500, function(){ if (V.ph === 'listen') vEnd(); });
+    return;
+  }
+  var wait = first ? (nem ? Math.max(250, m.lat) : 650) : (nem ? 230 : 650);
+  vlater(wait, function(){
+    if (V.ph !== 'listen' || V.paused) return;
+    V.n = Math.min(all, V.n + (nem ? 1 : 3));
+    emit(); grow(false);
+  });
+}
+function vEnd(){
+  if (V.ph !== 'listen') return;
+  vclear();
+  if (V.n === 0){ if (UI.st.m.loading){ UI.st.m.loading = false; } showRes({ k:'cancel' }); return; }
+  V.ph = 'proc'; emit();
+  if (V.loading) loadTick();
+  vlater(V.loading ? 1300 : UI.st.m.sel === 'nem' ? 350 : 700, finish);
+}
+function vCancel(){ if (V.ph !== 'listen') return; vclear(); if (V.loading) UI.st.m.loading = false; showRes({ k:'cancel' }); }
+function vPause(){ if (V.ph !== 'listen' || !V.hf) return; V.paused = !V.paused; vclear(); if (V.loading) loadTick(); if (!V.paused) grow(false); emit(); }
+function finish(){
+  var m = UI.st.m;
+  if (V.loading){ m.loading = false; m.warm = true; m.status[m.sel] = 'loaded'; V.loading = false; }
+  var said = vwords().slice(0, V.n).join(' ');
+  if (V.kind === 'cmd') return runCmd(said);
+  if (!UI.pop.perms[1]){ addRecent([said, 'pending']); showRes({ k:'err', text: mac() ? "Can't insert: Accessibility is off · text in Recent" : "Can't insert: text insertion is off" }); return; }
+  insertText(said); addRecent([said, null]); UI.phrase++;
+  var r = { k:'ins', words:V.n };
+  if (UI.st.ap.latency) r.lat = m.sel === 'nem' ? 96 : 142;
+  if (UI.st.g.conf) r.conf = .96;
+  showRes(r, UI.ideas ? 4000 : null);
+}
+function addRecent(r){ UI.pop.recent.unshift(r); if (UI.pop.recent.length > 5) UI.pop.recent.length = 5; }
+function runCmd(said){
+  var c = null; CMDS.forEach(function(x){ if (x[1] && x[0] === said) c = x; });
+  if (!c){ var sug = said === 'open the notes' ? 'open jisuno' : (CMDS.filter(function(x){ return x[1] && said && x[0].indexOf(said) === 0; })[0] || [])[0]; showRes(sug ? { k:'nomatch', sug:sug } : { k:'nocmd' }); return; }
+  var a = c[1];
+  if (a === 'jisuno.settings'){ UI.stOpen = true; UI.front = 'settings'; if (phone()) UI.tab = 'settings'; }
+  else if (a === 'jisuno.menu'){ if (phone()) UI.tab = 'menu'; else UI.pop.open = true; }
+  else if (a === 'model.warm'){ ACT.mWarm(); }
+  else { UI.st.ap.name = a === 'theme.set jisuno-light' ? 'jisuno-light' : 'jisuno-dark'; UI.st.ap.appearance = 'fixed'; }
+  addRecent([said, 'cmd']); mark('cmd');
+  showRes({ k:'ran', label:said });
+}
+function showRes(s, ms){
+  vclear(); V = { ph:'result', res:s };
+  var d = ms || hudModel(s).dismiss || 2000;
+  vlater(d, function(){ V = { ph:'idle' }; emit(); });
+  emit();
+}
+function insertText(text){
+  var n = UI.note;
+  if (n.last != null){ n.lines.push(n.cur + n.last); n.cur = '• '; }
+  if (n.lines.length > 8) n.lines.splice(3, n.lines.length - 8);
+  if (UI.st.g.insert === 'type'){
+    n.last = ''; var t = ++tt, i = 0;
+    var step = function(){ if (t !== tt) return; i = Math.min(text.length, i + 2); n.last = text.slice(0, i); emit(); if (i < text.length) setTimeout(step, 45); };
+    step();
+  } else { tt++; n.last = text; }
+}
+function hudSample(){
+  if (V.ph === 'idle') return null;
+  if (V.ph === 'result') return V.res;
+  if (V.ph === 'proc') return { k:'dec', finishing:V.loading };
+  if (V.paused) return { k:'paused', ms:0 };
+  var s = { k:V.kind === 'cmd' ? 'cmd' : 'dict', level:.7, hf:V.hf };
+  if (V.kind === 'dict'){
+    if (V.loading) s.loading = V.loadPct;
+    else {
+      if (UI.st.g.conf && V.n) s.conf = .96;
+      if (UI.st.g.partials && V.n){ var w = vwords().slice(0, V.n); s.text = w.join(' '); s.stable = Math.max(0, s.text.length - w[w.length - 1].length - 1); }
+    }
+    var dev = UI.st.a.dev, mm = dev.match(/^(.*) \(not connected\)$/);
+    if (/bluetooth/i.test(dev)) s.bt = true;
+    if (mm) s.miss = mm[1];
+  }
+  return s;
+}
+function hudHtml(){
+  var s = hudSample(); if (!s) return '';
+  var m = hudModel(s), h = '<div id="hudLive">' + hud(s, m.wave === 'live' ? 0 : null) + '</div>', x = '';
+  if (UI.ideas){
+    if (V.ph === 'listen' && V.kind === 'dict') x += '<span class="hb5 idea">→ Notes · Planning call ' + ideaTag('I2') + '</span>';
+    if (s.k === 'ins' && UI.note.last) x += '<span class="hb5 idea"><button data-act="undoIns">Undo</button> ' + esc(key('quit').replace('Q', 'Z') || 'Ctrl+Z') + ' ' + ideaTag('I3') + '</span>';
+    if (s.k === 'err' && /Accessibility is off|text insertion is off/.test(s.text)) x += '<span class="hb5 idea"><button data-act="fixAccess">Fix</button> opens the permission ' + ideaTag('I5') + '</span>';
+    if (s.k === 'err' && /Model not downloaded/.test(s.text)) x += '<span class="hb5 idea"><button data-act="fixModel">Download</button> ' + esc(MODELS[UI.st.m.sel].short) + ' ' + ideaTag('I5') + '</span>';
+  }
+  return h + (x ? '<div class="hudx">' + x + '</div>' : '');
+}
+
+/* ---------- surfaces ---------- */
+function iconState(){
+  if (V.ph === 'listen') return [V.kind === 'cmd' ? 'cmd' : 'dict', popIconState(UI.pop).b];
+  var x = popIconState(UI.pop); return [x.st, x.b];
+}
+function iconHtml(){
+  var is = iconState();
+  if (UI.ideas && V.ph === 'proc'){
+    var c = UI.theme === 'light' ? '#2563eb' : '#60a5fa';
+    return '<span class="mb-icon"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" fill="none" stroke="' + c + '" stroke-opacity=".3" stroke-width="2"/><path d="M9 2a7 7 0 0 1 7 7" fill="none" stroke="' + c + '" stroke-width="2" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 9 9" to="360 9 9" dur="1s" repeatCount="indefinite"/></path></svg></span>';
+  }
+  return menuIcon(is[0], is[1]);
+}
+function topBar(){
+  var open = UI.pop.open || UI.pop.menu;
+  var tag = UI.ideas && !open ? ideaTag(V.ph === 'proc' ? 'I1' : 'I6') : '';
+  return '<div class="mbar"><b class="ap"></b><b>Notes</b><span class="mn">File</span><span class="mn">Edit</span><span class="mn">Format</span><span class="mn">Window</span><span class="sp"></span><span class="ji' + (open ? ' open' : '') + (UI.ideas ? ' idea' : '') + '"' + act('popToggle') + pin('M9') + '>' + iconHtml() + tag + '</span><span class="mn">◔</span><span>Mon 9:41</span></div>';
+}
+function wbState(){
+  var p = UI.pop, st = V.ph === 'listen' ? (V.kind === 'cmd' ? ['command', 'command'] : ['dictating', 'dictate']) : UI.st.m.loading ? ['loading', 'loading'] : ['idle', 'idle'];
+  var text = st[0], cls = [st[1]];
+  if (!p.perms.every(Boolean) || p.presence === 'notdl'){ text += ' !'; cls.push('warning'); }
+  if (p.secure){ text += ' (secure input)'; cls.push('secure'); }
+  return { text:text, cls:cls };
+}
+function waybar5(){
+  var w = wbState();
+  return '<div class="wbar"><span class="m">1</span><span class="m on">2</span><span class="m">3</span><span class="sp"></span><span class="m on wj wb-' + w.cls[0] + '"' + act('popToggle') + pin('M10') + '>' + esc(w.text) + '</span><span class="m">vol 62%</span><span class="m">09:41</span></div>';
+}
+function wbTip(){
+  var p = UI.pop, pl = presenceLine(p), w = wbState(), names = ['Microphone', 'Text insertion', 'Hotkeys'];
+  var tip = ['Jisuno, ' + w.text, shortLabel(p.model) + ' · ' + pl[1]].concat(names.map(function(n, i){ return n + ' — ' + (p.perms[i] ? 'Allowed' : 'Not allowed'); })).join('\n');
+  return '<div class="wtip2 wtip5"' + pin('M10') + '>' + esc(tip) + '</div>';
+}
+function notesWin(withHud){
+  var n = UI.note;
+  var body = '<div class="nl">' + esc(NOTE_TITLE) + '</div><div class="nl">&nbsp;</div>' + n.lines.map(function(l){ return '<div class="nl">' + esc(l) + '</div>'; }).join('');
+  var hudH = withHud ? '<span class="hudanchor">' + hudHtml() + '</span>' : '';
+  var tail = esc(n.cur) + (n.last != null ? '<span class="insd">' + esc(n.last) + '</span>' : '') + '<span class="cara"><span class="caretline"></span>' + hudH + '</span>';
+  var front = UI.front === 'notes' ? ' front' : '';
+  return '<div class="nw' + front + '"' + pin('D1') + ' data-win="notes">' + (mac() ? '<div class="tl3n"><i></i><i></i><i></i></div>' : '') + '<div class="nt">Notes — Planning call</div><div class="nb">' + body + '<div class="nl">' + tail + '</div></div></div>';
+}
+function popHtml(){
+  var h = popover(UI.pop);
+  if (UI.ideas){
+    h = h.replace('<div class="j-gl">Recent · memory only</div>', '<div class="j-gl">Recent · memory only</div><div style="padding:2px 6px 4px" class="idea">' + ideaTag('I4', 'click a row to insert it again') + '</div>');
+    var m = UI.st.m, ids = ['v3', 'v2', 'nem'].filter(function(id){ return m.status[id] !== 'no'; });
+    if (ids.length) h = h.replace('<div class="grp" data-pin="M4">', '<div class="grp idea"><div class="ipop">' + ideaTag('I7') + ids.map(function(id){ return '<button class="' + (m.sel === id ? 'sel' : '') + '"' + (m.sel === id ? '' : act('popUse', id)) + '>' + esc(MODELS[id].short) + '</button>'; }).join('') + '</div></div><div class="grp" data-pin="M4">');
+  }
+  return jx(h);
+}
+function stWin(){
+  var z = UI.st.zoom / 100, w = 860 * z, hh = 580 * z;
+  var left = Math.max(12, Math.min(300, DESK_W - w - 16)), top = Math.max(34, Math.min(96, DESK_H - hh - 14));
+  return '<div class="ovw ovs' + (UI.front === 'settings' ? ' front' : '') + '" data-win="settings" style="left:' + left + 'px;top:' + top + 'px">' + settingsWindow() + '</div>';
+}
+function hudPlace(){ var g = UI.st.g.hud; return V.ph === 'idle' ? 'none' : g === 'off' ? 'none' : g; }
+function deskDesktop(){
+  var h = mac() ? topBar() + '<div class="notch5"></div>' : waybar5();
+  var place = hudPlace();
+  h += notesWin(place === 'caret');
+  if (UI.stOpen) h += stWin();
+  if (mac() && UI.pop.open) h += '<div class="popw">' + popHtml() + '</div>';
+  if (mac() && UI.pop.menu) h += nsMenu(UI.pop);
+  if (!mac() && UI.pop.open) h += wbTip();
+  if (place === 'notch') h += '<div class="hudtop">' + hudHtml() + '</div>';
+  if (place === 'cursor') h += '<div class="ptr"></div><div class="hudmouse">' + hudHtml() + '</div>';
+  return '<div class="desk2' + (mac() ? '' : ' lx') + '" id="desk" style="width:' + DESK_W + 'px;height:' + DESK_H + 'px">' + h + '</div>';
+}
+function deskPhone(){
+  var bar = mac() ? topBar() : waybar5(), tab = UI.tab, place = hudPlace();
+  var dotN = V.ph !== 'idle' && tab !== 'notes' ? '<i></i>' : '';
+  var tabs = '<div class="ptabs" data-pin="L1">' + [['notes', 'Notes'], ['menu', mac() ? 'Menu bar' : 'Waybar'], ['settings', 'Settings']].map(function(t){ return '<button data-tab="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + (t[0] === 'notes' ? dotN : '') + '</button>'; }).join('') + '</div>';
+  var s = '';
+  if (tab === 'notes'){
+    if (place === 'notch') s += '<div class="hudtop">' + hudHtml() + '</div>';
+    s += notesWin(place === 'caret' || place === 'cursor');
+  } else if (tab === 'menu'){
+    if (mac()){
+      s += '<div class="popw">' + popHtml() + '</div><div class="menubtns"><button data-act="popRightPh">' + (UI.pop.menu ? 'Hide' : 'Show') + ' the right-click menu</button></div>';
+      if (UI.pop.menu) s += nsMenu(UI.pop);
+    } else s += wbTip();
+  } else s += '<div class="ovw ovs">' + settingsWindow() + '</div>';
+  return '<div class="desk2 compact' + (mac() ? '' : ' lx') + '" id="desk">' + bar + tabs + s + '</div>';
+}
+function hb(kind, label, k, pinId){
+  var on = V.ph === 'listen' && ((kind === 'dict' && V.kind === 'dict' && !V.hf) || (kind === 'cmd' && V.kind === 'cmd'));
+  return '<button class="hb" data-hold="' + kind + '" aria-pressed="' + on + '"' + (pinId ? ' data-pin="' + pinId + '"' : '') + '>' + label + ' <span class="kc">' + esc(k) + '</span></button>';
+}
+function statusLine(){
+  if (V.ph === 'listen'){
+    if (V.paused) return '<b>Paused.</b> Press ' + esc(key('pause')) + ' or the HUD play button to go on.';
+    if (V.loading) return '<b>Loading the model while you speak.</b> Jisuno keeps the audio.';
+    if (V.hf) return '<b>Hands-free.</b> It stops after ' + UI.st.g.silence + ' ms of silence, or press ' + esc(key('hf')) + ' again.';
+    return '<b>' + (V.kind === 'cmd' ? 'Listening for a command.' : 'Listening.') + '</b> Let go to ' + (V.kind === 'cmd' ? 'run it' : 'insert') + '. Esc cancels.';
+  }
+  if (V.ph === 'proc') return '<b>Processing.</b>';
+  if (V.ph === 'result') return 'Result shown in the HUD. It closes by itself.';
+  var m = UI.st.m;
+  return 'Ready. Model: <b>' + esc(MODELS[m.sel].short + (m.sel === 'nem' ? ' · ' + m.lat + ' ms' : '')) + '</b>, ' + (m.status[m.sel] === 'no' ? 'not downloaded' : m.warm ? 'warm' : 'loads on first use') + '. HUD: <b>' + esc({ caret:'text cursor', notch:'notch', cursor:'mouse', off:'off' }[UI.st.g.hud]) + '</b>. Insert by <b>' + esc(UI.st.g.insert) + '</b>.';
+}
+function ctrlHtml(){
+  var p = UI.pop, m = UI.st.m, hfOn = V.ph === 'listen' && V.hf;
+  var r1 = '<div class="crow r1">' + hb('dict', 'Hold to dictate', dictKey(), 'K1') + hb('cmd', 'Hold for a command', key('command')) +
+    '<button class="hb alt" id="cHf" aria-pressed="' + hfOn + '">Hands-free <span class="kc">' + esc(key('hf')) + '</span></button>' +
+    (phone() ? '' : '<button class="hb alt" id="cEsc">Cancel <span class="kc">Esc</span></button>') + '</div>';
+  var say = '<span class="lab">Say</span>' + CMDS.map(function(c, i){ return '<button class="chip" data-cmd="' + i + '" aria-pressed="' + (UI.cmdPick === i) + '">' + esc(c[0]) + '</button>'; }).join('');
+  var sit = '<span class="lab" data-pin="SI">Situations</span>' +
+    '<button class="chip" data-sit="secure" aria-pressed="' + !!p.secure + '">Secure input</button>' +
+    '<button class="chip" data-sit="access" aria-pressed="' + !p.perms[1] + '">' + (mac() ? 'Accessibility' : 'Text insertion') + ' off</button>' +
+    '<button class="chip" data-sit="model" aria-pressed="' + (m.status[m.sel] === 'no') + '">Model not downloaded</button>' +
+    '<button class="chip" id="cSettings">Open Settings ' + esc(key('settings')) + '</button>';
+  var more = phone() ? '<div class="crow"><button class="cmore" id="cMore">' + (UI.more ? 'Hide' : 'Show') + ' commands and situations</button></div>' : '';
+  var extra = !phone() || UI.more ? '<div class="crow">' + say + '</div><div class="crow">' + sit + '</div>' : '';
+  return '<div class="ctrl" id="ctrl"><div class="cstat" id="cstat">' + statusLine() + '</div>' + r1 + more + extra + '</div>';
+}
+function stageHtml(){
+  var L = curLayout();
+  if (L === 'phone') return '<div class="dwrap" id="dwrap">' + deskPhone() + '</div>' + ctrlHtml();
+  return '<div class="dwrap" id="dwrap"><div class="flabel"><b>Desktop · ' + (mac() ? 'macOS' : 'Linux with Hyprland and Waybar') + '</b> · jisuno v0.3.4 ' + (UI.v51 ? '<span class="v51n">with v5.1 UI changes</span>' : 'as built (v5)') + (UI.ideas ? ', ideas in amber' : '') + ' · pink parts are prototype controls</div>' + deskDesktop() + '</div>' + ctrlHtml();
+}
+function fitDesk(){
+  var dw = $('dwrap'); if (!dw) return;
+  dw.style.zoom = 1;
+  if (phone()) return;
+  var ch = ($('ctrl') && $('ctrl').offsetHeight) || 120;
+  var availW = (window.innerWidth || 1200) - (UI.notes ? 440 : 0) - 32, availH = (window.innerHeight || 900) - 40 - 24 - 12 - ch - 26;
+  var z = Math.max(0.3, Math.min(1, availW / DESK_W, availH / DESK_H));
+  dw.style.zoom = z;
+}
+function scrollHud(){ Array.prototype.forEach.call(document.querySelectorAll('[data-scroll="end"]'), function(el){ el.scrollTop = el.scrollHeight; }); }
+var waveT = null;
+function animate(){
+  if (waveT){ clearInterval(waveT); waveT = null; }
+  if (V.ph !== 'listen' || V.paused) return;
+  var t0 = Date.now();
+  waveT = setInterval(function(){
+    var el = $('hudLive'); if (!el) return;
+    var wv = el.querySelector('.wave'); if (!wv) return;
+    var s = hudSample(); if (!s || !(s.k === 'dict' || s.k === 'cmd')) return;
+    var tmp = document.createElement('div'); tmp.innerHTML = waveBars(s, hudModel(s), (Date.now() - t0) / 1000);
+    var nw = tmp.firstChild; if (nw) wv.innerHTML = nw.innerHTML;
+  }, 90);
+}
+function setPressed(id, val){ Array.prototype.forEach.call($(id).querySelectorAll('button'), function(b){ b.setAttribute('aria-pressed', String(b.dataset.v === val)); }); }
+function emit(){
+  resolveTheme(); syncPop();
+  document.documentElement.setAttribute('data-theme', UI.theme);
+  setPressed('pLayout', UI.layout); setPressed('pTheme', UI.themePick); setPressed('pPlat', UI.plat); setPressed('pVer', UI.v51 ? 'v51' : 'v5'); document.body.classList.toggle('v51', !!UI.v51);
+  $('pIdeas').setAttribute('aria-pressed', String(UI.ideas)); $('pTry').setAttribute('aria-pressed', String(UI.tryOpen));
+  document.body.classList.toggle('phone', phone());
+  var stg = $('stage'), sy = stg.scrollTop;
+  var nb = document.querySelector && document.querySelector('.sw-body'), nby = nb ? nb.scrollTop : 0;
+  stg.innerHTML = stageHtml();
+  stg.scrollTop = sy;
+  var nb2 = document.querySelector && document.querySelector('.sw-body'); if (nb2) nb2.scrollTop = nby;
+  fitDesk(); scrollHud(); animate(); save(); applyQ51();
+}
+function toast(t){ var el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(function(){ el.classList.remove('on'); }, 1900); }
+function renderTry(){
+  var p = $('trypan'); p.hidden = !UI.tryOpen; if (!UI.tryOpen){ p.innerHTML = ''; return; }
+  var n = 0;
+  var items = TRY.map(function(t){ var d = !!UI.done[t[0]]; if (d) n++; return '<li class="' + (d ? 'done' : '') + '"><i>' + (d ? '✓' : '') + '</i><span>' + t[1]() + '</span></li>'; }).join('');
+  p.innerHTML = '<h4><span>What to try · ' + n + ' of ' + TRY.length + '</span><button class="pbtn" id="tryReset">Clear ticks</button><button class="pbtn" id="tryClose">✕</button></h4><ol>' + items + '</ol><div class="tp">Ticks follow what you do on the desk. Nothing leaves this page.</div>';
+}
+
+/* ---------- simulated work ---------- */
+function later(ms, fn){ setTimeout(function(){ fn(); emit(); }, ms); }
+function runStDownload(id){ var m = UI.st.m, st = UI.st; m.dl = id; m.pct = 0; m.cancelling = false; delete m.err[id]; var tick = function(){ if (UI.st !== st || m.dl !== id || m.cancelling) return; m.pct += 10; if (m.pct >= 100){ m.dl = null; m.status[id] = 'dl'; emit(); toast(MODELS[id].name + ' downloaded'); return; } emit(); setTimeout(tick, 300); }; setTimeout(tick, 300); }
+
+var ACT = {
+  go:function(v){ UI.pop.menu = false; if (v === 'welcome') toast('Welcome… opens the first-run window. See it in jisuno-prototype.html, Parts › Welcome.'); },
+  popToggle:function(){ var p = UI.pop; mark('icon'); if (phone()){ UI.tab = 'menu'; p.open = mac(); p.menu = false; return; } p.open = !p.open; p.menu = false; },
+  popRight:function(){ var p = UI.pop; mark('icon'); if (phone()){ UI.tab = 'menu'; p.menu = true; return; } p.open = false; p.menu = true; },
+  popRightPh:function(){ UI.pop.menu = !UI.pop.menu; },
+  popModel:function(){ var p = UI.pop, m = UI.st.m; if (p.presence === 'notdl') runStDownload(m.sel); else if (p.presence === 'cold') ACT.mWarm(); else if (p.presence === 'warm') ACT.mUnload(); },
+  popModelMenu:function(a){ UI.pop.menu = false; if (a === 'warm' && UI.pop.presence === 'cold') ACT.mWarm(); else if (a === 'unload' && UI.pop.presence === 'warm') ACT.mUnload(); },
+  popPerm:function(){ toast(mac() ? 'Opens System Settings › Privacy & Security' : 'Opens the setup steps'); },
+  popCopy:function(i){
+    var p = UI.pop, r = p.recent[+i]; if (!r) return;
+    if (UI.ideas && !r[1] || UI.ideas && r[1] === 'pending'){ if (!p.perms[1]){ toast("Can't insert: Accessibility is off"); return; } insertText(r[0]); if (r[1] === 'pending') r[1] = null; p.open = false; if (phone()) UI.tab = 'notes'; toast('Inserted again into Notes'); return; }
+    p.toast = 'Copied'; later(1000, function(){ p.toast = null; });
+  },
+  popUse:function(id){ ACT.mCard(id + ':Use'); },
+  popSettings:function(){ UI.pop.open = false; UI.pop.menu = false; UI.stOpen = true; UI.front = 'settings'; if (phone()) UI.tab = 'settings'; mark('settings'); },
+  popQuit:function(){ UI.pop.open = false; UI.pop.menu = false; toast('Quit Jisuno. The prototype keeps running.'); },
+  winClose:function(){ if (phone()) UI.tab = 'notes'; else UI.stOpen = false; UI.front = 'notes'; },
+  hudCtl:function(v){ if (v === 'pause') vPause(); else vEnd(); },
+  undoIns:function(){ tt++; UI.note.last = null; if (UI.pop.recent[0]) UI.pop.recent.shift(); V = { ph:'idle' }; vclear(); toast('Removed the inserted text'); },
+  fixAccess:function(){ UI.pop.perms[1] = true; V = { ph:'idle' }; vclear(); toast('Prototype: ' + (mac() ? 'Accessibility' : 'Text insertion') + ' is now allowed'); },
+  fixModel:function(){ V = { ph:'idle' }; vclear(); runStDownload(UI.st.m.sel); },
+  stPane:function(p){ UI.st.pane = p; UI.front = 'settings'; },
+  stZoom:function(d){ UI.st.zoom = Math.max(70, Math.min(200, UI.st.zoom + 10 * (+d))); },
+  gTog:function(k){ UI.st.g[k] = !UI.st.g[k]; },
+  gSet:function(v, k){ UI.st.g[k] = v; if (k === 'hud' && (v === 'notch' || v === 'cursor')) mark('notch'); if (k === 'insert' && v === 'type') mark('type'); },
+  gStep:function(d, k){ var g = UI.st.g; if (k === 'limit') g.limit = Math.max(10, Math.min(600, g.limit + 10 * d)); else g.silence = Math.max(200, Math.min(5000, g.silence + 100 * d)); },
+  aDev:function(d){ UI.st.a.dev = d; },
+  aTest:function(){ var a = UI.st.a; a.testing = true; later(2000, function(){ a.testing = false; }); },
+  mCard:function(v){ var m = UI.st.m, p = String(v).split(':'), id = p[0], a = p[1];
+    if (a === 'Download') runStDownload(id);
+    else if (a === 'Cancel'){ m.cancelling = true; later(900, function(){ m.dl = null; m.cancelling = false; }); }
+    else if (a === 'Use'){ m.sel = id; m.warm = false; m.loading = false; Object.keys(m.status).forEach(function(k){ if (m.status[k] === 'loaded') m.status[k] = 'dl'; }); if (id === 'nem') mark('nem'); }
+    else if (a === 'Remove'){ m.status[id] = 'no'; m.warm = false; } },
+  mLat:function(v){ UI.st.m.lat = +v; mark('nem'); },
+  mLoad:function(v){ UI.st.m.load = v; },
+  mIdle:function(d){ var m = UI.st.m; m.idle = Math.max(0, Math.min(240, m.idle + (+d))); },
+  mWarm:function(){ var m = UI.st.m; if (m.status[m.sel] === 'no' || m.warm) return; m.loading = true; later(1200, function(){ m.loading = false; m.warm = true; m.status[m.sel] = 'loaded'; }); },
+  mUnload:function(){ var m = UI.st.m; m.warm = false; if (m.status[m.sel] === 'loaded') m.status[m.sel] = 'dl'; },
+  kRec:function(i){ var k = UI.st.k; k.rec = k.rec === +i ? null : +i; k.conflict = null; k.err = null; k.warn = null; },
+  kReset:function(i){ var k = UI.st.k; delete k.rows[+i].custom; k.rec = null; k.conflict = null; k.err = null; k.warn = null; toast('Reset to default'); },
+  kReplace:function(){ var k = UI.st.k; if (k.conflict){ var c = k.conflict; k.rows[c.row].custom = c.keys; k.rows.forEach(function(r, j){ if (j !== c.row && r.id === c.by) r.custom = 'Not set'; }); } k.rec = null; k.conflict = null; toast('Replaced: the other binding is now Not set'); },
+  kCancel:function(){ var k = UI.st.k; k.rec = null; k.conflict = null; },
+  apSet:function(v, k){ UI.st.ap[k] = v; },
+  apTog:function(){ UI.st.ap.latency = !UI.st.ap.latency; },
+  perfRun:function(){ var p = UI.st.perf; p.running = true; later(2500, function(){ p.running = false; toast('jisuno-bench needs the reference Mac; rows stay “not measured” here'); }); },
+  lxWrite:function(){ UI.st.lx.written = true; toast('Written to ~/.config/hypr/jisuno.conf'); },
+  toastMsg:function(m){ toast(m); }
+};
+/* recording a key: the next key press (or a click on a key cap in the pink bar) is the new binding */
+var KEY_NAMES = { AltRight:['Right ⌥', 'Right Alt'], AltLeft:['Left ⌥', 'Left Alt'], MetaRight:['Right ⌘', 'Right Super'], ControlRight:['Right ⌃', 'Right Ctrl'], ShiftRight:['Right ⇧', 'Right Shift'], F5:['F5', 'F5'], F6:['F6', 'F6'] };
+function recordKey(e){
+  var k = UI.st.k; if (k.rec == null) return false;
+  if (e.key === 'Escape'){ ACT.kCancel(); emit(); return true; }
+  var nm = KEY_NAMES[e.code];
+  var mods = (e.ctrlKey ? (mac() ? '⌃' : 'Ctrl+') : '') + (e.altKey ? (mac() ? '⌥' : 'Alt+') : '') + (e.shiftKey ? (mac() ? '⇧' : 'Shift+') : '') + (e.metaKey ? (mac() ? '⌘' : 'Super+') : '');
+  var label = nm ? nm[mac() ? 0 : 1] : /^Key[A-Z]$/.test(e.code) || /^Digit\d$/.test(e.code) || e.code === 'Space' ? mods + (e.code === 'Space' ? 'Space' : e.code.slice(-1)) : null;
+  if (!label || (!nm && !mods)) return true;
+  var taken = null;
+  k.rows.forEach(function(r, j){ var cur = r.custom || (r.k ? key(r.k) : ''); if (j !== k.rec && cur === label && r.when === k.rows[k.rec].when) taken = r; });
+  if (taken){ k.conflict = { row:k.rec, by:taken.id, when:taken.when, keys:label }; }
+  else { k.rows[k.rec].custom = label; k.rec = null; toast('Saved to keybindings.json'); }
+  emit(); return true;
+}
+function holdCode(i, def){ var cu = UI.st.k.rows[i].custom; if (!cu) return def; var code = null; Object.keys(KEY_NAMES).forEach(function(c){ if (KEY_NAMES[c].indexOf(cu) >= 0) code = c; }); return code || (cu === 'Not set' ? null : def); }
+function runAct(name, arg, extra){
+  if (!ACT[name]) return;
+  ACT[name](arg, extra);
+  if (name !== 'toastMsg') emit();
+}
+
+/* ================= v5.1 UI changes (behind UI.v51; v5 stays as it was) ================= */
+POINTS.V1 = ['v5.1 · Popover status card', 'Replaces the header (M2) and the Model group (M3). One card: model name, a state pill, the detail line once, and the model action. v5 said the warm line twice.', 'popover_view.rs header + model_section'];
+POINTS.V2 = ['v5.1 · Key hint', 'One line under the status card: hold the dictation key, or the command key. New users learn the two keys from the place they open first.', 'popover_view.rs (new row); keybindings from jisuno-logic'];
+POINTS.V3 = ['v5.1 · Permissions folded', 'All allowed: one green row, “All 3 allowed”, that opens the list. Any missing: only the missing rows, each with a Fix button. Saves about 70 px when all is well.', 'popover_view.rs permissions'];
+POINTS.V4 = ['v5.1 · Recent rows and empty state', 'Rows get a mic or ⌘ mark and a Copy hint on hover. The empty state says how to make the first entry.', 'popover_view.rs recent_section'];
+POINTS.V5 = ['v5.1 · Settings sidebar', 'Search box that filters panes and marks matching rows; line icons in place of mixed Unicode glyphs; model state as a pill.', 'settings_view.rs sidebar'];
+POINTS.V6 = ['v5.1 · Shorter row text', 'General pane descriptions cut to one line each. Detail that only matters once moves to the spec.', 'settings_view.rs general pane'];
+POINTS.V7 = ['v5.1 · HUD hint', 'While a hold key is down the HUD says what letting go does: “release to insert” or “release to run”.', 'hud_model.rs meta line'];
+POINTS.V8 = ['v5.1 · Footer', 'Settings and Quit side by side in one row, with their keys.', 'popover_view.rs footer'];
+
+var I51 = {
+  general:'<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.6" fill="var(--j-ground)"/><circle cx="10.5" cy="8" r="1.6" fill="var(--j-ground)"/><circle cx="5" cy="11.5" r="1.6" fill="var(--j-ground)"/>',
+  audio:'<rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8V14"/>',
+  model:'<rect x="4" y="4" width="8" height="8" rx="1.6"/><path d="M6.3 2v2M9.7 2v2M6.3 12v2M9.7 12v2M2 6.3h2M2 9.7h2M12 6.3h2M12 9.7h2"/>',
+  keys:'<rect x="1.8" y="4" width="12.4" height="8" rx="1.6"/><path d="M5 9.6h6M4.6 6.6h0M7 6.6h0M9.2 6.6h0M11.4 6.6h0"/>',
+  commands:'<path d="M2.8 3.2h10.4v7.2H8.2L5 13v-2.6H2.8z"/>',
+  appearance:'<circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor"/>',
+  performance:'<path d="M2.4 11.4a5.6 5.6 0 1 1 11.2 0"/><path d="M8 11.4l3-3.2"/>',
+  files:'<path d="M4 1.8h5.2l3 3V14.2H4z"/><path d="M9 1.8v3.2h3.2"/>',
+  search:'<circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4l3.2 3.2"/>',
+  mic:'<rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.6a4.2 4.2 0 0 0 8.4 0M8 11.8V14"/>',
+  check:'<path d="M3.5 8.4l2.9 2.8 6-6.4"/>',
+  copy:'<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.5v-.2A1.3 1.3 0 0 0 9.2 2H3.3A1.3 1.3 0 0 0 2 3.3v5.9a1.3 1.3 0 0 0 1.3 1.3h.2"/>'
+};
+function ic51(n, s){ s = s || 16; return '<svg class="ic51" width="' + s + '" height="' + s + '" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I51[n] + '</svg>'; }
+function pill51(text, tone){ return '<span class="p51-pill" style="--t:' + T[tone] + '"><span class="j-dot"></span>' + esc(text) + '</span>'; }
+function stateWord51(p){
+  switch (p.presence){
+    case 'notdl': return 'Not downloaded'; case 'dl': return 'Downloading ' + p.pct + '%'; case 'cancelling': return 'Cancelling…';
+    case 'cold': return 'Loads on first use'; case 'loading': return 'Loading…'; default: return 'Ready';
+  }
+}
+function popover51(p){
+  var pl = presenceLine(p);
+  var detail = p.presence === 'warm' ? 'Warm · ~0.9 GB' + (UI.st && UI.st.m.idle ? ' · unloads after ' + UI.st.m.idle + ' min' : '') : p.presence === 'cold' ? 'Downloaded · ' + kcText51(key('warm')) + ' warms it now' : p.presence === 'notdl' ? 'Download it once to dictate (' + (MODELS[UI.st.m.sel] || MODELS.v3).size + ')' : p.presence === 'dl' ? 'You can keep working while it downloads' : '';
+  var actionBtn = btn(pl[2] === 'Downloading model…' ? 'Downloading…' : pl[2], p.presence === 'notdl' ? 'p' : 's', pl[4], 'popModel');
+  var head = '<div class="p51-hd"' + pin('V1') + '>' + orb(30) + '<div class="nm">Jisuno <span class="j-cap">' + esc(shortLabel(p.model)) + '</span></div><div class="st">' + pill51(stateWord51(p), pl[0]) + '</div>' + (detail ? '<div class="dt j-cap">' + esc(detail) + '</div>' : '') + '<div class="ac">' + actionBtn + '</div>' + (p.presence === 'dl' ? '<div class="pb">' + prog(p.pct) + '</div>' : '') + '</div>';
+  var keys = '<div class="p51-keys"' + pin('V2') + '>Hold <span class="kp">' + kc(dictKey()) + ' dictate</span><span class="sep">·</span><span class="kp">' + kc(key('command')) + ' command</span></div>';
+  var names = mac() ? ['Microphone', 'Accessibility', 'Input Monitoring'] : ['Microphone', 'Text insertion', 'Hotkeys'];
+  var okN = p.perms.filter(Boolean).length, allOk = okN === names.length, perms;
+  if (allOk && !p.permOpen){
+    perms = '<div class="grp" data-pin="M4">' + card(['<div class="pr j-tap p51-ok"' + act('popPerms51') + pin('V3') + '><span class="okic">' + ic51('check', 14) + '</span><span class="t j-body">Permissions</span><span class="j-cap">All ' + names.length + ' allowed</span><span class="chev">›</span></div>']) + '</div>';
+  } else {
+    var rows = names.map(function(n, i){
+      if (allOk || !p.perms[i]) return '<div class="pr' + (p.perms[i] ? '' : ' p51-bad') + '"><span class="t j-body">' + esc(n) + '</span>' + (p.perms[i] ? badge('Allowed', 'ok') : (mac() ? btn('Fix', 'p', true, 'popPerm', i) : badge('Not allowed', 'warning'))) + '</div>';
+      return '';
+    }).filter(Boolean);
+    var head2 = allOk ? '<div class="pr j-tap p51-ok"' + act('popPerms51') + pin('V3') + '><span class="okic">' + ic51('check', 14) + '</span><span class="t j-body">Permissions</span><span class="j-cap">All ' + names.length + ' allowed</span><span class="chev" style="transform:rotate(90deg)">›</span></div>' : '<div class="pr p51-warnh"' + pin('V3') + '><span class="t j-label">' + (names.length - okN) + ' permission' + (names.length - okN === 1 ? '' : 's') + ' missing</span><span class="j-cap">' + okN + ' of ' + names.length + ' allowed</span></div>';
+    perms = '<div class="grp" data-pin="M4">' + card([head2].concat(rows)) + '</div>';
+  }
+  var secure = p.secure ? '<div' + pin('M5') + '>' + notice('Secure input on (' + p.secure + ') · keys paused', 'caution') + '</div>' : '';
+  var rec = p.recent.length ? p.recent.map(function(r, i){
+    var tg = r[1] === 'cmdfail' ? badge('failed', 'caution') : r[1] === 'pending' ? badge('not inserted', 'soft') : '';
+    return '<div class="pr j-tap p51-rec"' + act('popCopy', i) + '><span class="mk' + (/^cmd/.test(r[1] || '') ? ' c' : '') + '">' + (/^cmd/.test(r[1] || '') ? '⌘' : ic51('mic', 13)) + '</span><span class="t j-body">' + esc(r[0]) + '</span>' + tg + '<span class="cp">' + ic51('copy', 13) + '</span></div>';
+  }) : ['<div class="p51-empty">' + ic51('mic', 18) + '<div><div class="j-body">Nothing yet</div><div class="j-cap">Hold ' + esc(dictKey()) + ' and speak. Your last results show here until you quit.</div></div></div>'];
+  var recent = '<div class="grp" data-pin="M6"><div class="p51-gh"><div class="j-gl">Recent · memory only</div>' + (p.recent.length ? '<span class="j-cap">click to copy</span>' : '') + '</div>' + '<div' + pin('V4') + '>' + card(rec) + '</div></div>';
+  var foot = '<div class="p51-ft"' + pin('V8') + '><button class="j-tap"' + act('popSettings') + '><span>Settings…</span>' + kc(key('settings')) + '</button><button class="j-tap"' + act('popQuit') + '><span>Quit</span>' + (mac() ? kc(key('quit')) : '') + '</button></div>';
+  var toast = p.toast ? '<div class="j-toast">' + esc(p.toast) + '</div>' : '';
+  return '<div class="j-pop p51"' + pin('M1') + '>' + head + keys + perms + secure + recent + foot + toast + '</div>';
+}
+function kcText51(t){ return t; }
+var Q51 = {
+  general:'general overlay position hud notch mouse cursor live text partial confidence insertion insert paste type typing apps dictionary words clipboard restore session limit silence hands-free sounds launch login startup',
+  audio:'audio input device microphone mic bluetooth airpods test level',
+  model:'model speech parakeet nemotron download remove use memory load unload idle warm latency streaming',
+  keys:'keybindings keys shortcut shortcuts hotkey dictate command hold record hyprland omarchy',
+  commands:'commands voice say built agents workspaces',
+  appearance:'appearance theme dark light system palette accent colour color hud latency',
+  performance:'performance benchmark bench targets latency memory speed',
+  files:'files settings.json keybindings.json theme.json config open error json'
+};
+function q51Match(pane, q){
+  if (!q) return true;
+  var words = q.toLowerCase().split(/\s+/).filter(Boolean), hay = (Q51[pane] || '').split(' ');
+  return words.every(function(w){ return hay.some(function(h){ return h.indexOf(w) === 0; }); });
+}
+function settingsWindow51(){
+  var st = UI.st, m = st.m, M = MODELS[m.sel], q = st.q || '';
+  var name = M.short + (m.sel === 'nem' ? ' · ' + m.lat + ' ms' : ''), state = m.warm ? 'loaded' : m.loading ? 'loading' : m.dl === m.sel ? 'downloading' : m.status[m.sel] !== 'no' ? 'downloaded' : 'not downloaded';
+  var tone = m.warm ? 'ok' : (m.loading || m.dl) ? 'warning' : m.status[m.sel] !== 'no' ? 'soft' : 'caution';
+  var nav = PANES.map(function(p){ var hide = !q51Match(p[0], q); return '<button data-pane="' + p[0] + '" class="' + (st.pane === p[0] ? 'sel' : '') + '"' + (hide ? ' hidden' : '') + act('stPane', p[0]) + '>' + ic51(p[0]) + esc(p[2]) + '</button>'; }).join('');
+  var side = '<div class="sw-side sw51"' + pin('V5') + '><div class="hd">' + orb(28) + '<div>' + '<div class="j-title">Jisuno</div>' + cap('v0.3.4') + '</div></div>' +
+    '<div class="ml">' + pill51(name + ' · ' + state, tone) + '</div>' +
+    '<label class="sw51q">' + ic51('search', 14) + '<input id="sw51q" type="search" placeholder="Search settings" autocomplete="off" spellcheck="false" value="' + esc(q) + '"></label>' +
+    '<div class="sw-nav">' + nav + '<div class="sw51none"' + (PANES.some(function(p){ return q51Match(p[0], q); }) ? ' hidden' : '') + '>No setting matches “' + esc(q) + '”.</div></div><div class="sw-zoom"' + pin('S11') + '>' + cap('Zoom') + stepper(st.zoom + '%', 'stZoom', st.zoom > 70, st.zoom < 200) + '</div></div>';
+  var pane = { general:paneGeneral, audio:paneAudio, model:paneModel, keys:paneKeys, commands:paneCommands, appearance:paneAppearance, performance:panePerf, files:paneFiles }[st.pane]();
+  var z = st.zoom / 100;
+  return '<div class="swz" style="width:' + Math.round(860 * z) + 'px;height:' + Math.round(580 * z) + 'px"><div class="swzi" style="transform:scale(' + z + ');transform-origin:0 0;width:860px">' + jx('<div class="win" style="width:860px;height:580px">' + (mac() ? '<div class="tl3"><i' + act('winClose') + '></i><i></i><i></i></div>' : '') + side + '<div class="sw-body"><div class="sw-page">' + pane + '</div></div></div>') + '</div></div>';
+}
+/* filter in place while typing, so the input keeps focus */
+function applyQ51(){
+  var inp = $('sw51q'); if (!inp) return;
+  var q = UI.st.q || '', any = false;
+  Array.prototype.forEach.call(document.querySelectorAll('.sw51 .sw-nav button[data-pane]'), function(b){ var ok = q51Match(b.dataset.pane, q); b.hidden = !ok; if (ok) any = true; });
+  var none = document.querySelector('.sw51none'); if (none){ none.hidden = any; none.textContent = 'No setting matches “' + q + '”.'; }
+  var words = q.toLowerCase().split(/\s+/).filter(function(w){ return w.length > 1; });
+  Array.prototype.forEach.call(document.querySelectorAll('.sw-body .j-row, .sw-body .kb-r, .sw-body .mcard'), function(r){
+    var tx = (r.textContent || '').toLowerCase();
+    r.classList.toggle('hit51', !!words.length && words.every(function(w){ return tx.indexOf(w) >= 0; }));
+  });
+}
+document.addEventListener('input', function(e){
+  if (!e.target || e.target.id !== 'sw51q') return;
+  UI.st.q = e.target.value; applyQ51();
+});
+document.addEventListener('keydown', function(e){
+  if (!e.target || e.target.id !== 'sw51q') return;
+  if (e.key === 'Escape'){ e.preventDefault(); UI.st.q = ''; e.target.value = ''; applyQ51(); return; }
+  if (e.key === 'Enter'){
+    e.preventDefault();
+    var first = null; PANES.forEach(function(p){ if (!first && q51Match(p[0], UI.st.q || '')) first = p[0]; });
+    if (first){ UI.st.pane = first; UI.front = 'settings'; emit(); var i2 = $('sw51q'); if (i2){ i2.focus(); try { i2.setSelectionRange(i2.value.length, i2.value.length); } catch (x) {} } }
+  }
+}, true);
+ACT.popPerms51 = function(){ UI.pop.permOpen = !UI.pop.permOpen; };
+
+/* ---------- events ---------- */
+var pinPop = null;
+function popClose(){ if (pinPop){ pinPop.remove(); pinPop = null; } }
+document.addEventListener('click', function(e){
+  var t = e.target;
+  if (UI.labels){
+    if (t.closest && t.closest('.pin-pop')) return;
+    var el = t.closest && t.closest('.stage [data-pin], .pbar [data-pin]');
+    popClose(); if (!el) return; e.preventDefault(); e.stopPropagation();
+    var p = POINTS[el.dataset.pin]; if (!p) return;
+    pinPop = document.createElement('div'); pinPop.className = 'pin-pop';
+    pinPop.innerHTML = '<h4>' + esc(el.dataset.pin) + ' · ' + esc(p[0]) + '</h4><div>' + esc(p[1]) + '</div><div class="ref">' + esc(p[2]) + '</div>';
+    document.body.appendChild(pinPop);
+    var r = el.getBoundingClientRect(), x = Math.min(Math.max(8, r.left), (window.innerWidth || 800) - 310), y = r.bottom + 6;
+    if (y + 170 > (window.innerHeight || 800)) y = Math.max(48, r.top - 170);
+    pinPop.style.left = x + 'px'; pinPop.style.top = y + 'px';
+    return;
+  }
+  if (t.closest('#tryClose')){ UI.tryOpen = false; emit(); renderTry(); return; }
+  if (t.closest('#tryReset')){ UI.done = {}; save(); renderTry(); return; }
+  if (!t.closest('#stage')) return;
+  var changed = false;
+  /* a click outside the popover or menu closes it, as on macOS */
+  if ((UI.pop.open || UI.pop.menu) && !phone() && t.closest('#desk') && !t.closest('.popw') && !t.closest('.nsmenu') && !t.closest('.ji') && !t.closest('.wj') && !t.closest('.wtip5')){ UI.pop.open = false; UI.pop.menu = false; changed = true; }
+  var w = t.closest('[data-win]');
+  if (w && UI.front !== w.dataset.win && !phone()){ UI.front = w.dataset.win; changed = true; }
+  var a = t.closest('[data-act]'), b;
+  if (a && !a.disabled){ var name = a.dataset.act, arg = a.dataset.arg, extra; if (name.indexOf(':') > 0){ extra = name.split(':')[1]; name = name.split(':')[0]; } runAct(name, arg, extra); return; }
+  if ((b = t.closest('[data-tab]'))){ UI.tab = b.dataset.tab; if (UI.tab === 'menu'){ UI.pop.open = mac(); mark('icon'); } if (UI.tab === 'settings') mark('settings'); $('stage').scrollTop = 0; emit(); return; }
+  if ((b = t.closest('[data-cmd]'))){ UI.cmdPick = +b.dataset.cmd; emit(); return; }
+  if ((b = t.closest('[data-sit]'))){
+    var s = b.dataset.sit, p = UI.pop, m = UI.st.m;
+    if (s === 'secure') p.secure = p.secure ? null : 'Terminal';
+    else if (s === 'access'){ p.perms[1] = !p.perms[1]; if (!p.perms[1]) mark('access'); }
+    else if (m.status[m.sel] === 'no') m.status[m.sel] = 'dl';
+    else { m.status[m.sel] = 'no'; m.warm = false; m.loading = false; }
+    emit(); return;
+  }
+  if (t.closest('#cHf')){ if (V.ph === 'listen' && V.hf) vEnd(); else vStart('dict', true); return; }
+  if (t.closest('#cEsc')){ vCancel(); return; }
+  if (t.closest('#cSettings')){ runAct('popSettings'); return; }
+  if (t.closest('#cMore')){ UI.more = !UI.more; emit(); return; }
+  if (changed) emit();
+}, true);
+document.addEventListener('contextmenu', function(e){
+  if (UI.labels) return;
+  var j = e.target.closest && e.target.closest('.mbar .ji');
+  if (j){ e.preventDefault(); runAct('popRight'); }
+  else if (e.target.closest && e.target.closest('[data-hold]')) e.preventDefault();
+});
+var held = null;
+document.addEventListener('pointerdown', function(e){
+  if (UI.labels) return;
+  var g = e.target.closest && e.target.closest('[data-hold]'); if (!g) return;
+  e.preventDefault();
+  var kind = g.dataset.hold;
+  if (vStart(kind, false)) held = { t0:Date.now() };
+});
+function holdEnd(){
+  if (!held) return;
+  var quick = Date.now() - held.t0 < 350; held = null;
+  if (V.ph !== 'listen') return;
+  if (quick){ V.auto = true; if (V.n >= vwords().length) vEnd(); return; }
+  vEnd();
+}
+['pointerup', 'pointercancel'].forEach(function(ev){ document.addEventListener(ev, holdEnd); });
+var keyHeld = null;
+document.addEventListener('keydown', function(e){
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (recordKey(e)){ e.preventDefault(); return; }
+  if (e.key === 'Escape' && pinPop){ popClose(); return; }
+  var c = e.code, dc = holdCode(0, 'AltRight'), cc = holdCode(1, 'MetaRight');
+  if (c === dc || c === cc || (cc === 'MetaRight' && c === 'OSRight')){
+    e.preventDefault(); if (e.repeat || keyHeld) return;
+    if (vStart(c === dc ? 'dict' : 'cmd', false)) keyHeld = c; return;
+  }
+  if (e.ctrlKey && e.altKey && c === 'Space'){ e.preventDefault(); if (V.ph === 'listen' && V.hf) vEnd(); else vStart('dict', true); return; }
+  if (e.ctrlKey && e.altKey && c === 'KeyP'){ e.preventDefault(); vPause(); return; }
+  if (e.ctrlKey && e.altKey && c === 'Comma'){ e.preventDefault(); runAct('popSettings'); return; }
+  if (e.ctrlKey && e.altKey && c === 'KeyW'){ e.preventDefault(); runAct('mWarm'); toast('Warm model'); return; }
+  if (e.key === 'Escape'){ if (V.ph === 'listen'){ e.preventDefault(); vCancel(); } else if (UI.pop.open || UI.pop.menu){ UI.pop.open = false; UI.pop.menu = false; emit(); } }
+});
+document.addEventListener('keyup', function(e){ if (keyHeld && e.code === keyHeld){ e.preventDefault(); keyHeld = null; vEnd(); } });
+function segClick(id, fn){ $(id).addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b || UI.labels) return; fn(b.dataset.v); emit(); }); }
+segClick('pLayout', function(v){ UI.layout = v; if (v === 'phone') UI.pop.menu = false; });
+segClick('pTheme', function(v){ UI.themePick = v; });
+segClick('pVer', function(v){ UI.v51 = v === 'v51'; toast(UI.v51 ? 'v5.1: the UI changes are on' : 'v5: the approved version, for comparison'); });
+segClick('pPlat', function(v){ UI.plat = v; UI.pop.open = false; UI.pop.menu = false; UI.st.k.rec = null; });
+$('pIdeas').addEventListener('click', function(){ if (UI.labels) return; UI.ideas = !UI.ideas; if (UI.ideas){ mark('ideas'); toast('Ideas on: amber tags mark what would change'); } emit(); });
+$('pTry').addEventListener('click', function(){ if (UI.labels) return; UI.tryOpen = !UI.tryOpen; emit(); renderTry(); });
+$('pLabels').addEventListener('click', function(){ UI.labels = !UI.labels; document.body.classList.toggle('labels', UI.labels); this.setAttribute('aria-pressed', String(UI.labels)); popClose(); if (UI.labels) toast('Click a pink mark to see its source'); });
+$('pNotes').addEventListener('click', function(){ UI.notes = !UI.notes; notesShow(); });
+$('nClose').addEventListener('click', function(){ UI.notes = false; notesShow(); });
+$('pReset').addEventListener('click', function(){
+  var keep = { v51:UI.v51, layout:UI.layout, themePick:UI.themePick, plat:UI.plat, ideas:UI.ideas, labels:UI.labels, notes:UI.notes, notesTab:UI.notesTab, tryOpen:UI.tryOpen, done:UI.done };
+  vclear(); tt++; V = { ph:'idle' }; held = null; keyHeld = null; UI = freshUI(); for (var k in keep) UI[k] = keep[k]; emit(); toast('Back to the start');
+});
+
+/* ---------- spec ---------- */
+function inline(s){ return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>'); }
+function mdRender(md){
+  var lines = md.split('\n'), h = '', i = 0, para = [];
+  function flush(){ if (para.length){ h += '<p>' + inline(para.join(' ')) + '</p>'; para = []; } }
+  while (i < lines.length){
+    var l = lines[i];
+    if (/^### /.test(l)){ flush(); h += '<h3>' + inline(l.slice(4)) + '</h3>'; i++; }
+    else if (/^#### /.test(l)){ flush(); h += '<h4>' + inline(l.slice(5)) + '</h4>'; i++; }
+    else if (/^\|/.test(l)){ flush(); var rows = []; while (i < lines.length && /^\|/.test(lines[i])){ rows.push(lines[i]); i++; }
+      h += '<table>'; rows.forEach(function(r, ri){ if (/^\|[-| :]+\|$/.test(r)) return; var cells = r.replace(/^\||\|$/g, '').split('|'); h += '<tr>' + cells.map(function(c){ return (ri === 0 ? '<th>' : '<td>') + inline(c.trim()) + (ri === 0 ? '</th>' : '</td>'); }).join('') + '</tr>'; }); h += '</table>'; }
+    else if (/^- /.test(l)){ flush(); h += '<ul>'; while (i < lines.length && /^- /.test(lines[i])){ h += '<li>' + inline(lines[i].slice(2)) + '</li>'; i++; } h += '</ul>'; }
+    else if (/^\d+\. /.test(l)){ flush(); h += '<ol>'; while (i < lines.length && /^\d+\. /.test(lines[i])){ h += '<li>' + inline(lines[i].replace(/^\d+\. /, '')) + '</li>'; i++; } h += '</ol>'; }
+    else if (!l.trim()){ flush(); i++; }
+    else { para.push(l); i++; }
+  }
+  flush(); return h;
+}
+function specSections(){ return SPEC_MD.split(/\n(?=### )/).map(function(p){ var m = p.match(/^### (.*)/); return { title:m ? m[1] : 'About', md:p }; }); }
+function notesShow(){
+  $('notes').hidden = !UI.notes; document.body.classList.toggle('notes-open', UI.notes); $('pNotes').setAttribute('aria-pressed', String(UI.notes));
+  if (UI.notes){
+    var secs = specSections(); if (UI.notesTab >= secs.length) UI.notesTab = 0;
+    $('notesTabs').innerHTML = secs.map(function(s, i){ return '<button data-i="' + i + '" aria-pressed="' + (UI.notesTab === i) + '">' + esc(s.title) + '</button>'; }).join('');
+    $('notesB').innerHTML = '<div class="md">' + mdRender(secs[UI.notesTab].md) + '</div>';
+  }
+  emit();
+}
+$('notesTabs').addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b) return; UI.notesTab = +b.dataset.i; notesShow(); });
+$('nCopyMd').addEventListener('click', function(){ try { navigator.clipboard.writeText(SPEC_MD); toast('Spec copied as Markdown'); } catch (x) { toast('Copy is not available here'); } });
+var rt = null;
+window.addEventListener('resize', function(){ clearTimeout(rt); rt = setTimeout(emit, 120); });
+try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function(){ if (UI.themePick === 'System') emit(); }); } catch (x) {}
+function applyHash(){
+  var hs = location.hash || '';
+  var m;
+  if ((m = hs.match(/layout=(auto|desktop|phone)/))) UI.layout = m[1];
+  if ((m = hs.match(/ver=(v5|v51)/))) UI.v51 = m[1] === 'v51';
+  if ((m = hs.match(/theme=(system|light|dark)/i))) UI.themePick = m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
+  if ((m = hs.match(/plat=(mac|linux)/))) UI.plat = m[1];
+  if (/[#&]ideas\b/.test(hs)) UI.ideas = true;
+  if ((m = hs.match(/tab=(notes|menu|settings)/))) UI.tab = m[1];
+  if (/[#&]settings\b/.test(hs)){ UI.stOpen = true; UI.front = 'settings'; }
+  if ((m = hs.match(/pane=(\w+)/))) UI.st.pane = m[1];
+  if (/[#&]popover\b/.test(hs)) UI.pop.open = true;
+  emit();
+  if (/[#&]try\b/.test(hs)){ UI.tryOpen = true; emit(); renderTry(); }
+  if (/[#&]spec\b/.test(hs) && !UI.notes){ UI.notes = true; var mn = hs.match(/stab=(\d+)/); if (mn) UI.notesTab = +mn[1]; notesShow(); }
+  if (/[#&]labels\b/.test(hs) && !UI.labels) $('pLabels').click();
+}
+applyHash();
+window.addEventListener('hashchange', applyHash);
+window.jisunoProto = { ui:function(){ return UI; }, v:function(){ return V; }, emit:emit, act:runAct, start:vStart, end:vEnd, cancel:vCancel, pause:vPause, finish:finish, grow:function(n){ V.n = Math.min(vwords().length, V.n + (n || 1)); emit(); },
+  loaded:function(){ var m = UI.st.m; m.loading = false; m.warm = true; m.status[m.sel] = 'loaded'; V.loading = false; emit(); }, idle:function(){ vclear(); V = { ph:'idle' }; emit(); },
+  points:POINTS, spec:SPEC_MD, specSections:specSections, cmds:CMDS, layout:curLayout, appTheme:appTheme, recordKey:recordKey };
+})();
+
+</script>
+</body>
+</html>
