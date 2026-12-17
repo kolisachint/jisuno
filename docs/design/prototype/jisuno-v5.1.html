@@ -1491,7 +1491,7 @@ function popover51(p){
   var secure = p.secure ? '<div' + pin('M5') + '>' + notice('Secure input on (' + p.secure + ') · keys paused', 'caution') + '</div>' : '';
   var rec = p.recent.length ? p.recent.map(function(r, i){
     var tg = r[1] === 'cmdfail' ? badge('failed', 'caution') : r[1] === 'pending' ? badge('not inserted', 'soft') : '';
-    return '<div class="pr j-tap p51-rec"' + act('popCopy', i) + '><span class="mk' + (r[1] ? ' c' : '') + '">' + (r[1] ? '⌘' : ic51('mic', 13)) + '</span><span class="t j-body">' + esc(r[0]) + '</span>' + tg + '<span class="cp">' + ic51('copy', 13) + '</span></div>';
+    return '<div class="pr j-tap p51-rec"' + act('popCopy', i) + '><span class="mk' + (/^cmd/.test(r[1] || '') ? ' c' : '') + '">' + (/^cmd/.test(r[1] || '') ? '⌘' : ic51('mic', 13)) + '</span><span class="t j-body">' + esc(r[0]) + '</span>' + tg + '<span class="cp">' + ic51('copy', 13) + '</span></div>';
   }) : ['<div class="p51-empty">' + ic51('mic', 18) + '<div><div class="j-body">Nothing yet</div><div class="j-cap">Hold ' + esc(dictKey()) + ' and speak. Your last results show here until you quit.</div></div></div>'];
   var recent = '<div class="grp" data-pin="M6"><div class="p51-gh"><div class="j-gl">Recent · memory only</div>' + (p.recent.length ? '<span class="j-cap">click to copy</span>' : '') + '</div>' + '<div' + pin('V4') + '>' + card(rec) + '</div></div>';
   var foot = '<div class="p51-ft"' + pin('V8') + '><button class="j-tap"' + act('popSettings') + '><span>Settings…</span>' + kc(key('settings')) + '</button><button class="j-tap"' + act('popQuit') + '><span>Quit</span>' + (mac() ? kc(key('quit')) : '') + '</button></div>';
