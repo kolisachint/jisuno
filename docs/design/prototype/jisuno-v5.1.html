@@ -435,14 +435,15 @@ body.notes-open .trypan{right:452px}
 .p51-pill{display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 9px 0 7px;border-radius:999px;font-size:11.5px;font-weight:600;color:var(--t);background:color-mix(in srgb,var(--t) 14%,transparent);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .p51-pill .j-dot{width:7px;height:7px}
 .j-pop.p51{width:324px;padding:10px;gap:10px;border-radius:14px}
-.p51-hd{display:grid;grid-template-columns:auto 1fr auto;column-gap:12px;row-gap:8px;align-items:center;padding:12px;border-radius:12px;background:var(--j-panel);border:1px solid var(--j-line)}
-.p51-hd .tx{display:flex;flex-direction:column;gap:4px;min-width:0}
-.p51-hd .nm{font-size:15px;font-weight:650;display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
+.p51-hd{display:grid;grid-template-columns:30px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px;border-radius:12px;background:var(--j-panel);border:1px solid var(--j-line)}
+.p51-hd>.j-orb,.p51-hd>:first-child{grid-row:1/3;align-self:start}
+.p51-hd .nm{grid-column:2;font-size:15px;font-weight:650;display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
 .p51-hd .nm .j-cap{overflow:hidden;text-overflow:ellipsis;font-weight:500}
-.p51-hd .ln{display:flex}
-.p51-hd .ac{align-self:center}
+.p51-hd .st{grid-column:3;justify-self:end}
+.p51-hd .dt{grid-column:2/4;min-width:0}
+.p51-hd .ac{grid-column:2/4;justify-self:start;margin-top:6px}
 .p51-hd .pb{grid-column:1/-1}
-.p51-keys{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 4px;font-size:12px;color:var(--j-soft)}
+.p51-keys{display:flex;flex-wrap:nowrap;white-space:nowrap;align-items:center;gap:8px;padding:0 4px;font-size:12px;color:var(--j-soft)}
 .p51-keys .sep{opacity:.5}
 .j-pop.p51 .pr{min-height:32px;padding:6px 12px}
 .p51-ok .okic{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--j-ok);background:color-mix(in srgb,var(--j-ok) 16%,transparent);flex:none}
@@ -484,6 +485,8 @@ body.v51 .jx button:focus-visible,body.v51 .jx .j-tap:focus-visible{outline:2px 
 .compact .sw51 .ml{padding-top:6px}
 body.v51 .compact .sw-body{padding:14px 12px 18px}
 body.v51 .compact .j-row{padding:10px 12px}
+
+.p51-keys .kp{display:inline-flex;align-items:center;gap:5px}
 </style>
 </head>
 <body>
@@ -1469,10 +1472,10 @@ function stateWord51(p){
 }
 function popover51(p){
   var pl = presenceLine(p);
-  var detail = p.presence === 'warm' ? 'Warm · ~0.9 GB' + (UI.st && UI.st.m.idle ? ' · unloads after ' + UI.st.m.idle + ' min idle' : '') : p.presence === 'cold' ? 'Downloaded · ' + kcText51(key('warm')) + ' warms it now' : p.presence === 'notdl' ? 'Download it once to dictate (' + (MODELS[UI.st.m.sel] || MODELS.v3).size + ')' : p.presence === 'dl' ? 'You can keep working while it downloads' : '';
+  var detail = p.presence === 'warm' ? 'Warm · ~0.9 GB' + (UI.st && UI.st.m.idle ? ' · unloads after ' + UI.st.m.idle + ' min' : '') : p.presence === 'cold' ? 'Downloaded · ' + kcText51(key('warm')) + ' warms it now' : p.presence === 'notdl' ? 'Download it once to dictate (' + (MODELS[UI.st.m.sel] || MODELS.v3).size + ')' : p.presence === 'dl' ? 'You can keep working while it downloads' : '';
   var actionBtn = btn(pl[2] === 'Downloading model…' ? 'Downloading…' : pl[2], p.presence === 'notdl' ? 'p' : 's', pl[4], 'popModel');
-  var head = '<div class="p51-hd"' + pin('V1') + '>' + orb(30) + '<div class="tx"><div class="nm">Jisuno <span class="j-cap">' + esc(shortLabel(p.model)) + '</span></div><div class="ln">' + pill51(stateWord51(p), pl[0]) + '</div>' + (detail ? '<div class="j-cap">' + esc(detail) + '</div>' : '') + '</div><div class="ac">' + actionBtn + '</div>' + (p.presence === 'dl' ? '<div class="pb">' + prog(p.pct) + '</div>' : '') + '</div>';
-  var keys = '<div class="p51-keys"' + pin('V2') + '>Hold ' + kc(dictKey()) + ' to dictate <span class="sep">·</span> ' + kc(key('command')) + ' for a command</div>';
+  var head = '<div class="p51-hd"' + pin('V1') + '>' + orb(30) + '<div class="nm">Jisuno <span class="j-cap">' + esc(shortLabel(p.model)) + '</span></div><div class="st">' + pill51(stateWord51(p), pl[0]) + '</div>' + (detail ? '<div class="dt j-cap">' + esc(detail) + '</div>' : '') + '<div class="ac">' + actionBtn + '</div>' + (p.presence === 'dl' ? '<div class="pb">' + prog(p.pct) + '</div>' : '') + '</div>';
+  var keys = '<div class="p51-keys"' + pin('V2') + '>Hold <span class="kp">' + kc(dictKey()) + ' dictate</span><span class="sep">·</span><span class="kp">' + kc(key('command')) + ' command</span></div>';
   var names = mac() ? ['Microphone', 'Accessibility', 'Input Monitoring'] : ['Microphone', 'Text insertion', 'Hotkeys'];
   var okN = p.perms.filter(Boolean).length, allOk = okN === names.length, perms;
   if (allOk && !p.permOpen){
