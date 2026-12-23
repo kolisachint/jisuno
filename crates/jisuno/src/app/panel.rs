@@ -35,8 +35,11 @@ const MARGIN: f64 = 8.0;
 /// panel is flat, like the other panels there.
 const SHADOW: f32 = if cfg!(target_os = "macos") { 24.0 } else { 0.0 };
 
+/// GPUI paints about three times the blur around the shape. Both shadows fade
+/// out inside [`SHADOW`] and start below the window's top: cut off, they would
+/// draw a box themselves.
 fn shadow() -> Vec<BoxShadow> {
-    [(8.0, 24.0, 0.22), (1.0, 3.0, 0.12)]
+    [(13.0, 7.0, 0.24), (4.0, 2.0, 0.10)]
         .map(|(down, blur, alpha)| BoxShadow {
             color: hsla(0.0, 0.0, 0.0, alpha),
             offset: point(px(0.0), px(down)),
