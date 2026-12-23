@@ -22,5 +22,6 @@ screencapture -x "shots/$name-4-other-app.png"
 "$bin" ctl settings; sleep 3
 screencapture -x "shots/$name-5-settings.png"
 "$bin" ctl quit
-find ~/Library -name 'jisuno.log' -exec cp {} "shots/$name.log" \;
-cat "shots/$name.log" | tail -60
+cp ~/Library/Logs/Jisuno/jisuno.log "shots/$name.log"; rm -f ~/Library/Logs/Jisuno/jisuno.log
+cat "shots/$name.log" | tail -80
+sleep 2; pgrep -fl jisuno || true

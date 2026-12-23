@@ -4,32 +4,30 @@ on:
     branches: [claude/panel-picture]
 permissions:
   contents: read
+  actions: read
 jobs:
-  before:
-    runs-on: macos-latest
-    timeout-minutes: 15
+  pictures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      RUN: "51431070490"
     steps:
       - uses: actions/checkout@v7
-      - run: |
+      - name: Before (0.3.5)
+        run: |
           gh release download v0.3.5 -p 'Jisuno-0.3.5-universal.zip' -D dl
-          ditto -x -k dl/Jisuno-0.3.5-universal.zip app
-          bash .github/panel-picture.sh app/Jisuno.app before
+          ditto -x -k dl/Jisuno-0.3.5-universal.zip old
+          bash .github/panel-picture.sh old/Jisuno.app before
+      - name: After (the app this PR's check built)
+        run: |
+          for i in $(seq 70); do gh run download "$RUN" -n Jisuno-app-unsigned-arm64 -D dl2 && break; sleep 15; done
+          ditto -x -k dl2/Jisuno-0.0.0-arm64.zip new
+          bash .github/panel-picture.sh new/Jisuno.app after
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: before, path: shots, retention-days: 3 }
-  after:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { shared-key: panel-picture }
-      - run: cargo build --release -p jisuno --features app
-      - run: packaging/bundle.sh --version 0.0.0 --arch arm64 --out dist
-      - run: bash .github/panel-picture.sh dist/Jisuno.app after
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: after, path: shots, retention-days: 3 }
+        with: { name: "shots-${{ matrix.os }}", path: shots, retention-days: 3 }
