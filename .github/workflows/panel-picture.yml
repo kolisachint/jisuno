@@ -1,0 +1,35 @@
+name: Panel picture
+on:
+  push:
+    branches: [claude/panel-picture]
+permissions:
+  contents: read
+jobs:
+  before:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          gh release download v0.3.5 -p 'Jisuno-0.3.5-universal.zip' -D dl
+          ditto -x -k dl/Jisuno-0.3.5-universal.zip app
+          bash .github/panel-picture.sh app/Jisuno.app before
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: before, path: shots, retention-days: 3 }
+  after:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { shared-key: panel-picture }
+      - run: cargo build --release -p jisuno --features app
+      - run: packaging/bundle.sh --version 0.0.0 --arch arm64 --out dist
+      - run: bash .github/panel-picture.sh dist/Jisuno.app after
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: after, path: shots, retention-days: 3 }
