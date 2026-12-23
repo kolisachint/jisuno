@@ -7,13 +7,14 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    prelude::*, px, size, App, Bounds, Div, KeyDownEvent, Point, WindowBounds, WindowOptions,
+    hsla, point, prelude::*, px, size, App, Bounds, BoxShadow, Div, KeyDownEvent, Point,
+    WindowBounds, WindowOptions,
 };
 use jisuno_logic::keybindings::{Command, Key};
 use jisuno_ui::popover_model::{PopoverIntent, PopoverModel};
 use jisuno_ui::popover_view::popover_view;
 use jisuno_ui::status_model::ModelAction;
-use jisuno_ui::tokens::{Theme, POPOVER_W};
+use jisuno_ui::tokens::{Theme, POPOVER_W, RADIUS_WINDOW};
 
 use super::model::model_id_part;
 use super::screen::{copy_to_clipboard, Emit, Screen, ScreenWindow};
@@ -28,6 +29,23 @@ const WINDOW_H: f32 = 680.0;
 
 /// Gap between the panel and the screen's edge.
 const MARGIN: f64 = 8.0;
+
+/// Room for the shadow beside and below the panel. macOS only: its own window
+/// shadow would follow the whole window, the empty part included. The Linux
+/// panel is flat, like the other panels there.
+const SHADOW: f32 = if cfg!(target_os = "macos") { 24.0 } else { 0.0 };
+
+fn shadow() -> Vec<BoxShadow> {
+    [(8.0, 24.0, 0.22), (1.0, 3.0, 0.12)]
+        .map(|(down, blur, alpha)| BoxShadow {
+            color: hsla(0.0, 0.0, 0.0, alpha),
+            offset: point(px(0.0), px(down)),
+            blur_radius: px(blur),
+            spread_radius: px(0.0),
+            inset: false,
+        })
+        .into()
+}
 
 pub(crate) struct PanelHandle {
     window: ScreenWindow<PopoverModel>,
@@ -44,7 +62,15 @@ impl Screen for PopoverModel {
         gpui::div()
             .size_full()
             .on_any_mouse_down(move |_, window, cx| dismiss(PopoverIntent::Dismiss, window, cx))
-            .child(gpui::div().occlude().child(popover_view(self, theme, emit)))
+            .px(px(SHADOW))
+            .child(
+                gpui::div()
+                    .occlude()
+                    .w(px(POPOVER_W))
+                    .rounded(px(RADIUS_WINDOW))
+                    .when(SHADOW > 0.0, |panel| panel.shadow(shadow()))
+                    .child(popover_view(self, theme, emit)),
+            )
     }
 
     fn on_key(&self, event: &KeyDownEvent) -> Option<PopoverIntent> {
@@ -103,10 +129,13 @@ impl AppState {
         let top = screen.usable_top as f32 + 4.0;
         let bounds = Bounds {
             origin: Point {
-                x: px(left as f32),
+                x: px(left as f32 - SHADOW),
                 y: px(top),
             },
-            size: size(px(POPOVER_W), px(WINDOW_H.min(screen.height as f32 - top))),
+            size: size(
+                px(POPOVER_W + 2.0 * SHADOW),
+                px((WINDOW_H + SHADOW).min(screen.height as f32 - top)),
+            ),
         };
         let opened = ScreenWindow::open(
             cx,
@@ -120,7 +149,11 @@ impl AppState {
                 // The panel floats above other apps; bringing Jisuno forward
                 // as well gives it the keyboard at once, so Esc reaches it.
                 #[cfg(target_os = "macos")]
-                cx.activate(true);
+                {
+                    window.strip_frame(cx);
+                    window.activate(cx);
+                    cx.activate(true);
+                }
                 self.log("panel open");
                 self.panel = Some(PanelHandle {
                     window,
@@ -201,6 +234,8 @@ fn panel_options(bounds: Bounds<gpui::Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
+        // It takes the keyboard once its frame is off (`strip_window_frame`).
+        focus: false,
         kind: gpui::WindowKind::PopUp,
         is_movable: false,
         window_background: gpui::WindowBackgroundAppearance::Transparent,

@@ -12,8 +12,9 @@
 //! background is not fully clear (alpha 0.0001, for that shadow). Around a
 //! small pill in a mostly transparent window this shows as a see-through box
 //! behind the pill. [`open_hud_window`] makes the panel `Borderless` with no
-//! shadow (`strip_window_frame`); the pill draws its own shadow and glow,
-//! so only the `app-ui.md` §3 island shows.
+//! shadow ([`strip_window_frame`]); the pill draws its own shadow and glow,
+//! so only the `app-ui.md` §3 island shows. The panel under the bar item
+//! needs the same.
 //!
 //! The app opens one window per HUD session via [`open_hud_window`], changes
 //! its state in place, moves it with [`place_hud_window`], and closes it via
@@ -113,25 +114,30 @@ pub fn place_hud_window(
     });
 }
 
-/// The style mask of the HUD panel: no frame, and still a non-activating
-/// panel (a click on the pill never activates the app).
-fn hud_style_mask() -> objc2_app_kit::NSWindowStyleMask {
+/// The style mask of a pop-up without a frame: still a non-activating panel (a
+/// click on it never activates the app).
+fn frameless_style_mask() -> objc2_app_kit::NSWindowStyleMask {
     objc2_app_kit::NSWindowStyleMask::Borderless
         | objc2_app_kit::NSWindowStyleMask::NonactivatingPanel
 }
 
-/// Remove the system window frame and shadow from the HUD panel, so the
-/// transparent margins around the pill show nothing (no ghost box). Changing
-/// the style mask keeps the content view (gpui-pre-macos does the same for
-/// simple full screen); the panel never becomes key, so the key status that a
-/// style change resigns is not lost.
-fn strip_window_frame(window: &Window) {
-    if let Some(ns_window) = ns_window_of(window) {
-        let mask = hud_style_mask();
+/// Remove the system window frame and shadow from a pop-up, so the parts of the
+/// window that draw nothing show nothing (no ghost box). Changing the style
+/// mask keeps the content view (gpui-pre-macos does the same for simple full
+/// screen) but resigns the key status and the first responder. So call this
+/// before the window gets the keyboard: open it with `focus: false`, strip it,
+/// then activate it.
+pub fn strip_window_frame(window: &Window) {
+    let Some(view) = ns_view_of(window) else {
+        return;
+    };
+    if let Some(ns_window) = view.window() {
+        let mask = frameless_style_mask();
         if ns_window.styleMask() != mask {
             ns_window.setStyleMask(mask);
         }
         ns_window.setHasShadow(false);
+        ns_window.makeFirstResponder(Some(&view));
     }
 }
 
@@ -145,16 +151,19 @@ fn set_click_through(window: &Window) {
     }
 }
 
-/// The window's `NSWindow`, through GPUI's AppKit content view.
-fn ns_window_of(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+/// The `NSView` GPUI draws in and takes keys with.
+fn ns_view_of(window: &Window) -> Option<objc2::rc::Retained<NSView>> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
-    if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-        // SAFETY: GPUI's AppKit handle is this window's content NSView, which
-        // stays alive while the window is open (we hold the window here).
-        let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
-        return view.window();
-    }
-    None
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: GPUI's AppKit handle is this window's own NSView, which stays
+    // alive while the window is open (we hold the window here).
+    unsafe { objc2::rc::Retained::retain(appkit.ns_view.cast::<NSView>().as_ptr()) }
+}
+
+fn ns_window_of(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    ns_view_of(window)?.window()
 }
 
 /// Let the HUD take the mouse only while the pointer is over the pill:
