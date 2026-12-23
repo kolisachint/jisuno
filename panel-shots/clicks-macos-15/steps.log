@@ -1,0 +1,33 @@
+--- 1-panel
+[00:00.896] needs: [Microphone { refused: false }, Accessibility]
+[00:08.171] socket: Open(Menu)
+[00:08.209] panel open
+--- 2-click-below
+[00:08.209] panel open
+[00:11.761] panel: Dismiss
+[00:11.762] panel closed (dismissed)
+--- 3-click-inside
+[00:11.762] panel closed (dismissed)
+[00:14.393] socket: Open(Menu)
+[00:14.407] panel open
+--- 4-click-desktop
+[00:14.393] socket: Open(Menu)
+[00:14.407] panel open
+[00:20.512] panel closed (focus lost)
+--- 5-click-menu-bar-icon
+[00:14.407] panel open
+[00:20.512] panel closed (focus lost)
+[00:23.321] panel open
+--- 6-click-icon-again
+[00:20.512] panel closed (focus lost)
+[00:23.321] panel open
+[00:27.117] panel closed (toggle)
+--- 7-open
+[00:23.321] panel open
+[00:27.117] panel closed (toggle)
+[00:30.890] panel open
+--- 8-click-quit
+[00:30.890] panel open
+[00:34.389] panel: Quit
+[00:34.411] quitting
+app has quit
