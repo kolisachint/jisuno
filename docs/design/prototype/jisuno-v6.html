@@ -32,6 +32,7 @@ html[data-theme="dark"]{
   --pk:#f472b6;--pk-soft:#3b0a24;--pk-bg:#1c1c20;--pk-text:#ededf0;--pk-muted:#a0a0ab;--pk-line:#34343c;
   --idea:#fbbf24;--page:#0c0c0e;--pop:0 16px 48px rgba(0,0,0,.6);--win:0 12px 40px rgba(0,0,0,.55);
 }
+html[data-theme="dark"]{color-scheme:dark}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{background:var(--page);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
@@ -81,6 +82,8 @@ html[data-theme="dark"] .toast{color:#2a0717;font-weight:600}
 body.labels [data-pin]{outline:1.5px dashed var(--pk);outline-offset:2px}
 body.labels [data-pin]:not(.nw):not(.ovw):not(.nsmenu):not(.sysw):not(.popw){position:relative}
 body.labels [data-pin]::after{content:attr(data-pin);position:absolute;top:-8px;right:-6px;background:var(--pk);color:#fff;font:700 10px/1 var(--sans);padding:3px 5px;border-radius:8px;z-index:9;pointer-events:none}
+body.labels button[data-pin],body.labels [data-pin="M4"]{overflow:visible}
+body.labels .ji[data-pin]::after{top:1px;right:auto;left:-26px}
 .pin-pop{position:fixed;z-index:60;width:300px;background:var(--pk-bg);color:var(--pk-text);border:1px solid var(--pk);border-radius:10px;box-shadow:var(--pop);padding:10px 12px;font-size:12.5px}
 .pin-pop h4{margin:0 0 4px;font-size:13px}
 .pin-pop .ref{color:var(--pk-muted);font-size:11.5px;margin-top:6px;font-family:var(--mono);word-break:break-word}
@@ -215,7 +218,7 @@ body.notes-open .trypan{right:472px}
 .hud .live .lc{color:color-mix(in srgb,var(--h-err) 85%,transparent);text-decoration:underline;text-decoration-color:var(--h-err);text-decoration-thickness:2px;text-underline-offset:3px}
 .hud .live .lc.am{color:var(--h-amb);text-decoration:none}
 .hud .note{font-size:12px;line-height:16px;color:var(--h-soft)}
-.hud .scr{max-height:180px;overflow:auto;padding-right:6px;scrollbar-width:thin}
+.hud .scr{max-height:180px;overflow:auto;padding-right:6px;scrollbar-width:thin;scrollbar-color:#4a4365 transparent}
 .hud .lb{position:absolute;left:18px;right:18px;bottom:5px;height:3px;border-radius:2px;background:var(--h-chip)}
 .hud .lb i{display:block;height:100%;border-radius:2px;background:var(--g)}
 .horb{border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative}
@@ -295,6 +298,7 @@ html[data-theme="dark"] .sysal,html[data-theme="dark"] .sysst{background:rgba(44
 .sysb.pri{background:#0a6cff;color:#fff}
 .sysst{width:560px;border-radius:14px;background:#f5f5f7;box-shadow:0 22px 60px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.2);display:flex;overflow:hidden}
 .sysst .sb{width:170px;padding:42px 10px 12px;background:rgba(120,120,128,.12);display:flex;flex-direction:column;gap:2px;font-size:12.5px}
+.sysst .sb{position:relative}.sysst .sb::before{content:"";position:absolute;left:14px;top:14px;width:46px;height:11px;background:radial-gradient(circle at 5.5px 5.5px,#ff5f57 5px,transparent 5.6px),radial-gradient(circle at 23px 5.5px,#febc2e 5px,transparent 5.6px),radial-gradient(circle at 40.5px 5.5px,#28c840 5px,transparent 5.6px)}
 .sysst .sb span{padding:4px 9px;border-radius:6px}.sysst .sb .on{background:rgba(10,108,255,.9);color:#fff}
 .sysst .bd{flex:1;padding:14px 18px 18px;display:flex;flex-direction:column;gap:10px;min-width:0}
 .sysst .bd h5{margin:0;font-size:14px;font-weight:650}
@@ -372,6 +376,7 @@ html[data-theme="light"] .itag{color:#fff}
 .gal h4{grid-column:1/-1;margin:10px 0 0;font-size:14px}
 .gal .gi{background:#dcd9e6;border-radius:12px;padding:10px 12px 18px;color:#3b3946;min-width:0}
 html[data-theme="dark"] .gal .gi{background:#25222f;color:#d8d6e2}
+.gal .gi.wide{grid-column:1/-1}
 .gal .gi .n{font-size:12px;margin-bottom:8px}
 .gal .hud{max-width:100%!important}
 body.phone .gal .hud .row{flex-wrap:wrap;row-gap:4px;padding:6px 14px 6px 8px}
@@ -545,7 +550,7 @@ function mName(){ var m = UI.st.m; return MODELS[m.sel].short + (m.sel === 'nem'
 function freshSettings(){
   return { pane:'general', zoom:100, q:'',
     g:{ hud:'caret', partials:true, conf:true, insert:'paste', apps:[], dict:0, restore:true, limit:120, sounds:true, login:false },
-    a:{ dev:'system', devices:['system', 'MacBook Air Microphone', 'AirPods Pro (Bluetooth)'], testing:false },
+    a:{ dev:'system', devices:['system', 'Built-in microphone', 'AirPods Pro (Bluetooth)'], testing:false },
     m:{ sel:'nem', status:{ nem:'dl', v3:'no', v2:'no' }, warm:true, loading:false, dl:null, pct:0, cancelling:false, load:'on_demand', idle:10, lat:560 },
     k:{ rows:defaultRows(), rec:null, conflict:null },
     ap:{ name:'jisuno-dark', appearance:'system', latency:false }, perf:false };
@@ -641,7 +646,7 @@ function popover(){
   var ideaRec = UI.ideas && p.recent.length ? '<div style="padding:0 6px 6px">' + ideaTag('I4', 'click a row to insert it again') + '</div>' : '';
   var recent = '<div' + pin('M6') + '><div class="p-gh">' + gl('Recent, kept in memory only') + (p.recent.length && !UI.ideas ? '<span class="j-cap">click to copy</span>' : '') + '</div>' + ideaRec + card(rec) + '</div>';
   var got = ['nem', 'v3', 'v2'].filter(function(id){ return m.status[id] !== 'no'; });
-  var swap = UI.ideas && got.length ? '<div class="j-card idea"><div class="ipop">' + ideaTag('I7') + got.map(function(id){ return '<button class="' + (m.sel === id ? 'sel' : '') + '"' + (m.sel === id ? '' : act('mCard', id + ':Use')) + '>' + esc(MODELS[id].short) + '</button>'; }).join('') + '</div></div>' : '';
+  var swap = UI.ideas && got.length ? '<div class="j-card idea"><div class="ipop">' + ideaTag('I7') + got.map(function(id){ return '<button class="' + (m.sel === id ? 'sel' : '') + '"' + (m.sel === id ? '' : act('mCard', id + ':Use')) + '>' + esc(MODELS[id].short) + '</button>'; }).join('') + (got.length < 2 ? '<span class="j-cap">Download a second model to switch here</span>' : '') + '</div></div>' : '';
   var foot = '<div class="p-ft"' + pin('M7') + '><button class="j-tap"' + act('popSettings') + '><span>Settings</span>' + kc(key('settings')) + '</button><button class="j-tap"' + act('popQuit') + '><span>Quit</span>' + (mac() ? kc(key('quit')) : '') + '</button></div>';
   return jx('<div class="j-pop"' + pin('M1') + '>' + needCard() + head + swap + keys + secure + perms + recent + foot + (p.toast ? '<div class="j-toast">' + esc(p.toast) + '</div>' : '') + '</div>');
 }
@@ -729,16 +734,15 @@ function hudStates(){ return [
     ['Hold to dictate', { k:'dict', level:.7 }],
     ['Live words', { k:'dict', level:.8, text:FOX, conf:.97, stable:20 }],
     ['Sure white, slightly unsure yellow, very unsure red', { k:'dict', level:.8, text:FOX, conf:.82, wc:[.97, .95, .42, .96, .63, .93, .97, .9, .95], stable:40 }],
-    
-    ['Long text scrolls', { k:'dict', level:.6, text:LONG }],
     ['Last 15 seconds', { k:'dict', level:.5, text:'still talking after almost two minutes', countdown:15000 }],
     ['Model loads while you speak', { k:'dict', level:.4, loading:.4 }],
-    ['Bluetooth microphone', { k:'dict', level:.6, text:'dictating over bluetooth', bt:true }], ['Saved microphone missing', { k:'dict', level:.6, miss:'Scarlett 2i2' }]]],
+    ['Bluetooth microphone', { k:'dict', level:.6, text:'dictating over bluetooth', bt:true }], ['Saved microphone missing', { k:'dict', level:.6, miss:'Scarlett 2i2' }],
+    ['Long text scrolls', { k:'dict', level:.6, text:LONG }]]],
   ['Result', [
     ['Processing', { k:'dec' }], ['Processing while the model loads', { k:'dec', finishing:true }], ['Inserted', { k:'ins', words:9 }], ['Inserted, with score and time', { k:'ins', words:9, conf:.98, lat:142 }], ['Cancelled', { k:'cancel' }], ['Model ready', { k:'ready' }]]],
-  ['Problems, each with its fix', [
-    ['Microphone off', ERR.mic()], ['Cannot type', ERR.type()], ['Model missing', ERR.model()], ['Model downloading', { k:'dl', pct:42 }],
-    ['No microphone', { k:'err', text:'No microphone found' }], ['Focus lost', { k:'err', text:'You switched apps. The text is in Recent' }], ['Password field open', ERR.secure('Terminal')], ['Settings file error', { k:'err', text:'keybindings.json line 12: unknown key "hald"' }]]]
+  ['Problems, with a fix button where Jisuno can help', (mac() ? [['Microphone off', ERR.mic()]] : []).concat([
+    ['Cannot type', ERR.type()], ['Model missing', ERR.model()], ['Model downloading', { k:'dl', pct:42 }],
+    ['No microphone', { k:'err', text:'No microphone found' }], ['Focus lost', { k:'err', text:'You switched apps. The text is in Recent' }], ['Password field open', ERR.secure('Terminal')], ['Settings file error', { k:'err', text:'keybindings.json line 12: unknown key "hald"' }]])]
 ]; }
 var ERR = {
   mic:function(){ return { k:'err', text:'The microphone is off for Jisuno', fix:mac() ? ['Turn on', UI.acc.mic === 'no' ? 'openSet' : 'askMic', 'mic'] : null }; },
@@ -1060,7 +1064,7 @@ function statusLine(){
   if (V.ph === 'proc') return '<b>Processing.</b>';
   if (UI.setup){ var c = curStep(); return stepDone('try') && !c ? '<b>Setup is done.</b> Press Done to go to the desk.' : c === 'try' ? '<b>Try it:</b> hold the pink button. A short tap plays a whole hold.' : '<b>Setup.</b> Nothing was asked at launch. Press the violet button in the open step.'; }
   if (needs().length) return '<b>Jisuno needs you.</b> Its panel opened once by itself and shows only what is missing.';
-  return '<b>Ready.</b> Hold the button and let go, or tap it to play a whole hold. Right-click the bar icon for the menu. Overlay: ' + { caret:'text cursor', notch:'top', cursor:'mouse', off:'off' }[UI.st.g.hud] + '. Model: ' + esc(mName()) + '.';
+  return '<b>Ready.</b> Hold the button and let go, or tap it to play a whole hold.' + (phone() ? '' : ' Right-click the bar icon for the menu.') + ' Overlay: ' + { caret:'text cursor', notch:'top', cursor:'mouse', off:'off' }[UI.st.g.hud] + '. Model: ' + esc(mName()) + '.';
 }
 function chip(k, v, on, t, p){ return '<button class="chip" data-set="' + k + '" data-v="' + v + '" aria-pressed="' + on + '"' + pin(p) + '>' + t + '</button>'; }
 function ctrlHtml(){
@@ -1072,7 +1076,7 @@ function ctrlHtml(){
   return '<div class="ctrl" id="ctrl"><div class="cstat">' + statusLine() + '</div>' + r1 + more + (!phone() || UI.more ? '<div class="crow">' + sc + '</div><div class="crow">' + sit + '</div>' : '') + '</div>';
 }
 function stageHtml(){
-  if (UI.view === 'hud') return '<div class="gal">' + hudStates().map(function(g){ return '<h4>' + g[0] + '</h4>' + g[1].map(function(x){ return '<div class="gi"><div class="n">' + esc(x[0]) + '</div>' + x.slice(1).map(function(s){ return '<div style="margin-top:6px">' + hud(s) + '</div>'; }).join('') + '</div>'; }).join(''); }).join('') + '</div>';
+  if (UI.view === 'hud') return '<div class="gal">' + hudStates().map(function(g){ return '<h4>' + g[0] + '</h4>' + g[1].map(function(x){ return '<div class="gi' + (x[0] === 'Long text scrolls' ? ' wide' : '') + '"><div class="n">' + esc(x[0]) + '</div>' + x.slice(1).map(function(s){ return '<div style="margin-top:6px">' + hud(s) + '</div>'; }).join('') + '</div>'; }).join(''); }).join('') + '</div>';
   if (phone()) return '<div class="dwrap" id="dwrap">' + deskPhone() + '</div>' + ctrlHtml();
   return '<div class="dwrap" id="dwrap"><div class="flabel"><b>' + (mac() ? 'macOS' : 'Omarchy') + '</b> · designed on jisuno v0.3.4' + (UI.ideas ? ', ideas in amber' : '') + '</div>' + deskDesktop() + '</div>' + ctrlHtml();
 }
@@ -1268,7 +1272,7 @@ document.addEventListener('input', function(e){ if (e.target.id === 'sq'){ UI.st
 function segClick(id, fn){ $(id).addEventListener('click', function(e){ var b = e.target.closest('button'); if (!b || UI.labels) return; fn(b.dataset.v); emit(); }); }
 segClick('pLayout', function(v){ UI.layout = v; }); segClick('pTheme', function(v){ UI.themePick = v; }); segClick('pView', function(v){ UI.view = v; $('stage').scrollTop = 0; });
 segClick('pPlat', function(v){ if (v === UI.plat) return; UI.plat = v; setScene(UI.scene); });
-$('pIdeas').addEventListener('click', function(){ if (UI.labels) return; UI.ideas = !UI.ideas; if (UI.ideas) mark('ideas'); emit(); });
+$('pIdeas').addEventListener('click', function(){ if (UI.labels) return; UI.ideas = !UI.ideas; if (UI.ideas) mark('ideas'); emit(); if (UI.ideas) toast('Ideas on. Amber tags show in the overlay and in the panel'); });
 $('pTry').addEventListener('click', function(){ if (UI.labels) return; UI.tryOpen = !UI.tryOpen; emit(); renderTry(); });
 $('pLabels').addEventListener('click', function(){ UI.labels = !UI.labels; document.body.classList.toggle('labels', UI.labels); this.setAttribute('aria-pressed', String(UI.labels)); popClose(); if (UI.labels) toast('Click a pink mark to see what it is and where it lives in the code'); });
 $('pNotes').addEventListener('click', function(){ UI.notes = !UI.notes; notesShow(); });
@@ -1317,7 +1321,7 @@ function applyHash(){
   if (f(/[#&]ideas\b/)) UI.ideas = true;
   m = hs.match(/scene=(first|daily|update|lost)/); setScene(m ? m[1] : 'first');
   if ((m = hs.match(/tab=(notes|menu|settings|setup)/))) UI.tab = m[1];
-  if ((m = hs.match(/pane=(\w+)/)) && PANE[m[1]]){ UI.st.pane = m[1]; UI.stOpen = true; UI.front = 'settings'; }
+  if ((m = hs.match(/pane=(\w+)/)) && PANE[m[1]]){ UI.st.pane = m[1]; UI.stOpen = true; UI.front = 'settings'; UI.pop.open = false; }
   if (f(/[#&]popover\b/)) UI.pop.open = true;
   if (f(/[#&]menu\b/)) UI.pop.menu = true;
   if ((m = hs.match(/sys=(mic|type|set)/))) UI.sys = { k:m[1], p:'type' };
@@ -1338,7 +1342,7 @@ function toStep(s){
 }
 function freezeHud(s){
   vclear();
-  if (s === 'fix'){ V = { ph:'result', res:ERR.mic() }; return; }
+  if (s === 'fix'){ V = { ph:'result', res:mac() ? ERR.mic() : ERR.type() }; return; }
   if (s === 'insert'){ insertText(PHRASES[0][0]); UI.pop.recent.unshift([PHRASES[0][0], null, PHRASES[0][1]]); V = { ph:'result', res:{ k:'ins', words:7, conf:.84 } }; return; }
   var p = UI.setup ? TRY_PHRASE : PHRASES[0]; V = { ph:'listen', n:p[0].split(' ').length, auto:false, loading:false, loadPct:0, text:p[0], low:p[1] };
 }
