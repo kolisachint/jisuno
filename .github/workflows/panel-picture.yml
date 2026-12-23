@@ -21,7 +21,7 @@ jobs:
       - run: |
           gh run download 51431070490 -n Jisuno-app-unsigned-arm64 -D dl
           ditto -x -k dl/Jisuno-0.0.0-arm64.zip new
-          bash .github/panel-picture.sh new/Jisuno.app "panel-shots/after-${{ matrix.os }}"
+          bash .github/panel-picture.sh new/Jisuno.app "panel-shots/clicks-${{ matrix.os }}"
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
