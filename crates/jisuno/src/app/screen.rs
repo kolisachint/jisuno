@@ -100,6 +100,14 @@ impl<S: Screen> ScreenWindow<S> {
             .is_ok()
     }
 
+    /// Take the system frame and shadow off a pop-up.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn strip_frame(&self, cx: &mut App) {
+        let _ = self.window.update(cx, |_, window, _| {
+            jisuno_ui::hud_window::strip_window_frame(window);
+        });
+    }
+
     /// The window has the keyboard.
     pub(crate) fn is_active(&self, cx: &mut App) -> bool {
         self.window
