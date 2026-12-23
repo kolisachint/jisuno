@@ -385,8 +385,8 @@ body.phone .gal .hud .row{flex-wrap:wrap;row-gap:4px;padding:6px 14px 6px 8px}
 body.phone .stage{padding:10px 8px 0}
 body.phone .dwrap{width:100%;max-width:560px}
 body.phone .ctrl{position:sticky;bottom:6px;z-index:40;box-shadow:0 -6px 22px rgba(0,0,0,.18);padding:8px 10px 10px;gap:6px;margin-bottom:6px}
-body.phone .crow.r1{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}
-body.phone .r1 .hb{justify-content:center;padding:7px 6px;font-size:13px}
+body.phone .crow.r1{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:6px;width:100%}
+body.phone .r1 .hb{justify-content:center;white-space:nowrap;padding:7px 6px;font-size:13px}
 body.phone .r1 .kc{height:21px;min-width:0;font-size:11px;padding:0 6px}
 body.phone .crow .lab{width:100%;text-align:center;margin:2px 0 0}
 .desk2.compact{width:100%;max-width:520px;padding:0 0 14px;overflow:visible}
@@ -438,8 +438,6 @@ body.phone .crow .lab{width:100%;text-align:center;margin:2px 0 0}
   .pbar .brand span,.loud .lg{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-body.phone .r1 .hb{white-space:nowrap;flex:1 1 auto;padding-left:8px;padding-right:8px}
-body.phone .r1 .hb.alt{flex:0 1 38%}
 </style>
 </head>
 <body>
