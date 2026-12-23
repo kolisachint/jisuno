@@ -7,14 +7,23 @@ permissions:
   contents: write
   actions: read
 jobs:
-  copy:
-    runs-on: ubuntu-latest
+  pictures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - run: |
-          gh run download 51434047465 -n shots-macos-26 -D panel-shots
+          gh run download 51431070490 -n Jisuno-app-unsigned-arm64 -D dl
+          ditto -x -k dl/Jisuno-0.0.0-arm64.zip new
+          bash .github/panel-picture.sh new/Jisuno.app "panel-shots/after-${{ matrix.os }}"
+      - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add panel-shots && git commit -m "chore: pictures of the panel" && git push
+          git add panel-shots && git commit -m "chore: pictures of the panel, ${{ matrix.os }}"
+          git push || { git pull --rebase && git push; }
