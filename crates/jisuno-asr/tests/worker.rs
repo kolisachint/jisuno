@@ -59,7 +59,7 @@ fn spawn_fake() -> AsrWorker {
 fn lifecycle_against_fake_worker() {
     let w = spawn_fake();
     assert!(w.is_alive());
-    w.ping(TIMEOUT).expect("ping");
+    w.status(TIMEOUT).expect("status");
 
     let status = w.status(TIMEOUT).expect("status");
     assert!(status.contains("\"state\":\"idle\""), "{status}");
@@ -99,7 +99,7 @@ fn lifecycle_against_fake_worker() {
     w.unload().expect("unload");
     assert!(t0.elapsed() < Duration::from_secs(5), "unload is prompt");
     assert!(!w.is_alive());
-    assert!(is_crashed(&w.ping(TIMEOUT).unwrap_err()));
+    assert!(is_crashed(&w.status(TIMEOUT).unwrap_err()));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn real_worker_rejects_unknown_model_and_stays_alive() {
     let err = w.load("nope", TIMEOUT).unwrap_err().to_string();
     assert!(err.contains("unknown model"), "{err}");
     assert!(w.is_alive());
-    w.ping(TIMEOUT).expect("still alive after failed load");
+    w.status(TIMEOUT).expect("still alive after failed load");
     w.unload().expect("unload");
 }
 
@@ -130,7 +130,7 @@ fn crash_mid_utterance_fails_pending_calls() {
     let err = w.finish(7, TIMEOUT).unwrap_err();
     assert!(is_crashed(&err), "want WorkerCrashed, got {err:#}");
     assert!(!w.is_alive());
-    assert!(is_crashed(&w.ping(TIMEOUT).unwrap_err()));
+    assert!(is_crashed(&w.status(TIMEOUT).unwrap_err()));
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn drop_kills_the_child() {
     let pid = {
         let w = spawn_fake();
         let pid = w.pid();
-        w.ping(TIMEOUT).expect("ping");
+        w.status(TIMEOUT).expect("status");
         pid
         // `w` drops here: no UNLOAD, the child must still die.
     };

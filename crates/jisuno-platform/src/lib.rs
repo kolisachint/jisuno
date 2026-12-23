@@ -12,7 +12,6 @@
 //! settings-pane URLs, hyprctl JSON parsing) are framework-free and
 //! unit-tested on all OSes.
 
-pub mod actions;
 pub mod caret;
 pub mod frontmost;
 pub mod hud_placement;
@@ -20,6 +19,7 @@ pub mod insert;
 pub mod keys;
 pub mod login_item;
 pub mod permissions;
+pub mod program;
 pub mod secure_input;
 pub mod status_item;
 
@@ -28,5 +28,9 @@ pub mod status_item;
 pub mod hyprctl;
 
 /// Linux status surface: `status.json` and the waybar signal.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub mod linux_status;
+
+/// Omarchy's dictation switch and bar plugin commands.
+#[cfg(target_os = "linux")]
+pub mod omarchy;

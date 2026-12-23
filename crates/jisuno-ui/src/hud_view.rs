@@ -1,9 +1,8 @@
 //! The HUD pill view (macOS and Linux): renders a [`HudState`] as the floating
 //! capsule of spec A (52 pt row, 44 pt chip, live text below a row).
 //!
-//! The pill is always dark, whatever the palette (§1.1). It does not animate
-//! on its own: the level bars redraw with the state, the spinner is a static
-//! arc, and there is nothing to disable for Reduce Motion. The view takes its
+//! The pill is always dark, whatever the palette (§1.1). The level bars redraw
+//! with the state; only the working ring turns by itself. The view takes its
 //! families from [`ui_font`] and [`mono_font`]: SF Pro / SF Mono on macOS,
 //! Inter / JetBrains Mono on Linux. [`load_system_fonts`] reads the macOS
 //! faces from `/System/Library/Fonts` at startup, since no font files ship
@@ -13,17 +12,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba,
+    canvas, div, font, hsla, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
     AnyWindowHandle, App, Bounds, BoxShadow, Context, DefiniteLength, Div, Font, FontWeight, Hsla,
-    Pixels, Rgba, ScrollHandle, Stateful, StyledText, TextRun, UnderlineStyle, Window,
-    WindowHandle,
+    Pixels, ScrollHandle, StyledText, TextRun, UnderlineStyle, Window, WindowHandle,
 };
 
 /// Load the macOS system faces at runtime: SF Pro (`SFNS.ttf`) and SF Mono
 /// (`SFNSMono.ttf`) from `/System/Library/Fonts`. No font files ship with
 /// the app (§1.2); the faces are read from the running system instead.
 ///
-/// The app shell calls this once before opening windows (the gallery does
+/// The app shell calls this once before opening windows (the snapshots do
 /// the same). Belt and braces next to the `font-kit` platform feature:
 /// without that feature gpui renders no text at all, and without loaded
 /// faces it depends on CoreText enumeration alone.
@@ -53,53 +51,35 @@ pub fn load_system_fonts(cx: &mut App) -> anyhow::Result<()> {
         .map_err(|error| anyhow::anyhow!("jisuno-ui: add_fonts: {error}"))
 }
 
+use crate::components::tinted as tint;
 use crate::hud_model::{
-    badge_text, confidence, confidence_band, detail_lines, format_elapsed, history_bar_heights,
-    is_row, orb, partial_text, render_model, shows_controls, toggle_intent, wave_alpha,
-    wave_height, wave_history, wave_level, word_spans, Band, HudAccent, HudIntent, HudModel,
-    HudOrb, HudState, KeyLabels, SpanStyle, WordSpan, LIVE_TAIL_CHARS, WAVE_BARS, WAVE_MIN_H,
+    badge_text, history_bar_heights, render_model, wave_alpha, wave_height, word_spans, HudAccent,
+    HudOrb, HudState, Listening, SpanStyle, WordSpan, LIVE_TAIL_CHARS, WAVE_BARS, WAVE_MIN_H,
 };
+use crate::icons::{icon, spinner, Icon};
+use crate::status_model::Fix;
 use crate::tokens::{
-    mono_font, ui_font, CAPTION, HUD_BADGE_H, HUD_BAR_H, HUD_CHIP_H, HUD_CHIP_ORB, HUD_CONTROL,
-    HUD_LOAD_BOTTOM, HUD_LOAD_INSET, HUD_MAX_W, HUD_ORB, HUD_PILL_MIN_W, HUD_PILL_PAD_L,
+    mono_font, ui_font, BODY, CAPTION, GRID, HUD_BADGE_H, HUD_BAR_H, HUD_CHIP_H, HUD_CHIP_ORB,
+    HUD_FIX_H, HUD_LOAD_BOTTOM, HUD_LOAD_INSET, HUD_MAX_W, HUD_ORB, HUD_PILL_MIN_W, HUD_PILL_PAD_L,
     HUD_PILL_PAD_R, HUD_PILL_TOP_GAP, HUD_ROW_H, HUD_SHADOW_ALPHA, HUD_TEXT_MAX_W, HUD_TEXT_RADIUS,
     HUD_TOKENS, HUD_TRANSCRIPT_MAX_H, HUD_WAVE_BAR_W, HUD_WAVE_GAP, HUD_WINDOW_H, HUD_WINDOW_W,
 };
-use crate::tokens::{BODY, GRID};
 
-/// Called when a HUD control is pressed. The app performs the intent.
-pub type IntentCallback = Rc<dyn Fn(HudIntent, &mut Window, &mut App)>;
+/// Called when the fix button on a problem is pressed. The app performs it.
+pub type FixCallback = Rc<dyn Fn(Fix, &mut Window, &mut App)>;
 
-/// Update the showing HUD window's state, if it is still open. Shared by the
-/// macOS panel and the Linux layer-shell surface (both host a [`HudView`]).
-pub fn update_hud_window(
-    handle: AnyWindowHandle,
-    state: HudState,
-    cx: &mut App,
-) -> anyhow::Result<()> {
-    let handle: WindowHandle<HudView> = handle
-        .downcast()
-        .ok_or_else(|| anyhow::anyhow!("HUD window changed type"))?;
-    handle.update(cx, |view, _, cx| {
-        view.set_state(state, cx);
-    })?;
-    Ok(())
-}
-
-/// Show `state` (and the current key labels) in the open HUD window, the
-/// one window the app keeps for a whole session: states change in place, so
-/// no second pill ever fades in over the first.
+/// Show `state` in the open HUD window, the one window the app keeps for a
+/// whole session: states change in place, so no second pill ever fades in
+/// over the first. Shared by the macOS panel and the Linux layer surface.
 pub fn present_in_hud_window(
     handle: AnyWindowHandle,
     state: HudState,
-    keys: KeyLabels,
     cx: &mut App,
 ) -> anyhow::Result<()> {
     let handle: WindowHandle<HudView> = handle
         .downcast()
         .ok_or_else(|| anyhow::anyhow!("HUD window changed type"))?;
     handle.update(cx, |view, _, cx| {
-        view.keys = keys;
         view.set_state(state, cx);
     })?;
     Ok(())
@@ -148,8 +128,7 @@ impl HudLayout {
 /// per session and replaces the state in place.
 pub struct HudView {
     state: HudState,
-    keys: KeyLabels,
-    on_intent: Option<IntentCallback>,
+    on_fix: Option<FixCallback>,
     /// The live transcript's scroll position.
     transcript: ScrollHandle,
     /// Keep the newest words in view. Off once the user scrolls back; on
@@ -165,14 +144,11 @@ pub struct HudView {
 }
 
 impl HudView {
-    /// `keys` are the labels the copy names; `on_intent` receives the
-    /// pause/resume and stop presses (none hides nothing, the buttons just do
-    /// nothing).
-    pub fn new(state: HudState, keys: KeyLabels, on_intent: Option<IntentCallback>) -> Self {
+    /// `on_fix` receives the presses of the fix button.
+    pub fn new(state: HudState, on_fix: Option<FixCallback>) -> Self {
         Self {
             state,
-            keys,
-            on_intent,
+            on_fix,
             transcript: ScrollHandle::new(),
             follow: true,
             pill_bounds: Rc::new(Cell::new(None)),
@@ -204,7 +180,7 @@ impl HudView {
     /// result, an error) ends the session's scroll position, so the next
     /// session starts at its newest words.
     pub fn set_state(&mut self, state: HudState, cx: &mut Context<Self>) {
-        if partial_text(&state).is_none() {
+        if state.listening().and_then(Listening::text).is_none() {
             self.follow = true;
             self.transcript = ScrollHandle::new();
         }
@@ -230,12 +206,6 @@ impl HudView {
         self.input_region = Some(bounds);
         Some(bounds)
     }
-
-    /// Replace the key labels (after the user rebinds a key).
-    pub fn set_keys(&mut self, keys: KeyLabels, cx: &mut Context<Self>) {
-        self.keys = keys;
-        cx.notify();
-    }
 }
 
 impl Render for HudView {
@@ -254,13 +224,7 @@ impl Render for HudView {
             text_w: self.layout.text_w,
         };
         let bounds_cell = self.pill_bounds.clone();
-        let island = hud_island_scrolling(
-            &self.state,
-            &self.keys,
-            self.on_intent.as_ref(),
-            Some(&scroll),
-        )
-        .child(
+        let island = hud_island(&self.state, self.on_fix.as_ref(), &scroll).child(
             canvas(
                 move |bounds, _, _| bounds_cell.set(Some(bounds)),
                 |_, _, _, _| {},
@@ -288,27 +252,19 @@ impl Render for HudView {
 const FOLLOW_SLACK: f32 = 6.0;
 
 /// The live transcript's scroll state, owned by the [`HudView`].
-pub struct TranscriptScroll {
+struct TranscriptScroll {
     handle: ScrollHandle,
     /// Width of the transcript column ([`HudLayout::text_w`]).
     text_w: f32,
-}
-
-/// A colour at `alpha`: `hex` is `0xRRGGBB`.
-fn tint(hex: u32, alpha: f32) -> Rgba {
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-    rgba((hex << 8) | a)
 }
 
 /// The accent colour of a model accent (the HUD tokens, always dark).
 fn accent_colour(accent: HudAccent) -> u32 {
     match accent {
         HudAccent::Dictate => HUD_TOKENS.dictate,
-        HudAccent::Command => HUD_TOKENS.command,
         HudAccent::Ok => HUD_TOKENS.ok,
         HudAccent::Error => HUD_TOKENS.err,
         HudAccent::Neutral => HUD_TOKENS.text,
-        HudAccent::Paused => HUD_TOKENS.paused,
         HudAccent::Processing => HUD_TOKENS.processing,
     }
 }
@@ -353,15 +309,6 @@ fn pill(radius: f32, glow: u32, max_w: f32) -> Div {
         ])
 }
 
-fn glyph(text: &str, size: f32, colour: u32) -> Div {
-    div()
-        .text_size(px(size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .font_family(ui_font())
-        .text_color(rgb(colour))
-        .child(text.to_string())
-}
-
 /// The mic glyph: a capsule, a U arc and a stem, white (spec A).
 fn mic_glyph() -> Div {
     div()
@@ -387,60 +334,27 @@ fn mic_glyph() -> Div {
         .child(div().w(px(2.0)).h(px(3.0)).bg(rgb(0xffffff)))
 }
 
-/// Two 3 x 12 bars, the pause glyph.
-fn pause_bars(colour: u32) -> Div {
-    let bar = || {
-        div()
-            .w(px(3.0))
-            .h(px(12.0))
-            .rounded(px(1.0))
-            .bg(rgb(colour))
-    };
-    div().flex().gap(px(3.0)).child(bar()).child(bar())
-}
-
-/// Border width of the ring orbs (`ring` and the arc share it).
+/// Border width of the ring orbs.
 const RING_BORDER: f32 = 2.0;
 
-/// The state orb (36 pt in a row, 28 pt in a chip). Gradient fills for the
-/// listening orbs; rings with one brighter 90 degree arc for processing and
-/// download; filled circles for the result; rings with a glyph for errors.
-fn orb_base(size: f32) -> Div {
-    div()
+/// The state orb (36 pt in a row, 28 pt in a chip): a violet disc with the
+/// microphone while recording, a ring with a turning arc while working, a
+/// green disc when done, and a red ring for a problem or a cancel.
+fn orb_view(kind: HudOrb, size: f32, accent: u32) -> Div {
+    let t = HUD_TOKENS;
+    let base = div()
         .relative()
         .size(px(size))
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .flex_none()
-}
-
-fn orb_view(kind: HudOrb, size: f32) -> Div {
-    let t = HUD_TOKENS;
-    let base = orb_base(size);
-    let ring = |colour: u32| {
-        orb_base(size)
-            .bg(rgb(t.chip))
+        .flex_none();
+    let glyph = (size * 0.58).round();
+    let ring = |base: Div, colour: u32| {
+        base.bg(rgb(t.chip))
             .border_2()
             .border_color(tint(colour, 0.45))
-    };
-    // The brighter arc: the top and right borders of the ring's own box, so
-    // its border lands on the ring's border line. Absolute children are placed
-    // inside the parent's border, so the offset is minus one border width.
-    let arc = |colour: u32| {
-        div()
-            .absolute()
-            .top(px(-RING_BORDER))
-            .left(px(-RING_BORDER))
-            .size(px(size))
-            .rounded_full()
-            .border_2()
-            .border_t_2()
-            .border_r_2()
-            .border_b_0()
-            .border_l_0()
-            .border_color(rgb(colour))
     };
     match kind {
         HudOrb::Mic => base
@@ -450,20 +364,18 @@ fn orb_view(kind: HudOrb, size: f32) -> Div {
                 linear_color_stop(rgb(t.dictate), 1.0),
             ))
             .child(mic_glyph()),
-        HudOrb::Command => base
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(rgb(t.command_deep), 0.0),
-                linear_color_stop(rgb(t.command), 1.0),
-            ))
-            .child(glyph("⌘", 15.0, 0xffffff)),
-        HudOrb::Paused => ring(t.paused).child(pause_bars(t.paused)),
-        HudOrb::Processing => ring(t.processing).child(arc(t.processing)),
-        HudOrb::Download => ring(t.dictate).child(arc(t.dictate)),
-        HudOrb::Done => base.bg(rgb(t.ok)).child(glyph("✓", size * 0.5, t.bg)),
-        HudOrb::Error => ring(t.err).child(glyph("!", size * 0.5, t.err)),
-        HudOrb::Cancel => ring(t.err).child(glyph("×", size * 0.5, t.err)),
-        HudOrb::Info => ring(t.soft).child(glyph("i", size * 0.5, t.soft)),
+        // The arc lies on the ring's border: absolute children are placed
+        // inside the parent's border, so it moves out by one border width.
+        HudOrb::Ring => ring(base, accent).child(
+            div()
+                .absolute()
+                .top(px(-RING_BORDER))
+                .left(px(-RING_BORDER))
+                .child(spinner(size, accent)),
+        ),
+        HudOrb::Done => base.bg(rgb(t.ok)).child(icon(Icon::Check, glyph, t.bg)),
+        HudOrb::Error => ring(base, t.err).child(icon(Icon::Alert, glyph, t.err)),
+        HudOrb::Cancel => ring(base, t.err).child(icon(Icon::Close, glyph, t.err)),
     }
 }
 
@@ -490,7 +402,7 @@ fn wave(bars: Vec<(f32, f32)>, colour: u32) -> Div {
 /// The meta line: MICRO soft, the countdown in text colour (spec A).
 fn meta(text: &str, countdown: bool) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(px(11.5))
         .font_family(ui_font())
         .text_color(rgb(if countdown {
             HUD_TOKENS.text
@@ -511,14 +423,8 @@ fn label(text: &str) -> Div {
         .child(text.to_string())
 }
 
-/// The confidence badge: a 22 pt pill, the band colour at 18 % with the
-/// band colour as mono semibold text (spec A).
+/// The score badge: a neutral 22 pt pill. The words carry the colour.
 fn badge(confidence: f32) -> Div {
-    let colour = match confidence_band(confidence) {
-        Band::High => HUD_TOKENS.ok,
-        Band::Medium => HUD_TOKENS.paused,
-        Band::Low => HUD_TOKENS.err,
-    };
     div()
         .h(px(HUD_BADGE_H))
         .px(px(8.0))
@@ -526,109 +432,75 @@ fn badge(confidence: f32) -> Div {
         .flex()
         .items_center()
         .flex_none()
-        .bg(tint(colour, 0.18))
-        .child(
-            div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .font_family(mono_font())
-                .text_color(rgb(colour))
-                .child(badge_text(confidence)),
-        )
-}
-
-/// A 28 pt chip-fill circle for a hands-free control. A press calls
-/// `on_intent` with `intent`, when there is a callback.
-fn control(
-    id: &'static str,
-    glyph_el: Div,
-    intent: HudIntent,
-    on_intent: Option<&IntentCallback>,
-) -> Stateful<Div> {
-    let el = div()
-        .id(id)
-        .size(px(HUD_CONTROL))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_none()
         .bg(rgb(HUD_TOKENS.chip))
-        .child(glyph_el);
-    match on_intent {
-        Some(callback) => {
-            let callback = Rc::clone(callback);
-            el.on_click(move |_, window, cx| callback(intent, window, cx))
-        }
-        None => el,
-    }
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_family(mono_font())
+        .text_color(rgb(HUD_TOKENS.text))
+        .child(badge_text(confidence))
 }
 
-/// Pause (or play, when paused) and stop: the hands-free buttons (spec A).
-fn controls(state: &HudState, on_intent: Option<&IntentCallback>) -> Div {
-    let paused = matches!(state, HudState::Paused { .. });
-    let toggle = if paused {
-        glyph("▶", 10.0, HUD_TOKENS.text)
-    } else {
-        pause_bars(HUD_TOKENS.text)
-    };
-    let stop = div()
-        .size(px(10.0))
-        .rounded(px(2.0))
-        .bg(rgb(HUD_TOKENS.err));
-    div()
+/// The one button of the overlay: it fixes the problem on the line.
+fn fix_button(label: &'static str, fix: Fix, on_fix: Option<&FixCallback>) -> Div {
+    let mut el = div()
+        .h(px(HUD_FIX_H))
+        .px(px(12.0))
+        .ml(px(4.0))
+        .rounded(px(HUD_FIX_H / 2.0))
         .flex()
         .items_center()
-        .gap(px(6.0))
         .flex_none()
-        .child(control(
-            "hud-toggle",
-            toggle,
-            toggle_intent(state),
-            on_intent,
-        ))
-        .child(control("hud-stop", stop, HudIntent::Stop, on_intent))
+        .bg(rgb(HUD_TOKENS.text))
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_family(ui_font())
+        .text_color(rgb(HUD_TOKENS.on_light))
+        .child(label);
+    if let Some(callback) = on_fix {
+        let callback = Rc::clone(callback);
+        el = el
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(0xffffff)))
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                callback(fix, window, cx)
+            });
+    }
+    el
 }
 
-/// The waveform bars for a listening or paused/decoding row: the level
-/// history when the state has one, else the current level with the fixed
-/// shape, else the flat dotted line.
-fn wave_bars(state: &HudState) -> Vec<(f32, f32)> {
-    if let Some(history) = wave_history(state) {
-        return history_bar_heights(history)
+/// The waveform bars, (height pt, alpha) left to right: the level history when
+/// there is one, else the current level with a fixed shape; a flat dotted
+/// line while the text is worked out.
+fn wave_bars(listening: Option<&Listening>) -> Vec<(f32, f32)> {
+    match listening {
+        None => vec![(WAVE_MIN_H, 0.4); WAVE_BARS],
+        Some(listening) if listening.level_history.is_empty() => (0..WAVE_BARS)
+            .map(|index| (wave_height(listening.level, index), wave_alpha(index)))
+            .collect(),
+        Some(listening) => history_bar_heights(&listening.level_history)
             .into_iter()
             .enumerate()
             .map(|(index, height)| (height, wave_alpha(index)))
-            .collect();
-    }
-    match wave_level(state) {
-        Some(level) => (0..WAVE_BARS)
-            .map(|index| (wave_height(level, index), wave_alpha(index)))
             .collect(),
-        None => flat_wave_bars(),
     }
 }
 
-/// The flat dotted line: every bar at the minimum height, 0.4 alpha.
-fn flat_wave_bars() -> Vec<(f32, f32)> {
-    (0..WAVE_BARS).map(|_| (WAVE_MIN_H, 0.4)).collect()
-}
-
-/// Live text (H4): confirmed words in hud.text, the provisional tail italic in
-/// hud.soft, low-confidence words with an err underline at 85 %, and the caret
-/// in the state colour. One styled run per span, so the text wraps as a
-/// paragraph (the caret ends the last run).
+/// Live text: sure words white, the tail that may still change soft and
+/// italic, slightly unsure words yellow, very unsure words red and underlined,
+/// and the caret in the state colour. One styled run per span, so the text
+/// wraps as a paragraph (the caret ends the last run).
 fn live_text(spans: &[WordSpan], caret: u32) -> Div {
     let mut text = String::new();
     let mut runs: Vec<TextRun> = Vec::new();
     for span in spans {
-        let run_font = font(ui_font());
+        let plain = font(ui_font());
         let (run_font, color, underline) = match span.style {
-            SpanStyle::Confirmed => (run_font, HUD_TOKENS.text, None),
-            SpanStyle::Provisional => (run_font.italic(), HUD_TOKENS.soft, None),
-            SpanStyle::LowConfidence => (
-                run_font,
-                HUD_TOKENS.err,
+            SpanStyle::Settled => (plain, rgb(HUD_TOKENS.text), None),
+            SpanStyle::Provisional => (plain.italic(), rgb(HUD_TOKENS.soft), None),
+            SpanStyle::Unsure => (plain, rgb(HUD_TOKENS.unsure), None),
+            SpanStyle::VeryUnsure => (
+                plain,
+                tint(HUD_TOKENS.err, 0.85),
                 Some(UnderlineStyle {
                     thickness: px(2.0),
                     color: Some(Hsla::from(rgb(HUD_TOKENS.err))),
@@ -636,12 +508,8 @@ fn live_text(spans: &[WordSpan], caret: u32) -> Div {
                 }),
             ),
         };
-        let color = match span.style {
-            SpanStyle::LowConfidence => Hsla::from(tint(color, 0.85)),
-            _ => Hsla::from(rgb(color)),
-        };
         text.push_str(&span.text);
-        runs.push(run(span.text.len(), run_font, color, underline));
+        runs.push(run(span.text.len(), run_font, Hsla::from(color), underline));
     }
     text.push('▍');
     runs.push(run(
@@ -686,65 +554,22 @@ fn load_bar(progress: f32, colour: u32) -> Div {
         )
 }
 
-/// The paused time (`0:42`), mono soft, next to the label.
-fn elapsed(ms: u64) -> Div {
-    div()
-        .text_size(px(11.0))
-        .font_family(mono_font())
-        .text_color(rgb(HUD_TOKENS.soft))
-        .whitespace_nowrap()
-        .child(format_elapsed(ms))
-}
-
-/// Render one state as the HUD pill. Layout (spec A): orb, waveform (listening
-/// and decoding), label, meta, confidence badge, hands-free controls; a live
-/// text area under the row for partials, notes and the confirm body. `keys`
-/// feeds the key hints; `on_intent` receives the control presses.
-pub fn hud_island(state: &HudState, keys: &KeyLabels, on_intent: Option<&IntentCallback>) -> Div {
-    hud_island_scrolling(state, keys, on_intent, None)
-}
-
-/// [`hud_island`] with the live transcript tracked by `scroll` (the
-/// [`HudView`] keeps it across states so the newest words stay in view).
-/// Without one the transcript still scrolls, from the top.
-pub fn hud_island_scrolling(
-    state: &HudState,
-    keys: &KeyLabels,
-    on_intent: Option<&IntentCallback>,
-    scroll: Option<&TranscriptScroll>,
-) -> Div {
-    let model: HudModel = render_model(state, keys);
-    let row_form = is_row(state);
-    let row_h = if row_form { HUD_ROW_H } else { HUD_CHIP_H };
-    let orb_size = if row_form { HUD_ORB } else { HUD_CHIP_ORB };
-    let accent = accent_colour(model.accent);
-    let kind = orb(state);
-
-    // The text area under the row: live partial, notes, or the confirm body.
-    let partial = partial_text(state);
-    let details = detail_lines(state);
-    let (body, notes): (Vec<String>, Vec<String>) = match state {
-        HudState::ListeningDictate { .. } => (Vec::new(), details.into_iter().skip(1).collect()),
-        HudState::Confirm { .. } => (details, Vec::new()),
-        _ => (Vec::new(), Vec::new()),
+/// Render one state as the pill: orb, waveform, label, meta, score, fix
+/// button; under the row the live text and the notes. `scroll` keeps the
+/// newest words in view across states.
+fn hud_island(state: &HudState, on_fix: Option<&FixCallback>, scroll: &TranscriptScroll) -> Div {
+    let model = render_model(state);
+    let listening = state.listening();
+    let (row_h, orb_size) = if state.is_row() {
+        (HUD_ROW_H, HUD_ORB)
+    } else {
+        (HUD_CHIP_H, HUD_CHIP_ORB)
     };
-    let has_text = partial.is_some() || !body.is_empty() || !notes.is_empty();
+    let accent = accent_colour(model.accent);
+    let text = listening.and_then(Listening::text);
+    let notes = listening.map(Listening::notes).unwrap_or_default();
+    let has_text = text.is_some() || !notes.is_empty();
 
-    let glow = glow_colour(model.accent);
-    // The transcript column's width: the view's layout, or the default for
-    // a still render (snapshots, tests).
-    let text_w = scroll.map_or(HUD_TEXT_MAX_W, |scroll| scroll.text_w);
-    let mut pill_el = pill(
-        if has_text {
-            HUD_TEXT_RADIUS
-        } else {
-            row_h / 2.0
-        },
-        glow,
-        text_w + (HUD_MAX_W - HUD_TEXT_MAX_W),
-    );
-
-    // The row: orb, waveform, label, elapsed, meta, badge, controls.
     let mut row = div()
         .min_h(px(row_h))
         .flex()
@@ -752,68 +577,55 @@ pub fn hud_island_scrolling(
         .gap(px(10.0))
         .pl(px(HUD_PILL_PAD_L))
         .pr(px(HUD_PILL_PAD_R))
-        .child(orb_view(kind, orb_size));
-    match state {
-        HudState::ListeningDictate { .. } | HudState::ListeningCommand { .. } => {
-            row = row.child(wave(wave_bars(state), accent));
-        }
-        HudState::Decoding { .. } | HudState::Paused { .. } => {
-            row = row.child(wave(flat_wave_bars(), accent));
-        }
-        _ => {}
+        .child(orb_view(model.orb, orb_size, accent));
+    if state.is_row() {
+        row = row.child(wave(wave_bars(listening), accent));
     }
-    row = row.child(label(&model.primary_text));
-    if let HudState::Paused { elapsed_ms, .. } = state {
-        row = row.child(elapsed(*elapsed_ms));
+    row = row.child(label(&model.title));
+    if let Some(copy) = &model.meta {
+        let countdown = listening.is_some_and(|l| l.countdown_ms.is_some());
+        row = row.child(meta(copy, countdown));
     }
-    // Loading (H3) shows its own copy in the meta slot; the bar carries progress.
-    let meta_text = if model.progress.is_some() && matches!(kind, HudOrb::Mic | HudOrb::Command) {
-        Some("loading model while you speak".to_string())
-    } else {
-        model.secondary_text.clone()
-    };
-    if let Some(text) = meta_text {
-        let countdown = text.ends_with("left");
-        row = row.child(meta(&text, countdown));
-    }
-    if let Some(c) = confidence(state) {
+    if let Some(c) = state.confidence() {
         row = row.child(badge(c));
     }
-    if row_form && shows_controls(state) {
-        row = row.child(controls(state, on_intent));
+    if let Some((copy, fix)) = model.fix {
+        row = row.child(fix_button(copy, fix, on_fix));
     }
-    pill_el = pill_el.child(row);
+
+    let radius = if has_text {
+        HUD_TEXT_RADIUS
+    } else {
+        row_h / 2.0
+    };
+    let mut pill_el = pill(
+        radius,
+        glow_colour(model.accent),
+        scroll.text_w + (HUD_MAX_W - HUD_TEXT_MAX_W),
+    )
+    .child(row);
 
     if has_text {
         let mut area = div()
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .max_w(px(text_w))
+            .max_w(px(scroll.text_w))
             .px(px(18.0))
             .pb(px(GRID * 3.0));
-        if let Some(text) = partial {
+        if let (Some(text), Some(listening)) = (text, listening) {
             let spans = word_spans(
                 text,
-                word_confidence(state),
-                stable_len(state),
+                &listening.word_confidence,
+                listening.stable_len,
                 LIVE_TAIL_CHARS,
             );
             // While words arrive the pill holds its full width, so it does
             // not grow word by word; the transcript scrolls once it fills
             // the area.
             area = area
-                .w(px(text_w))
+                .w(px(scroll.text_w))
                 .child(transcript(live_text(&spans, accent), scroll));
-        }
-        for line in body {
-            area = area.child(
-                div()
-                    .text_size(px(BODY.size))
-                    .font_family(ui_font())
-                    .text_color(rgb(HUD_TOKENS.text))
-                    .child(line),
-            );
         }
         for note in notes {
             area = area.child(
@@ -826,9 +638,11 @@ pub fn hud_island_scrolling(
         }
         pill_el = pill_el.child(area);
     }
-
     if let Some(progress) = model.progress {
-        pill_el = pill_el.child(load_bar(progress, accent));
+        // The bar keeps clear of the text above it.
+        pill_el = pill_el
+            .pb(px(HUD_LOAD_BOTTOM + 1.0))
+            .child(load_bar(progress, accent));
     }
     pill_el
 }
@@ -836,29 +650,27 @@ pub fn hud_island_scrolling(
 /// The scrolling transcript: wraps to the area's width (no sideways
 /// scrolling), grows to [`HUD_TRANSCRIPT_MAX_H`], then scrolls vertically
 /// with a thin thumb on the right showing where the view is.
-fn transcript(text: Div, scroll: Option<&TranscriptScroll>) -> Div {
-    let mut scroller = div()
+fn transcript(text: Div, scroll: &TranscriptScroll) -> Div {
+    let scroller = div()
         .id("hud-transcript")
         .w_full()
         .max_h(px(HUD_TRANSCRIPT_MAX_H))
         .overflow_y_scroll()
+        .track_scroll(&scroll.handle)
         .pr(px(10.0))
         .child(text);
     let mut wrap = div().relative().w_full();
-    if let Some(scroll) = scroll {
-        scroller = scroller.track_scroll(&scroll.handle);
-        if let Some((top, height)) = scroll_thumb(&scroll.handle) {
-            wrap = wrap.child(
-                div()
-                    .absolute()
-                    .right(px(0.0))
-                    .top(px(top))
-                    .w(px(SCROLL_THUMB_W))
-                    .h(px(height))
-                    .rounded_full()
-                    .bg(tint(HUD_TOKENS.soft, 0.55)),
-            );
-        }
+    if let Some((top, height)) = scroll_thumb(&scroll.handle) {
+        wrap = wrap.child(
+            div()
+                .absolute()
+                .right(px(0.0))
+                .top(px(top))
+                .w(px(SCROLL_THUMB_W))
+                .h(px(height))
+                .rounded_full()
+                .bg(tint(HUD_TOKENS.soft, 0.55)),
+        );
     }
     wrap.child(scroller)
 }
@@ -879,7 +691,7 @@ fn scroll_thumb(handle: &ScrollHandle) -> Option<(f32, f32)> {
 /// Thumb geometry for a `viewport` px tall view over `viewport + max` px of
 /// content, scrolled `scrolled` px down: (top, height), or `None` when
 /// nothing scrolls.
-pub fn thumb_geometry(viewport: f32, max: f32, scrolled: f32) -> Option<(f32, f32)> {
+fn thumb_geometry(viewport: f32, max: f32, scrolled: f32) -> Option<(f32, f32)> {
     if viewport <= 0.0 || max <= 0.5 {
         return None;
     }
@@ -889,26 +701,6 @@ pub fn thumb_geometry(viewport: f32, max: f32, scrolled: f32) -> Option<(f32, f3
         .min(viewport);
     let fraction = (scrolled / max).clamp(0.0, 1.0);
     Some((fraction * (viewport - height), height))
-}
-
-fn word_confidence(state: &HudState) -> &[f32] {
-    match state {
-        HudState::ListeningDictate {
-            word_confidence, ..
-        }
-        | HudState::ListeningCommand {
-            word_confidence, ..
-        } => word_confidence,
-        _ => &[],
-    }
-}
-
-fn stable_len(state: &HudState) -> Option<usize> {
-    match state {
-        HudState::ListeningDictate { stable_len, .. }
-        | HudState::ListeningCommand { stable_len, .. } => *stable_len,
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -931,10 +723,9 @@ mod tests {
     #[test]
     fn the_input_region_follows_the_painted_pill_once_per_change() {
         let state = HudState::Decoding {
-            mode: crate::hud_model::Mode::Dictate,
             finishing_load: false,
         };
-        let mut view = HudView::new(state, KeyLabels::default(), None);
+        let mut view = HudView::new(state, None);
         // Not painted yet: the surface keeps its default region.
         assert_eq!(view.take_input_region_change(), None);
         let pill = Bounds::new(point(px(40.0), px(8.0)), gpui::size(px(240.0), px(52.0)));

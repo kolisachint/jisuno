@@ -1,6 +1,6 @@
 [package]
 name = "jisuno-asr"
-description = "Parakeet ONNX transcription, model registry and downloads for Jisuno"
+description = "Speech recognition (Parakeet and Nemotron, ONNX), model registry and downloads for Jisuno"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

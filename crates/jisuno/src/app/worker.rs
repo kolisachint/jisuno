@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use jisuno_asr::setup::ModelRef;
+pub(crate) use jisuno_asr::transcribe::Hypothesis;
 use jisuno_asr::worker::{is_crashed, is_timed_out, AsrWorker};
 use jisuno_audio::audio;
 
@@ -22,7 +23,7 @@ const PARTIAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `STATUS` may take (answers from a snapshot).
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// State owned by [`worker_main`]: the helper child (if any), the load
+/// State owned by the worker thread: the helper child (if any), the load
 /// generation it installed, and the utterances begun since.
 struct HelperEngine {
     worker: Option<AsrWorker>,
@@ -85,17 +86,14 @@ pub(crate) enum FromWorker {
     },
     Partial {
         stream: u64,
-        text: String,
-        confidence: Option<f32>,
-        word_confidence: Vec<f32>,
+        hypothesis: Hypothesis,
     },
     PartialFailed {
         stream: u64,
     },
     Transcript {
         id: u64,
-        text: String,
-        confidence: Option<f32>,
+        hypothesis: Hypothesis,
         decode_ms: u64,
         child_rss_mb: u64,
     },
@@ -113,7 +111,15 @@ pub(crate) enum FromWorker {
     },
 }
 
-pub(crate) fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWorker>) {
+/// Start the worker thread.
+pub(crate) fn spawn() -> (mpsc::Sender<ToWorker>, mpsc::Receiver<FromWorker>) {
+    let (to_worker, worker_rx) = mpsc::channel();
+    let (worker_tx, from_worker) = mpsc::channel();
+    std::thread::spawn(move || worker_main(worker_rx, worker_tx));
+    (to_worker, from_worker)
+}
+
+fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWorker>) {
     let mut engine = HelperEngine {
         worker: None,
         ready_gen: None,
@@ -174,13 +180,8 @@ pub(crate) fn worker_main(rx: mpsc::Receiver<ToWorker>, tx: mpsc::Sender<FromWor
                 }
                 if let Some(worker) = engine.worker.as_ref() {
                     match worker.partial(stream, PARTIAL_TIMEOUT) {
-                        Ok(hyp) => {
-                            let _ = tx.send(FromWorker::Partial {
-                                stream,
-                                text: hyp.text,
-                                confidence: hyp.confidence,
-                                word_confidence: hyp.word_confidence,
-                            });
+                        Ok(hypothesis) => {
+                            let _ = tx.send(FromWorker::Partial { stream, hypothesis });
                         }
                         // No partial in 30 s: the helper is wedged. Drop it so
                         // the hold ends now and the next one starts fresh.
@@ -244,7 +245,7 @@ fn do_load(engine: &mut HelperEngine, tx: &mpsc::Sender<FromWorker>, gen: u64, n
     engine.begun.clear();
     engine.counts.clear();
     engine.ready_gen = None;
-    let exe = match std::env::current_exe() {
+    let exe = match jisuno_platform::program::path() {
         Ok(exe) => exe,
         Err(e) => {
             send(FromWorker::LoadFailed {
@@ -306,10 +307,9 @@ fn do_finish(
         // Key-up budget: 10 s plus the streamed clip length.
         let timeout = Duration::from_secs(10 + samples.div_ceil(16_000) as u64);
         match worker.finish(stream, timeout) {
-            Ok(hyp) => send(FromWorker::Transcript {
+            Ok(hypothesis) => send(FromWorker::Transcript {
                 id: reply,
-                text: hyp.text,
-                confidence: hyp.confidence,
+                hypothesis,
                 decode_ms: started.elapsed().as_millis() as u64,
                 child_rss_mb: child_rss(worker),
             }),
@@ -348,10 +348,9 @@ fn do_finish(
     };
     let timeout = Duration::from_secs(10 + pcm.len().div_ceil(16_000) as u64);
     match worker.transcribe(&pcm, timeout) {
-        Ok(hyp) => send(FromWorker::Transcript {
+        Ok(hypothesis) => send(FromWorker::Transcript {
             id: reply,
-            text: hyp.text,
-            confidence: hyp.confidence,
+            hypothesis,
             decode_ms: started.elapsed().as_millis() as u64,
             child_rss_mb: child_rss(worker),
         }),

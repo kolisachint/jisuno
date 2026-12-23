@@ -1,6 +1,6 @@
 [package]
 name = "jisuno"
-description = "Local, offline voice-to-text for the terminal — Parakeet (ONNX)"
+description = "Local, offline dictation for macOS and Omarchy: hold a key, speak, let go"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

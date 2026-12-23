@@ -23,8 +23,8 @@
 //!
 //! Mouse input: the window ignores the mouse except while the pointer is over
 //! the pill ([`sync_hud_mouse`], called from the app tick), so the margins
-//! never take clicks meant for the app underneath, while the hands-free
-//! buttons and the transcript's scrolling work.
+//! never take clicks meant for the app underneath, while the fix button and
+//! the transcript's scrolling work.
 
 use gpui::{
     point, prelude::*, px, size, AnyWindowHandle, App, Bounds, Point, Window, WindowBounds,
@@ -33,26 +33,18 @@ use gpui::{
 use objc2_app_kit::NSView;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::hud_model::{HudState, KeyLabels};
-use crate::hud_view::{HudLayout, HudView, IntentCallback};
-use crate::tokens::{HUD_WINDOW_H, HUD_WINDOW_W};
-
-/// Default HUD window size in points ([`HudLayout::window_size`] of the
-/// default layout): the pill's max width plus room for the glow, and the row
-/// plus the transcript. The pill draws at the top (or bottom, above the
-/// caret), centred; transparent margins show the desktop through.
-pub const HUD_WINDOW_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
+use crate::hud_model::HudState;
+use crate::hud_view::{FixCallback, HudLayout, HudView};
 
 /// Open the HUD window at `origin` (GPUI global points, e.g. from
-/// `jisuno_platform::hud_placement::hud_origin`) showing `state`. `keys`
-/// feeds the key hints; `on_intent` receives the pause/resume and stop presses.
+/// `jisuno_platform::hud_placement::hud_origin`) showing `state`.
+/// `on_fix` receives the presses of the fix button.
 pub fn open_hud_window(
     cx: &mut App,
     state: HudState,
     origin: (f64, f64),
     layout: HudLayout,
-    keys: KeyLabels,
-    on_intent: Option<IntentCallback>,
+    on_fix: Option<FixCallback>,
 ) -> anyhow::Result<WindowHandle<HudView>> {
     let (w, h) = layout.window_size();
     let bounds = Bounds {
@@ -79,7 +71,7 @@ pub fn open_hud_window(
         |window, cx| {
             strip_window_frame(window);
             set_click_through(window);
-            cx.new(|_| HudView::new(state, keys, on_intent).with_layout(layout))
+            cx.new(|_| HudView::new(state, on_fix).with_layout(layout))
         },
     )
 }

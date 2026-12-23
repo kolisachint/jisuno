@@ -1,6 +1,6 @@
 [package]
 name = "jisuno-platform"
-description = "macOS glue for Jisuno: event tap, text insertion, app identity, permissions"
+description = "macOS and Hyprland glue for Jisuno: hold key, text insertion, permissions, bar icon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

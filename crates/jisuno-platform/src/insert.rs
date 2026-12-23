@@ -26,7 +26,7 @@ pub enum InsertMode {
 
 /// The target app quit (or its window closed) before key-up, or there was no
 /// target app at all (`pid` is `None`): nothing was inserted anywhere; the
-/// host keeps the text in Recent and shows "Focus lost: text in Recent".
+/// host keeps the text in Recent.
 /// Match with `anyhow::Error::downcast_ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FocusLost {

@@ -1,10 +1,9 @@
 //! Offscreen snapshots: renders every view state to a PNG, with no display.
 //!
-//! The HUD states (the `hud_gallery` samples) sit on a mid-grey two-colour
-//! gradient so the island edges show. Settings panes, the popover and the
-//! Welcome window render on their Quiet ground in both palettes, the same
-//! fixtures `windows_gallery` uses. The HUD island is always dark (§1.1), so
-//! it has one image, not one per palette.
+//! The overlay states sit on a mid-grey two-colour gradient so the pill's edges
+//! show; it is always dark, so it has one image each, not one per palette. The
+//! panel, Setup and every Settings pane render in both palettes, for macOS and
+//! for Omarchy.
 //!
 //! Needs the `snapshots` feature (GPUI's headless test platform) and, on
 //! Linux, a Vulkan ICD for the software renderer (lavapipe):
@@ -13,11 +12,10 @@
 //! cargo run -p jisuno-ui --example snapshots --features snapshots -- target/snapshots
 //! ```
 //!
-//! The directory is argv[1] (default `target/snapshots`). Filenames:
-//! `hud-NN-<state>.png`, `popover-<sample>-<palette>.png`,
-//! `settings-<pane>-<palette>.png`, `welcome-<sample>-<palette>.png`.
+//! The first argument is the directory (default `target/snapshots`); a second
+//! one draws only the images whose name contains it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,60 +24,36 @@ use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, px, rgb, size, AnyWindowHandle, App,
     Context, Div, Entity, HeadlessAppContext, Render, Window,
 };
-use jisuno_logic::keybindings::{self, Platform};
-use jisuno_ui::hud_model::{all_samples, KeyLabels};
+use jisuno_ui::hud_model::{all_samples, LONG_SAMPLE_NAME};
 use jisuno_ui::hud_view::{load_system_fonts, HudLayout, HudView};
-use jisuno_ui::popover_model::PopoverModel;
-use jisuno_ui::popover_view::{popover_view, PopoverEmit};
-use jisuno_ui::settings_model::{ModelId, Pane, SettingsModel};
-use jisuno_ui::settings_view::{settings_view, SettingsEmit};
+use jisuno_ui::popover_model::{PopoverModel, RecentItem};
+use jisuno_ui::popover_view::popover_view;
+use jisuno_ui::settings_model::{Pane, SettingsModel};
+use jisuno_ui::settings_view::settings_view;
+use jisuno_ui::setup_model::{SetupModel, SetupStep};
+use jisuno_ui::setup_view::setup_view;
+use jisuno_ui::status_model::{ModelPresence, Need, System};
 use jisuno_ui::tokens::{
-    Theme, HUD_WINDOW_H, HUD_WINDOW_W, POPOVER_W, REM_PX, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W,
-    WELCOME_W,
+    Theme, POPOVER_W, REM_PX, SETTINGS_WINDOW_H, SETTINGS_WINDOW_W, SETUP_H, SETUP_W,
 };
-use jisuno_ui::welcome_model::WelcomeModel;
-use jisuno_ui::welcome_view::{welcome_view, WelcomeEmit};
 
-/// The HUD window size, as `hud_window::HUD_WINDOW_SIZE` (that module is
-/// macOS-only, so the tokens are used directly).
-const HUD_SIZE: (f32, f32) = (HUD_WINDOW_W, HUD_WINDOW_H);
-const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 600.0);
+const POPOVER_SIZE: (f32, f32) = (POPOVER_W + 40.0, 560.0);
 const SETTINGS_SIZE: (f32, f32) = (SETTINGS_WINDOW_W, SETTINGS_WINDOW_H);
 
-/// A render root that calls a draw closure each frame.
-struct Scene(Box<dyn Fn() -> Div>);
-
-impl Scene {
-    fn new(draw: impl Fn() -> Div + 'static) -> Self {
-        Self(Box::new(draw))
-    }
+/// A render root that calls a draw closure each frame, at a rem size.
+struct Scene {
+    draw: Box<dyn Fn() -> Div>,
+    zoom: f32,
 }
 
 impl Render for Scene {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        (self.0)()
-    }
-}
-
-/// The Settings view as the app hosts it: the window's rem size follows the
-/// model's zoom, so every Settings length scales.
-struct SettingsScene {
-    model: SettingsModel,
-    theme: Theme,
-}
-
-impl Render for SettingsScene {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        window.set_rem_size(px(REM_PX * self.model.zoom));
-        let emit: SettingsEmit = Rc::new(|_, _, _| {});
-        ground(
-            self.theme.palette.ground,
-            settings_view(&self.model, &self.theme, emit),
-        )
+        window.set_rem_size(px(REM_PX * self.zoom));
+        (self.draw)()
     }
 }
 
-/// Mid-grey desktop stand-in behind a HUD island.
+/// Mid-grey desktop stand-in behind the overlay.
 fn desktop(child: impl IntoElement) -> Div {
     div()
         .size_full()
@@ -94,84 +68,78 @@ fn desktop(child: impl IntoElement) -> Div {
         .child(child)
 }
 
-/// A window ground in the palette colour, the view centred on it.
-fn ground(color: u32, child: Div) -> Div {
-    div()
-        .size_full()
-        .bg(rgb(color))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(child)
-}
-
-fn palettes() -> [(&'static str, Theme); 2] {
-    [
-        ("light", Theme::quiet_light()),
-        ("dark", Theme::quiet_dark()),
-    ]
-}
-
 /// Lowercase, runs of non-alphanumerics become one `-`.
 fn slug(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_lowercase()
+}
+
+struct Studio {
+    cx: HeadlessAppContext,
+    dir: PathBuf,
+    only: String,
+}
+
+impl Studio {
+    /// Open a headless window, render it, save the PNG, close it.
+    fn snap<V: Render + 'static>(
+        &mut self,
+        name: &str,
+        (w, h): (f32, f32),
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> Result<()> {
+        if !name.contains(&self.only) {
+            return Ok(());
         }
+        let window = self.cx.open_window(size(px(w), px(h)), build)?;
+        self.cx.run_until_parked();
+        let any: AnyWindowHandle = window.into();
+        // A second frame: views that read their last layout (the overlay's
+        // scroll thumb) draw from it.
+        self.cx
+            .update_window(any, |_, window, _| window.refresh())?;
+        self.cx.run_until_parked();
+        let image = self.cx.capture_screenshot(any)?;
+        let path = self.dir.join(format!("{name}.png"));
+        image.save(&path)?;
+        println!("wrote {}", path.display());
+        self.cx
+            .update_window(any, |_, window, _| window.remove_window())?;
+        self.cx.run_until_parked();
+        Ok(())
     }
-    out.trim_end_matches('-').to_string()
-}
 
-/// `hud_model::all_samples` labels carry an `H1`-style prefix; drop it.
-fn hud_slug(label: &str) -> String {
-    let rest = match label.split_once(' ') {
-        Some((tag, rest))
-            if tag.starts_with('H') && tag[1..].chars().all(|c| c.is_ascii_digit()) =>
-        {
-            rest
+    /// One image per palette.
+    fn both(
+        &mut self,
+        name: &str,
+        size: (f32, f32),
+        zoom: f32,
+        draw: impl Fn(&Theme) -> Div + Clone + 'static,
+    ) -> Result<()> {
+        for (palette, theme) in [
+            ("light", Theme::quiet_light()),
+            ("dark", Theme::quiet_dark()),
+        ] {
+            let draw = draw.clone();
+            self.snap(&format!("{name}-{palette}"), size, move |_, cx| {
+                cx.new(|_| Scene {
+                    draw: Box::new(move || draw(&theme)),
+                    zoom,
+                })
+            })?;
         }
-        _ => label,
-    };
-    slug(rest)
-}
-
-/// Open a headless window of `size`, render it, save the PNG, close it.
-fn snap<V: Render + 'static>(
-    cx: &mut HeadlessAppContext,
-    path: &Path,
-    (w, h): (f32, f32),
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
-) -> Result<()> {
-    let window = cx.open_window(size(px(w), px(h)), build)?;
-    cx.run_until_parked();
-    let any: AnyWindowHandle = window.into();
-    // A second frame: views that read their last layout (the HUD
-    // transcript's scroll thumb) draw from it.
-    cx.update_window(any, |_, window, _| window.refresh())?;
-    cx.run_until_parked();
-    let image = cx.capture_screenshot(any)?;
-    image.save(path)?;
-    println!(
-        "wrote {} ({}x{})",
-        path.display(),
-        image.width(),
-        image.height()
-    );
-    cx.update_window(any, |_, window, _| window.remove_window())?;
-    cx.run_until_parked();
-    Ok(())
+        Ok(())
+    }
 }
 
 fn main() -> Result<()> {
-    let dir = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target/snapshots"));
+    let mut args = std::env::args().skip(1);
+    let dir = PathBuf::from(args.next().unwrap_or_else(|| "target/snapshots".into()));
     std::fs::create_dir_all(&dir)?;
-
     let text = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(text, Arc::new(()), || {
         gpui_platform::current_headless_renderer()
@@ -179,142 +147,139 @@ fn main() -> Result<()> {
     if let Err(error) = cx.update(load_system_fonts) {
         eprintln!("snapshots: {error:#}");
     }
+    let mut studio = Studio {
+        cx,
+        dir,
+        only: args.next().unwrap_or_default(),
+    };
 
-    let keys = KeyLabels::from_bindings(&keybindings::defaults(), Platform::current());
+    // The overlay, plus the wide caret layout above and below the line.
+    let hud = |studio: &mut Studio, name: String, state, layout: HudLayout| {
+        studio.snap(&name, layout.window_size(), move |_, cx| {
+            let hud = cx.new(|_| HudView::new(state, None).with_layout(layout));
+            cx.new(|_| Scene {
+                draw: Box::new(move || desktop(hud.clone())),
+                zoom: 1.0,
+            })
+        })
+    };
     for (index, (label, state)) in all_samples().into_iter().enumerate() {
-        let path = dir.join(format!("hud-{:02}-{}.png", index + 1, hud_slug(label)));
-        let keys = keys.clone();
-        snap(&mut cx, &path, HUD_SIZE, move |_, cx| {
-            let hud = cx.new(|_| HudView::new(state, keys, None));
-            cx.new(|_| Scene::new(move || desktop(hud.clone())))
-        })?;
+        let name = format!("hud-{:02}-{}", index + 1, slug(label));
+        if label == LONG_SAMPLE_NAME {
+            for (place, anchor_bottom) in [("below", false), ("above", true)] {
+                let layout = HudLayout {
+                    text_w: 756.0,
+                    anchor_bottom,
+                };
+                hud(
+                    &mut studio,
+                    format!("{name}-{place}-wide"),
+                    state.clone(),
+                    layout,
+                )?;
+            }
+        }
+        hud(&mut studio, name, state, HudLayout::default())?;
     }
 
-    // The caret HUD on a 1512 pt display: a wider transcript column, and the
-    // pill at the bottom of the window when it sits above the caret's line.
-    // The two-frame render lets the transcript scroll to its newest words.
-    let long = all_samples().into_iter().nth(37);
-    if let Some((_, state)) = long {
-        for (name, anchor_bottom) in [("below", false), ("above", true)] {
-            let layout = HudLayout {
-                text_w: 756.0,
-                anchor_bottom,
-            };
-            let path = dir.join(format!("hud-caret-{name}-wide.png"));
-            let (keys, state) = (keys.clone(), state.clone());
-            snap(&mut cx, &path, layout.window_size(), move |_, cx| {
-                let hud = cx.new(|_| HudView::new(state, keys, None).with_layout(layout));
-                cx.new(|_| Scene::new(move || desktop(hud.clone())))
-            })?;
+    for (platform, system) in [("mac", System::MacOs), ("omarchy", System::Omarchy)] {
+        let mut busy = PopoverModel::sample(system);
+        busy.access_open = true;
+        busy.toast = Some("Copied".into());
+        busy.status.key_paused_by = Some("Terminal".into());
+        busy.status.model = ModelPresence::Downloading { percent: 42 };
+        let mut update = PopoverModel::sample(system);
+        update.status.needs = vec![Need::Accessibility];
+        update.status.updated_to = Some("0.4.0".into());
+        let mut panels = vec![
+            ("ready", PopoverModel::sample(system)),
+            ("needs-you", PopoverModel::sample_needs_you(system)),
+            ("busy", busy),
+        ];
+        if system == System::MacOs {
+            panels.push(("update", update));
+        }
+        for (name, model) in panels {
+            studio.both(
+                &format!("panel-{platform}-{name}"),
+                POPOVER_SIZE,
+                1.0,
+                move |theme| {
+                    div()
+                        .size_full()
+                        .bg(rgb(theme.palette.ground))
+                        .p(px(20.0))
+                        .child(popover_view(&model, theme, Rc::new(|_, _, _| {})))
+                },
+            )?;
+        }
+
+        let first = SetupModel::sample(system);
+        let mut steps = vec![("1-first", first.clone())];
+        for (name, step) in [
+            ("2-microphone", SetupStep::Microphone),
+            ("3-accessibility", SetupStep::Accessibility),
+            ("4-connect", SetupStep::Connect),
+            ("5-try", SetupStep::TryIt),
+        ] {
+            if first.steps().contains(&step) {
+                let mut model = first.clone();
+                model.status.model = ModelPresence::Downloading { percent: 42 };
+                model.focus = Some(step);
+                model.files_open = true;
+                if step == SetupStep::TryIt {
+                    model.status.model = ModelPresence::Cold;
+                    model.status.needs.clear();
+                }
+                steps.push((name, model));
+            }
+        }
+        let mut done = first;
+        done.status.model = ModelPresence::Warm;
+        done.status.needs.clear();
+        done.tried = Some(RecentItem {
+            text: "the quick brown fox jumps over the lazy dog".into(),
+            word_confidence: vec![0.97, 0.95, 0.42, 0.96, 0.63, 0.93, 0.97, 0.9, 0.95],
+            not_inserted: false,
+        });
+        steps.push(("6-done", done));
+        for (name, model) in steps {
+            studio.both(
+                &format!("setup-{platform}-{name}"),
+                (SETUP_W, SETUP_H),
+                1.0,
+                move |theme| setup_view(&model, theme, Rc::new(|_, _, _| {})),
+            )?;
+        }
+
+        for pane in Pane::ALL {
+            for (state, mut model) in [
+                ("", SettingsModel::sample(system)),
+                ("-problems", SettingsModel::sample_with_problems(system)),
+            ] {
+                model.pane = pane;
+                let name = format!("settings-{platform}-{}{state}", slug(pane.title(system)));
+                studio.both(&name, SETTINGS_SIZE, 1.0, move |theme| {
+                    settings_view(&model, theme, Rc::new(|_, _, _| {}))
+                })?;
+            }
         }
     }
 
-    let popovers = [
-        ("default", PopoverModel::sample()),
-        ("attention", PopoverModel::sample_attention()),
-    ];
-    for (name, model) in popovers {
-        for (palette, theme) in palettes() {
-            let model = model.clone();
-            let path = dir.join(format!("popover-{name}-{palette}.png"));
-            snap(&mut cx, &path, POPOVER_SIZE, move |_, cx| {
-                cx.new(|_| {
-                    Scene::new(move || {
-                        let emit: PopoverEmit = Rc::new(|_, _, _| {});
-                        ground(theme.palette.ground, popover_view(&model, &theme, emit))
-                    })
-                })
-            })?;
-        }
-    }
-
-    for pane in Pane::all() {
-        for (palette, theme) in palettes() {
-            let mut model = SettingsModel::sample();
-            model.pane = pane;
-            let path = dir.join(format!("settings-{}-{palette}.png", slug(pane.title())));
-            snap(&mut cx, &path, SETTINGS_SIZE, move |_, cx| {
-                cx.new(|_| {
-                    Scene::new(move || {
-                        let emit: SettingsEmit = Rc::new(|_, _, _| {});
-                        ground(theme.palette.ground, settings_view(&model, &theme, emit))
-                    })
-                })
-            })?;
-        }
-    }
-
-    // Linux Keybindings: read-only table with the Hyprland config write.
-    for (palette, theme) in palettes() {
-        let mut model = SettingsModel::sample_linux();
-        model.pane = Pane::Keybindings;
-        let path = dir.join(format!("settings-keybindings-linux-{palette}.png"));
-        snap(&mut cx, &path, SETTINGS_SIZE, move |_, cx| {
-            cx.new(|_| {
-                Scene::new(move || {
-                    let emit: SettingsEmit = Rc::new(|_, _, _| {});
-                    ground(theme.palette.ground, settings_view(&model, &theme, emit))
-                })
-            })
-        })?;
-    }
-
-    // Model pane with the streaming model selected: the latency card shows.
-    for (palette, theme) in palettes() {
-        let mut model = SettingsModel::sample_with_model(ModelId::NemotronStreamingInt8);
-        model.pane = Pane::Model;
-        let path = dir.join(format!("settings-model-streaming-{palette}.png"));
-        snap(&mut cx, &path, SETTINGS_SIZE, move |_, cx| {
-            cx.new(|_| {
-                Scene::new(move || {
-                    let emit: SettingsEmit = Rc::new(|_, _, _| {});
-                    ground(theme.palette.ground, settings_view(&model, &theme, emit))
-                })
-            })
-        })?;
-    }
-
-    // Settings resized and zoomed: the view fills a larger window, and the
-    // zoom scales every length (the sidebar stepper shows the percentage).
-    let zooms = [
-        ("large", (1180.0, 760.0), 1.0),
+    // Searched, zoomed and resized: the view fills its window.
+    let mut model = SettingsModel::sample(System::MacOs);
+    model.query = "clip".into();
+    model.searching = true;
+    for (name, size, zoom) in [
+        ("search", SETTINGS_SIZE, 1.0),
         ("zoom-130", (1180.0, 760.0), 1.3),
         ("zoom-80", SETTINGS_SIZE, 0.8),
-    ];
-    for (name, size, zoom) in zooms {
-        for (palette, theme) in palettes() {
-            let mut model = SettingsModel::sample();
-            model.zoom = zoom;
-            let path = dir.join(format!("settings-general-{name}-{palette}.png"));
-            snap(&mut cx, &path, size, move |_, cx| {
-                cx.new(|_| SettingsScene { model, theme })
-            })?;
-        }
-    }
-
-    let welcomes = [
-        ("first-run", WelcomeModel::sample()),
-        ("downloading", WelcomeModel::sample_downloading()),
-        ("linux-first-run", WelcomeModel::sample_linux()),
-        (
-            "linux-downloading",
-            WelcomeModel::sample_linux_downloading(),
-        ),
-    ];
-    for (name, model) in welcomes {
-        for (palette, theme) in palettes() {
-            let size = (WELCOME_W, model.window_height());
-            let model = model.clone();
-            let path = dir.join(format!("welcome-{name}-{palette}.png"));
-            snap(&mut cx, &path, size, move |_, cx| {
-                cx.new(|_| {
-                    Scene::new(move || {
-                        let emit: WelcomeEmit = Rc::new(|_, _, _| {});
-                        ground(theme.palette.ground, welcome_view(&model, &theme, emit))
-                    })
-                })
-            })?;
-        }
+    ] {
+        let mut model = model.clone();
+        model.zoom = zoom;
+        studio.both(&format!("settings-{name}"), size, zoom, move |theme| {
+            settings_view(&model, theme, Rc::new(|_, _, _| {}))
+        })?;
     }
     Ok(())
 }

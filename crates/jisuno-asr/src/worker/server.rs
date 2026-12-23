@@ -382,9 +382,6 @@ fn run_loop(input: &mut impl Read, output: &mut impl Write, fake: bool) -> anyho
                 let json = server.status_json();
                 write_frame(output, REP_STATUS, json.as_bytes())?;
             }
-            REQ_PING => {
-                write_frame(output, REP_PONG, &[])?;
-            }
             other => {
                 write_frame(
                     output,
@@ -443,14 +440,13 @@ mod tests {
                 req(REQ_PARTIAL, encode_id(1).to_vec()),
                 req(REQ_FINISH, encode_id(1).to_vec()),
                 req(REQ_TRANSCRIBE, encode_samples(&pcm)),
-                req(REQ_PING, vec![]),
                 req(REQ_UNLOAD, vec![]),
             ],
             true,
         );
-        // 7 replies: STATUS, LOADED, PARTIAL, FINAL, FINAL, PONG, PONG.
+        // 6 replies: STATUS, LOADED, PARTIAL, FINAL, FINAL, PONG.
         // No reply to BEGIN / PUSH.
-        assert_eq!(replies.len(), 7);
+        assert_eq!(replies.len(), 6);
         assert_eq!(replies[0].0, REP_STATUS);
         let status = String::from_utf8(replies[0].1.clone()).unwrap();
         assert!(status.contains("\"state\":\"idle\""), "{status}");
@@ -470,8 +466,7 @@ mod tests {
             decode_hypothesis(&replies[4].1).unwrap(),
             (0, text_only("samples=320".into()))
         );
-        assert_eq!(replies[5].0, REP_PONG);
-        assert_eq!(replies[6].0, REP_PONG); // UNLOAD ack
+        assert_eq!(replies[5].0, REP_PONG); // UNLOAD ack
     }
 
     #[test]

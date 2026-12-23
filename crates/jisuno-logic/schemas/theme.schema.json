@@ -28,23 +28,11 @@
       "pattern": "^#[0-9a-f]{6}$",
       "default": "#8b5cf6"
     },
-    "accent_command": {
-      "type": "string",
-      "description": "Command accent fill, as #rrggbb (lowercase). Text variants are derived from it for legibility.",
-      "pattern": "^#[0-9a-f]{6}$",
-      "default": "#06b6d4"
-    },
     "hud": {
       "type": "object",
       "description": "HUD look. Its position is set in settings.json (hud).",
       "additionalProperties": false,
       "properties": {
-        "style": {
-          "type": "string",
-          "description": "HUD style. island is the only value in v1.",
-          "enum": ["island"],
-          "default": "island"
-        },
         "show_latency": {
           "type": "boolean",
           "description": "Show the time in ms after the Inserted line.",

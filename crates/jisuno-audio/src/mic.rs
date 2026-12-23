@@ -39,7 +39,7 @@ pub enum InputChoice<'a> {
     /// A connected device with exactly this name.
     Named(&'a str),
     /// A name that is not connected: the caller falls back to the system
-    /// input and notes it (`app-ui.md` H17).
+    /// input and notes it (`app-ui.md` §3.3).
     Missing,
 }
 

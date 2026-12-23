@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn missing_file_stays_quiet_until_created() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let path = tmp.path().join("voice-control-config.json");
+        let path = tmp.path().join("theme.json");
         let mut watch = FileWatch::new(path.clone());
         assert!(!watch.changed());
         std::fs::write(&path, "{}").expect("create");

@@ -1,5 +1,5 @@
-//! Frontmost-app identity: who had focus at key-down, so inserts and
-//! per-app `when` clauses target the right app (`jisuno.md` §10 round 4.6).
+//! Frontmost-app identity: who had focus at key-down, so the text goes into
+//! the right app (`jisuno.md` §10 round 4.6).
 
 /// The app in front. `bundle_id` is `None` for processes without one
 /// (e.g. some menu-bar extras); the pid is always present.
@@ -8,37 +8,6 @@ pub struct AppInfo {
     pub bundle_id: Option<String>,
     pub name: String,
     pub pid: i32,
-}
-
-/// Names of running apps (`localizedName`), for the `{window}` slot: the
-/// workspace window ids from the config plus these names form the value
-/// list (`voice-control.md` §5). Empty when it cannot be determined.
-///
-/// NOTE: call from the main thread; AppKit may misbehave otherwise.
-pub fn running_app_names() -> Vec<String> {
-    #[cfg(target_os = "linux")]
-    {
-        linux::running_app_names()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::NSWorkspace;
-
-        let workspace = NSWorkspace::sharedWorkspace();
-        workspace
-            .runningApplications()
-            .iter()
-            .filter_map(|app| {
-                app.localizedName()
-                    .map(|name| name.to_string())
-                    .filter(|name| !name.is_empty())
-            })
-            .collect()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        Vec::new()
-    }
 }
 
 /// The currently frontmost app, or `None` when it cannot be determined
@@ -96,18 +65,5 @@ mod linux {
             name: client.class,
             pid: client.pid,
         })
-    }
-
-    pub(super) fn running_app_names() -> Vec<String> {
-        let Ok(clients) = hyprctl::clients() else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = Vec::new();
-        for client in clients {
-            if !names.contains(&client.class) {
-                names.push(client.class);
-            }
-        }
-        names
     }
 }

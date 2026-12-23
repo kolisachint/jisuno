@@ -1,16 +1,16 @@
-//! Global key tap: hold keys, global chords, Esc/Return capture.
+//! Global key tap: hold keys, global chords, Esc capture.
 //!
 //! The tap feeds [`jisuno_logic::hold::HoldMachine`]: hold keys and chords in,
 //! capture decisions out. Design rules are `docs/design/keybindings.md` §4-§5:
-//! a hold counts only if no other key is pressed during it, the first hold
-//! key wins, Esc is captured only in `listening`/`confirming`, Return only in
-//! `confirming`.
+//! a hold counts only if no other key is pressed during it, and Esc is
+//! captured only while listening.
 //!
 //! macOS details:
 //!
 //! * Active (not listen-only) tap at [`CGEventTapLocation::HID`][hid] with head
-//!   insert, so Esc/Return/global chords can be swallowed by returning NULL.
-//!   Hold-key modifiers are never swallowed.
+//!   insert, so Esc and global chords can be swallowed by returning NULL.
+//!   Hold-key modifiers are never swallowed. An active tap needs the
+//!   Accessibility permission and nothing else.
 //! * Right modifiers are told apart from left ones via the device-dependent
 //!   flag bits; left and right ⌘ share a keycode, so keycodes alone lie.
 //! * The tap runs on its own thread with its own CFRunLoop; events travel to
@@ -28,7 +28,7 @@
 
 use std::sync::mpsc;
 
-use jisuno_logic::keybindings::{HoldSide, Key, Modifier};
+use jisuno_logic::keybindings::{HoldSide, Key};
 
 /// Device-dependent flag bits telling right modifiers from left ones.
 /// Left and right ⌘ (and ⌥/⇧/⌃) share keycodes; these bits do not lie.
@@ -92,14 +92,6 @@ impl From<RightKey> for HoldSide {
             RightKey::RightCmd => Self::RightCmd,
         }
     }
-}
-
-/// Right modifiers currently held, decoded from raw `CGEventFlags` bits.
-pub fn right_keys_in(flags: u64) -> Vec<RightKey> {
-    RightKey::all()
-        .into_iter()
-        .filter(|key| flags & key.device_bit() != 0)
-        .collect()
 }
 
 /// Hold transitions between two `CGEventFlags` snapshots: `(key, down)` for
@@ -279,30 +271,6 @@ pub fn keycode_for_name(name: &str) -> Option<u16> {
     })
 }
 
-/// Translate a key-down into a keybindings [`Key`]: modifiers in canonical
-/// `ctrl+option+shift+cmd` order plus the unshifted key name. `None` when the
-/// keycode has no entry in the US table.
-pub fn translate_chord(shift: bool, ctrl: bool, alt: bool, cmd: bool, keycode: u16) -> Option<Key> {
-    let name = keycode_name(keycode)?;
-    let mut modifiers = Vec::with_capacity(4);
-    if ctrl {
-        modifiers.push(Modifier::Ctrl);
-    }
-    if alt {
-        modifiers.push(Modifier::Opt);
-    }
-    if shift {
-        modifiers.push(Modifier::Shift);
-    }
-    if cmd {
-        modifiers.push(Modifier::Cmd);
-    }
-    Some(Key::Chord {
-        modifiers,
-        key: name.to_string(),
-    })
-}
-
 /// Event delivered to the host on the channel from [`KeyTap::start`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyEvent {
@@ -316,8 +284,6 @@ pub enum KeyEvent {
     Chord(Key),
     /// Esc was pressed (swallowed iff the host captures it).
     Escape,
-    /// Return was pressed (swallowed iff the host captures it).
-    Return,
     /// The tap was disabled and re-enabled; keys may have been missed.
     TapReenabled,
 }
@@ -326,18 +292,17 @@ pub enum KeyEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Captured {
     Escape,
-    Return,
     Chord(Key),
 }
 
 /// Decides whether [`Captured`] input is swallowed (return NULL from the tap)
 /// or passed through to the app. Called on the tap thread: keep it fast and
 /// side-effect free. Hold-key modifiers are never swallowed. The usual body
-/// consults the hold state machine (`captures()`).
+/// consults the hold state machine (`captures_escape()`).
 pub type ShouldCapture = std::sync::Arc<dyn Fn(Captured) -> bool + Send + Sync>;
 
 /// Tap configuration: which right modifiers are hold keys, which chords are
-/// global. Esc/Return need no entry: they are always reported and the
+/// global. Esc needs no entry: it is always reported and the
 /// [`ShouldCapture`] callback decides.
 #[derive(Debug, Clone, Default)]
 pub struct TapConfig {
@@ -357,7 +322,7 @@ pub struct KeyTap {
 
 impl KeyTap {
     /// Start the tap on its own CFRunLoop thread. Fails (without prompting)
-    /// when Input Monitoring / Accessibility is not granted.
+    /// when Accessibility is not granted.
     pub fn start(
         config: TapConfig,
         should_capture: ShouldCapture,
@@ -399,6 +364,8 @@ mod macos {
         CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
         CallbackResult, EventField,
     };
+
+    use jisuno_logic::keybindings::Modifier;
 
     use super::*;
 
@@ -531,18 +498,12 @@ mod macos {
     }
 
     fn on_key_down(shared: &Shared, flags: u64, keycode: u16, repeat: bool) -> CallbackResult {
-        // Esc and Return are always reported; swallowed only when captured.
+        // Esc is always reported; swallowed only when captured.
         if keycode == 0x35 {
             if !repeat {
                 emit(shared, KeyEvent::Escape);
             }
             return capture(shared, Captured::Escape);
-        }
-        if keycode == 0x24 {
-            if !repeat {
-                emit(shared, KeyEvent::Return);
-            }
-            return capture(shared, Captured::Return);
         }
         let mask = chord_mask(flags);
         let found = shared
@@ -655,7 +616,7 @@ mod macos {
                 Ok(tap) => tap,
                 Err(()) => {
                     let _ = init_tx.send(Err(anyhow::anyhow!(
-                        "CGEventTapCreate failed: grant Input Monitoring (and Accessibility) to this process, then retry"
+                        "CGEventTapCreate failed: Accessibility is off for this process"
                     )));
                     return;
                 }
@@ -731,33 +692,8 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use jisuno_logic::keybindings::Platform;
 
     use super::*;
-    use jisuno_logic::keybindings::defaults;
-
-    #[test]
-    fn right_device_bits_decode() {
-        assert_eq!(right_keys_in(0), vec![]);
-        assert_eq!(
-            right_keys_in(NX_DEVICERALTKEYMASK),
-            vec![RightKey::RightOption]
-        );
-        assert_eq!(
-            right_keys_in(NX_DEVICERCMDKEYMASK),
-            vec![RightKey::RightCmd]
-        );
-        assert_eq!(
-            right_keys_in(NX_DEVICERSHIFTKEYMASK),
-            vec![RightKey::RightShift]
-        );
-        assert_eq!(
-            right_keys_in(NX_DEVICERCTLKEYMASK),
-            vec![RightKey::RightCtrl]
-        );
-        // Left-side bits must not decode as right keys.
-        assert_eq!(right_keys_in(0x20 | 0x08 | 0x02 | 0x01), vec![]);
-    }
 
     #[test]
     fn right_transitions_press_and_release() {
@@ -785,55 +721,6 @@ mod tests {
                 (RightKey::RightCmd, true),
             ]
         );
-    }
-
-    #[test]
-    fn chord_translation_matches_keybindings_spellings() {
-        // translate_chord output must equal what keybindings.json parses to,
-        // so tap matches and config lookups agree.
-        let cases = [
-            ((false, true, true, false, 0x0D), "ctrl+option+w"),
-            ((false, true, true, false, 0x31), "ctrl+option+space"),
-            ((false, true, true, false, 0x2B), "ctrl+option+,"),
-            ((false, false, false, false, 0x35), "escape"),
-            ((false, false, false, false, 0x24), "return"),
-            ((true, true, true, true, 0x65), "ctrl+option+shift+cmd+f9"),
-        ];
-        for ((shift, ctrl, alt, cmd, code), file) in cases {
-            let got = translate_chord(shift, ctrl, alt, cmd, code)
-                .unwrap_or_else(|| panic!("no translation for {file}"));
-            let want = defaults()
-                .bindings
-                .iter()
-                .find(|b| b.key.file() == file)
-                .map(|b| b.key.clone())
-                .unwrap_or_else(|| parse_single(file));
-            assert_eq!(got, want, "translation of {file}");
-        }
-    }
-
-    fn parse_single(file: &str) -> Key {
-        let text =
-            format!("{{\"bindings\": [{{\"key\": \"{file}\", \"command\": \"model.warm\"}}]}}");
-        jisuno_logic::keybindings::parse(&text)
-            .expect("test key must parse")
-            .bindings
-            .pop()
-            .expect("one binding")
-            .key
-    }
-
-    #[test]
-    fn chord_translation_modifiers_canonical_and_unknown() {
-        // Modifier order is canonical whatever the press order.
-        let key = translate_chord(true, true, true, true, 0x00).expect("a maps");
-        assert_eq!(key.file(), "ctrl+option+shift+cmd+a");
-        assert_eq!(key.display_on(Platform::MacOs), "⌃⌥⇧⌘A");
-        // No modifiers: bare typing key.
-        let bare = translate_chord(false, false, false, false, 0x00).expect("a maps");
-        assert_eq!(bare.file(), "a");
-        // Unknown keycode: no translation.
-        assert_eq!(translate_chord(false, false, false, false, 0xFF), None);
     }
 
     #[test]

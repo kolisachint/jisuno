@@ -4,7 +4,7 @@
 # Starts sway with a headless output, a foot terminal running `cat > $OUT`,
 # then `jisuno app` with a WAV fixture standing in for the microphone (dev
 # build). Drives it through the control socket (`jisuno ctl`), takes grim
-# screenshots of the HUD, and checks that the dictated text reaches the
+# screenshots of the overlay, and checks that the dictated text reaches the
 # terminal. Exits non-zero on the first failed check.
 #
 # Requirements: sway, foot, wtype, grim, python3, cargo. A model directory
@@ -14,10 +14,10 @@
 # Usage:
 #   JISUNO_MODELS_DIR=... JISUNO_E2E_WAV=... ci/e2e-linux.sh
 #
-# JISUNO_E2E_MODEL selects the model in settings.json (default: the settings
-# default, Parakeet v3). Set it to nemotron-speech-streaming-en-0.6b-int8 to
+# JISUNO_E2E_MODEL selects the model in settings.json (default: Parakeet v3).
+# Set it to nemotron-speech-streaming-en-0.6b-int8 to
 # run the streaming model: the run then also requires a live PARTIAL in the
-# listening HUD screenshot and the `latency 560 ms` line from `model status`.
+# listening overlay screenshot and the `latency 560 ms` line from `model status`.
 # Use a separate JISUNO_E2E_OUT per run.
 #
 # Outputs (JISUNO_E2E_OUT, default $TMPDIR/jisuno-e2e): screenshots under
@@ -46,26 +46,30 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/shots"
 RUN="$(mktemp -d "$TMP_ROOT/jisuno-e2e-run.XXXXXX")"
 
-# Fresh runtime dir, home and config: no Welcome window (settings.json exists,
-# so the first-run path is skipped) and no touching the real user config.
+# Built before HOME changes, so cargo keeps its own folders.
+echo "e2e: building jisuno (app,dev)"
+(cd "$ROOT" && cargo build --features app,dev -p jisuno)
+BIN="${CARGO_TARGET_DIR:-$ROOT/target}/debug/jisuno"
+[ -x "$BIN" ] || die "no binary at $BIN"
+
+# Fresh runtime dir, home and config: no Setup window (settings.json exists,
+# so the first run is skipped) and no touching the real user config.
 export XDG_RUNTIME_DIR="$RUN/xdg"
 mkdir -m 700 -p "$XDG_RUNTIME_DIR"
 export HOME="$RUN/home"
 mkdir -p "$HOME/.config/jisuno"
-case "${JISUNO_E2E_MODEL:-}" in
-"")
-    echo '{}' >"$HOME/.config/jisuno/settings.json"
-    ;;
+MODEL="${JISUNO_E2E_MODEL:-parakeet-tdt-0.6b-v3-int8}"
+case "$MODEL" in
 parakeet-tdt-0.6b-v3-int8 | parakeet-tdt-0.6b-v2-int8 | nemotron-speech-streaming-en-0.6b-int8)
-    printf '{"model": "%s"}\n' "$JISUNO_E2E_MODEL" >"$HOME/.config/jisuno/settings.json"
+    printf '{"model": "%s"}\n' "$MODEL" >"$HOME/.config/jisuno/settings.json"
     ;;
 *)
-    echo "e2e: unknown JISUNO_E2E_MODEL '$JISUNO_E2E_MODEL'" >&2
+    echo "e2e: unknown JISUNO_E2E_MODEL '$MODEL'" >&2
     exit 1
     ;;
 esac
 STREAMING=0
-[ "${JISUNO_E2E_MODEL:-}" = nemotron-speech-streaming-en-0.6b-int8 ] && STREAMING=1
+[ "$MODEL" = nemotron-speech-streaming-en-0.6b-int8 ] && STREAMING=1
 export OUT="$OUT_DIR/typed.txt"
 unset DISPLAY
 
@@ -104,14 +108,6 @@ APP_LOG="$HOME/.local/state/jisuno/jisuno.log"
 log_has() {
     [ -f "$APP_LOG" ] && grep -q -- "$1" "$APP_LOG"
 }
-count_in_log() {
-    grep -c -- "$1" "$APP_LOG" 2>/dev/null || true
-}
-
-echo "e2e: building jisuno (app,dev)"
-(cd "$ROOT" && cargo build --features app,dev -p jisuno)
-BIN="${CARGO_TARGET_DIR:-$ROOT/target}/debug/jisuno"
-[ -x "$BIN" ] || die "no binary at $BIN"
 
 # --- sway: headless output, foot running `cat > $OUT`, focused ---
 cat >"$RUN/sway.conf" <<EOF
@@ -181,24 +177,19 @@ wait_for "the dictated text ('$EXPECT') in the terminal" 20 \
     sh -c "grep -q -- '$EXPECT' '$OUT'"
 echo "e2e: typed text contains '$EXPECT'"
 
-# --- hands-free: toggle on, pause, screenshot paused, resume, toggle off ---
-echo "e2e: hands-free with pause"
-inserts_before="$(count_in_log 'inserted ')"
-"$BIN" ctl toggle
-wait_for "the hands-free session" 10 log_has "hud: hands-free"
-sleep 1.5
-"$BIN" ctl pause
-wait_for "the paused HUD" 10 log_has "hud: hands-free paused"
-sleep 0.8
-shot 03-paused
-"$BIN" ctl pause
-wait_for "the resume" 10 log_has "hud: hands-free resumed"
+# --- cancel: Esc runs `ctl cancel`; nothing may be typed ---
+echo "e2e: cancel"
+typed_before="$(cat "$OUT")"
+"$BIN" ctl dictate-start
+sleep 2
+"$BIN" ctl cancel
+sleep 0.3
+shot 03-cancelled
+"$BIN" ctl dictate-stop
+sleep 3
+wtype -k Return
 sleep 0.5
-"$BIN" ctl toggle
-wait_for "the hands-free insert" 40 \
-    sh -c "[ \"\$(grep -c -- 'inserted ' '$APP_LOG')\" -gt '$inserts_before' ]"
-sleep 0.5
-shot 04-after-handsfree
+[ "$(tr -d '\n' <"$OUT")" = "$(printf '%s' "$typed_before" | tr -d '\n')" ] || die "a cancelled dictation was typed"
 
 kill -0 "$APP_PID" 2>/dev/null || die "jisuno app exited during the run"
 "$BIN" ctl status >/dev/null || die "control socket stopped answering"

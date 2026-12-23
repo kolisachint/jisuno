@@ -22,20 +22,16 @@ const DEVICE_TAIL_MS: u64 = 50;
 /// One cue. Frequencies are the v2/v3 prototype values (`app-ui.md` §3.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    StartDictate,
-    StartCommand,
-    StopDictate,
-    StopCommand,
+    Start,
+    Stop,
     Cancel,
 }
 
 impl Tone {
     pub fn freq_hz(self) -> f32 {
         match self {
-            Self::StartDictate => 880.0,
-            Self::StartCommand => 660.0,
-            Self::StopDictate => 1320.0,
-            Self::StopCommand => 990.0,
+            Self::Start => 880.0,
+            Self::Stop => 1320.0,
             Self::Cancel => 300.0,
         }
     }
@@ -43,8 +39,8 @@ impl Tone {
     /// Short name for the log line (`tone: start|stop|cancel`).
     pub fn log_name(self) -> &'static str {
         match self {
-            Self::StartDictate | Self::StartCommand => "start",
-            Self::StopDictate | Self::StopCommand => "stop",
+            Self::Start => "start",
+            Self::Stop => "stop",
             Self::Cancel => "cancel",
         }
     }
@@ -189,10 +185,8 @@ mod tests {
 
     #[test]
     fn log_names_are_start_stop_cancel() {
-        assert_eq!(Tone::StartDictate.log_name(), "start");
-        assert_eq!(Tone::StartCommand.log_name(), "start");
-        assert_eq!(Tone::StopDictate.log_name(), "stop");
-        assert_eq!(Tone::StopCommand.log_name(), "stop");
+        assert_eq!(Tone::Start.log_name(), "start");
+        assert_eq!(Tone::Stop.log_name(), "stop");
         assert_eq!(Tone::Cancel.log_name(), "cancel");
     }
 
@@ -205,9 +199,9 @@ mod tests {
     #[test]
     fn peak_is_about_minus_18_dbfs() {
         for (tone, rate) in [
-            (Tone::StartDictate, 48_000),
+            (Tone::Start, 48_000),
             (Tone::Cancel, 16_000),
-            (Tone::StopDictate, 44_100),
+            (Tone::Stop, 44_100),
         ] {
             let p = peak(&synthesize(tone.freq_hz(), rate));
             assert!(p <= PEAK + 1e-6, "{tone:?} peak {p} above the target");
@@ -217,13 +211,7 @@ mod tests {
 
     #[test]
     fn starts_and_stops_at_zero_without_clicks() {
-        for tone in [
-            Tone::StartDictate,
-            Tone::StartCommand,
-            Tone::StopDictate,
-            Tone::StopCommand,
-            Tone::Cancel,
-        ] {
+        for tone in [Tone::Start, Tone::Stop, Tone::Cancel] {
             let rate = 48_000;
             let s = synthesize(tone.freq_hz(), rate);
             assert_eq!(s.first().copied(), Some(0.0));

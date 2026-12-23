@@ -1,6 +1,5 @@
-//! Model lifecycle: load/cancel/unload, idle unload, worker drain.
-//!
-//! Split from `app.rs` with no behavior change (step 1).
+//! The speech model: download, load, unload when idle, the fallback, and what
+//! the helper process answers.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -14,12 +13,14 @@ use jisuno_asr::transcribe::Streaming;
 use jisuno_logic::hold::Input;
 use jisuno_logic::settings::{self, Settings};
 use jisuno_ui::hud_model::{
-    tail_text, tail_word_confidence, HudState as UiHud, PARTIAL_TAIL_CHARS,
+    tail_text, tail_word_confidence, HudState, Problem, PARTIAL_TAIL_CHARS,
 };
-use jisuno_ui::settings_model::{short_model_label, CardDownload};
+use jisuno_ui::settings_model::CardDownload;
+use jisuno_ui::speech_model::short_model_name;
+use jisuno_ui::status_model::ModelPresence;
 
 use super::state::{text_summary, AppState};
-use super::worker::{worker_main, FromWorker, ToWorker};
+use super::worker::{FromWorker, ToWorker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelState {
@@ -144,10 +145,29 @@ pub(crate) fn fallback_for(selected: &str, fallback_ready: bool) -> Option<&'sta
     (model_id_part(selected) != FALLBACK_MODEL && fallback_ready).then_some(FALLBACK_MODEL)
 }
 
-// --- Model lifecycle ---
-
 impl AppState {
-    // --- Model lifecycle ---
+    /// The selected model as Setup, the panel and Settings show it.
+    pub(crate) fn model_presence(&self) -> ModelPresence {
+        let selected = model_id_part(&self.model_name);
+        match &self.download {
+            Some(active) if active.model_id == selected && active.cancelled() => {
+                return ModelPresence::Cancelling
+            }
+            Some(active) if active.model_id == selected => {
+                return ModelPresence::Downloading {
+                    percent: active.percent,
+                }
+            }
+            _ => {}
+        }
+        match self.model_state {
+            ModelState::Warm => ModelPresence::Warm,
+            ModelState::Loading { .. } => ModelPresence::Loading,
+            // A failed load is tried again with the next dictation.
+            ModelState::Unloaded | ModelState::Failed if self.model_present => ModelPresence::Cold,
+            ModelState::Unloaded | ModelState::Failed => ModelPresence::NotDownloaded,
+        }
+    }
 
     /// The ref the helper loads: the fallback while one is in use, else the
     /// model chosen in settings.
@@ -166,15 +186,14 @@ impl AppState {
         let Some(fallback) = fallback_for(&self.model_name, model_ready(FALLBACK_MODEL)) else {
             return false;
         };
-        let selected = short_model_label(&self.model_name);
+        let selected = short_model_name(&self.model_name);
         self.log(&format!("{selected} {reason} · falling back to {fallback}"));
         self.fallback_model = Some(fallback.to_string());
         self.show_ephemeral(
             cx,
-            UiHud::ConfigError {
-                location: "model".to_string(),
-                message: format!("{selected} {reason} · using Parakeet v3 for now"),
-            },
+            HudState::Problem(Problem::Notice(format!(
+                "{selected} {reason} · using Parakeet v3 for now"
+            ))),
             "model fallback",
         );
         true
@@ -188,6 +207,18 @@ impl AppState {
         }
     }
 
+    /// What to say when the model is not in memory after a load.
+    pub(crate) fn load_problem(&self) -> HudState {
+        HudState::Problem(if self.model_usable() {
+            Problem::Notice(format!(
+                "{} did not load. Jisuno tries again with your next dictation",
+                short_model_name(self.active_model())
+            ))
+        } else {
+            Problem::ModelMissing
+        })
+    }
+
     pub(crate) fn start_load(&mut self, cx: &mut App, why: &str) {
         if self.model_state == ModelState::Warm {
             self.log(&format!("warm ({why}): already warm"));
@@ -199,16 +230,17 @@ impl AppState {
         }
         if !model_ready(self.active_model()) && !self.use_fallback(cx, "is not downloaded") {
             self.log(&format!("warm ({why}): model not downloaded"));
-            self.show_ephemeral(cx, UiHud::ModelMissing, "model missing");
+            self.show_ephemeral(
+                cx,
+                HudState::Problem(Problem::ModelMissing),
+                "model missing",
+            );
             return;
         }
         self.model_gen += 1;
         let gen = self.model_gen;
         self.model_state = ModelState::Loading { gen };
-        self.machine
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .handle(Input::LoadStarted, self.now_ms());
+        self.machine().handle(Input::LoadStarted, self.now_ms());
         let _ = self.to_worker.send(ToWorker::Load {
             gen,
             name: self.active_model().to_string(),
@@ -225,13 +257,18 @@ impl AppState {
             // worker unloads whatever the press started.
             self.model_gen += 1;
             self.model_state = ModelState::Unloaded;
-            self.machine
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_model_warm(false);
+            self.machine().set_model_warm(false);
             let _ = self.to_worker.send(ToWorker::Cancel { gen });
             self.log("model load cancelled");
         }
+    }
+
+    /// Whether a dictation has a model to run on: the selected one, or the
+    /// fallback while the selected one is not downloaded.
+    pub(crate) fn model_usable(&self) -> bool {
+        model_ready(&self.model_name)
+            || self.fallback_model.is_some()
+            || fallback_for(&self.model_name, model_ready(FALLBACK_MODEL)).is_some()
     }
 
     /// Start (or resume) downloading `model_id` on a thread; progress and
@@ -375,7 +412,7 @@ impl AppState {
         // a missing outcome below.
         let _ = active.thread.join();
         let model_id = active.model_id;
-        self.model_present = self.model_files_present();
+        self.model_present = self.model_usable();
         match (active.outcome, cancelled) {
             (Some(Ok(())), _) => {
                 self.download_errors.remove(&model_id);
@@ -433,13 +470,9 @@ impl AppState {
         if self.model_state == ModelState::Warm {
             let _ = self.to_worker.send(ToWorker::Unload);
             self.model_state = ModelState::Unloaded;
-            self.machine
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_model_warm(false);
+            self.machine().set_model_warm(false);
             // The helper child exits; the OS reclaims its whole RSS.
             self.child_rss_mb = None;
-            self.set_socket_rss(None);
             self.log(&format!("model unloaded ({why})"));
         } else if matches!(self.model_state, ModelState::Loading { .. }) {
             // Unload during a load stops it instead of letting it finish warm.
@@ -451,12 +484,6 @@ impl AppState {
             self.log(&format!("unload ({why}): cleared failed load"));
         } else {
             self.log(&format!("unload ({why}): nothing loaded"));
-        }
-    }
-
-    fn set_socket_rss(&self, rss_mb: Option<u64>) {
-        if let Ok(mut snapshot) = self.socket_snapshot.lock() {
-            snapshot.rss_mb = rss_mb;
         }
     }
 
@@ -511,11 +538,7 @@ impl AppState {
 
     /// Spawn a fresh worker thread on new channels, replacing the dead one.
     pub(crate) fn respawn_worker(&mut self) {
-        let (to_worker, worker_rx) = mpsc::channel();
-        let (worker_tx, from_worker) = mpsc::channel();
-        self.to_worker = to_worker;
-        self.from_worker = from_worker;
-        std::thread::spawn(move || worker_main(worker_rx, worker_tx));
+        (self.to_worker, self.from_worker) = super::worker::spawn();
         self.log("model worker respawned");
     }
 
@@ -526,10 +549,7 @@ impl AppState {
     pub(crate) fn recover_worker(&mut self, cx: &mut App, why: &str) {
         self.respawn_worker();
         self.model_state = ModelState::Unloaded;
-        self.machine
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set_model_warm(false);
+        self.machine().set_model_warm(false);
         self.child_rss_mb = None;
         self.start_load(cx, why);
     }
@@ -538,7 +558,6 @@ impl AppState {
         self.stream = None;
         self.stream_begun = false;
         self.partial_in_flight = false;
-        self.partial_text = None;
     }
 
     /// The helper child is gone: treat it as unloaded, show the HUD error
@@ -546,14 +565,10 @@ impl AppState {
     fn on_worker_crashed(&mut self, cx: &mut App, err: &str) {
         self.clear_stream();
         self.child_rss_mb = None;
-        self.set_socket_rss(None);
         if self.model_state != ModelState::Unloaded {
             self.log(&format!("asr worker crashed: {err}"));
             self.model_state = ModelState::Unloaded;
-            self.machine
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_model_warm(false);
+            self.machine().set_model_warm(false);
         }
         // Invalidate any Warm still queued behind the crash.
         self.model_gen = self.model_gen.wrapping_add(1);
@@ -561,20 +576,16 @@ impl AppState {
             self.worker_crash_shown = true;
             self.show_ephemeral(
                 cx,
-                UiHud::ConfigError {
-                    location: "asr-worker".to_string(),
-                    message: format!("speech helper exited ({err}) · restarts on next hold"),
-                },
+                HudState::Problem(Problem::Notice(
+                    "The speech model stopped. It starts again with your next dictation".into(),
+                )),
                 "worker crashed",
             );
         }
         if let Some(pending) = self.pending.take() {
             self.input(
                 cx,
-                Input::Finished {
-                    hud: None,
-                    id: pending.id,
-                },
+                Input::Finished { id: pending.id },
                 "finished (worker crashed)",
             );
         }
@@ -587,31 +598,22 @@ impl AppState {
     pub(crate) fn on_worker_disconnected(&mut self, cx: &mut App) {
         self.clear_stream();
         self.child_rss_mb = None;
-        self.set_socket_rss(None);
         if self.model_state != ModelState::Unloaded {
             self.model_state = ModelState::Unloaded;
             self.model_gen = self.model_gen.wrapping_add(1);
-            self.machine
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_model_warm(false);
+            self.machine().set_model_warm(false);
             self.log("model worker thread exited");
         }
         if let Some(pending) = self.pending.take() {
             let id = pending.id;
-            self.input(
-                cx,
-                Input::Finished { hud: None, id },
-                "finished (worker gone)",
-            );
+            self.input(cx, Input::Finished { id }, "finished (worker gone)");
             if !self.worker_crash_shown {
                 self.worker_crash_shown = true;
                 self.show_ephemeral(
                     cx,
-                    UiHud::ConfigError {
-                        location: "transcribe".to_string(),
-                        message: "model worker exited · restarts on next hold".to_string(),
-                    },
+                    HudState::Problem(Problem::Notice(
+                        "The speech model stopped. It starts again with your next dictation".into(),
+                    )),
                     "worker gone",
                 );
             }
@@ -643,29 +645,22 @@ impl AppState {
                 }
                 self.model_state = ModelState::Warm;
                 self.last_active = Instant::now();
-                self.machine
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .handle(Input::ModelWarm, self.now_ms());
+                self.machine().handle(Input::ModelWarm, self.now_ms());
                 self.child_rss_mb = Some(child_rss_mb);
-                self.set_socket_rss(Some(child_rss_mb));
                 self.worker_crash_shown = false;
                 self.log(&format!(
                     "model warm (load {load_ms} ms, child {child_rss_mb} MB)"
                 ));
                 self.flush_cold_stream();
                 if !self.mic_open && self.pending.is_none() {
-                    self.show_ephemeral(cx, UiHud::ModelReady, "model ready");
+                    self.show_ephemeral(cx, HudState::ModelReady, "model ready");
                 }
             }
             FromWorker::LoadFailed { gen, err } => {
                 if gen != self.model_gen {
                     return;
                 }
-                self.machine
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .handle(Input::LoadFailed, self.now_ms());
+                self.machine().handle(Input::LoadFailed, self.now_ms());
                 self.log(&format!("model load failed: {err}"));
                 // Try Parakeet v3 once before giving up; a hold already
                 // running keeps recording and decodes behind the new load.
@@ -676,36 +671,21 @@ impl AppState {
                 }
                 self.model_state = ModelState::Failed;
                 if !self.mic_open && self.pending.is_none() {
-                    self.show_ephemeral(
-                        cx,
-                        UiHud::ConfigError {
-                            location: "model".to_string(),
-                            message: format!(
-                                "{} failed to load · tries again on next hold",
-                                short_model_label(self.active_model())
-                            ),
-                        },
-                        "model load failed",
-                    );
+                    self.show_ephemeral(cx, self.load_problem(), "model load failed");
                 }
             }
-            FromWorker::Partial {
-                stream,
-                text,
-                confidence,
-                word_confidence,
-            } => {
+            FromWorker::Partial { stream, hypothesis } => {
                 self.partial_in_flight = false;
                 if self.settings.partials && self.stream == Some(stream) && self.mic_open {
-                    let full = text.trim();
+                    let full = hypothesis.text.trim();
                     let tail = tail_text(full, PARTIAL_TAIL_CHARS).to_string();
                     if !tail.is_empty() {
                         // Keep the scores aligned with the kept words.
-                        let word_confidence = tail_word_confidence(full, &tail, &word_confidence);
-                        self.partial_text = Some(tail.clone());
+                        let word_confidence =
+                            tail_word_confidence(full, &tail, &hypothesis.word_confidence);
                         if let Some(listening) = &mut self.listening {
                             listening.partial = Some(tail.clone());
-                            listening.confidence = confidence;
+                            listening.confidence = hypothesis.confidence;
                             listening.word_confidence = word_confidence;
                         }
                         self.log(&format!("partial: {}", text_summary(&tail)));
@@ -720,39 +700,34 @@ impl AppState {
             }
             FromWorker::Transcript {
                 id,
-                text,
-                confidence,
+                hypothesis,
                 decode_ms,
                 child_rss_mb,
-                ..
             } => {
-                self.on_transcript(cx, id, text, confidence, decode_ms, child_rss_mb);
-                self.set_socket_rss(self.child_rss_mb);
+                self.on_transcript(cx, id, hypothesis, decode_ms, child_rss_mb);
             }
             FromWorker::NotReady { id } => {
                 self.log(&format!("worker not ready for {id}"));
                 self.clear_stream();
                 if self.pending.take().is_some_and(|pending| pending.id == id)
-                    && self.input_checked(
-                        cx,
-                        Input::Finished { hud: None, id },
-                        "finished (not ready)",
-                    )
+                    && self.input(cx, Input::Finished { id }, "finished (not ready)")
                 {
-                    self.show_ephemeral(cx, UiHud::ModelMissing, "model not ready");
+                    self.show_ephemeral(cx, self.load_problem(), "model not ready");
                 }
             }
             FromWorker::PendingFailed { id, err } => {
                 self.log(&format!("transcribe {id} failed: {err}"));
                 self.clear_stream();
                 if self.pending.take().is_some_and(|pending| pending.id == id)
-                    && self.input_checked(
-                        cx,
-                        Input::Finished { hud: None, id },
-                        "finished (decode failed)",
-                    )
+                    && self.input(cx, Input::Finished { id }, "finished (decode failed)")
                 {
-                    self.show_ephemeral(cx, UiHud::ModelMissing, "decode failed");
+                    self.show_ephemeral(
+                        cx,
+                        HudState::Problem(Problem::Notice(
+                            "Jisuno could not turn that into text. Please say it again".into(),
+                        )),
+                        "decode failed",
+                    );
                 }
             }
             FromWorker::Crashed { err } => {

@@ -23,8 +23,8 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions,
 };
 
-use crate::hud_model::{HudState, KeyLabels};
-use crate::hud_view::{HudView, IntentCallback};
+use crate::hud_model::HudState;
+use crate::hud_view::{FixCallback, HudView};
 use crate::tokens::{HUD_WINDOW_H, HUD_WINDOW_W};
 
 /// Where the HUD surface sits on the output.
@@ -95,13 +95,10 @@ pub fn open_hud_layer(
     cx: &mut App,
     state: HudState,
     placement: LayerPlacement,
-    keys: KeyLabels,
-    on_intent: Option<IntentCallback>,
+    on_fix: Option<FixCallback>,
 ) -> anyhow::Result<WindowHandle<HudView>> {
     let options = layer_window_options(hud_layer_options(placement), HUD_WINDOW_W, HUD_WINDOW_H);
-    cx.open_window(options, |_, cx| {
-        cx.new(|_| HudView::new(state, keys, on_intent))
-    })
+    cx.open_window(options, |_, cx| cx.new(|_| HudView::new(state, on_fix)))
 }
 
 /// Limit the HUD surface's input region to the pill's painted bounds, so the
