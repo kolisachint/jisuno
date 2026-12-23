@@ -57,7 +57,7 @@ Dev builds accept hidden flags on `jisuno app`. `--help` does not list them.
 |---|---|---|
 | `--debug-wav <file>` | `JISUNO_DEBUG_WAV` | Feeds the WAV in place of the mic, at real time, while the hold is down. Skips the mic permission. |
 | `--debug-hold-ms <ms>` | `JISUNO_DEBUG_HOLD_MS` | Simulates one Right ⌥ hold of this length, starting about 1 s after launch. It bypasses the event tap, so no Input Monitoring is needed. |
-| `--debug-open popover\|settings\|welcome` | `JISUNO_DEBUG_OPEN` | Opens one window at launch, for screenshots. |
+| `--debug-open popover\|settings\|setup` | `JISUNO_DEBUG_OPEN` | Opens one window at launch, for screenshots. |
 
 Example: a 4 s dictation from a WAV file, with no key press:
 
@@ -86,7 +86,6 @@ Developer variables, not in the user guide:
 | `JISUNO_FAKE_WORKER=1` | `jisuno-asr` worker (`dev` feature) | Fake helper backend. |
 | `JISUNO_DEBUG_WAV`, `JISUNO_DEBUG_HOLD_MS`, `JISUNO_DEBUG_OPEN` | `jisuno app` (`dev` feature) | Same as the three debug flags. |
 | `JISUNO_FIXTURES` | ignored tests in `jisuno-asr` and `jisuno-bench` | Fixture folder. Default `/tmp/fixtures`. |
-| `JISUNO_GALLERY_VIEW`, `JISUNO_GALLERY_PANE`, `JISUNO_GALLERY_DARK` | `windows_gallery` example | Which window, which pane, dark palette. |
 
 ## Bundle the app
 

@@ -6,7 +6,7 @@ cask "jisuno" do
 
   url "https://github.com/kolisachint/jisuno/releases/download/v#{version}/Jisuno-#{version}-universal.zip"
   name "Jisuno"
-  desc "Local, offline voice-to-text and voice commands for macOS"
+  desc "Local, offline dictation for macOS"
   homepage "https://github.com/kolisachint/jisuno"
 
   depends_on macos: ">= :ventura"

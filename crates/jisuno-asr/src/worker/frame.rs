@@ -23,7 +23,6 @@ pub const REQ_CANCEL: u8 = 0x13;
 pub const REQ_PARTIAL: u8 = 0x14;
 pub const REQ_TRANSCRIBE: u8 = 0x20;
 pub const REQ_STATUS: u8 = 0x30;
-pub const REQ_PING: u8 = 0x31;
 
 // --- Server -> client reply/event types ---
 pub const REP_LOADED: u8 = 0x81;
@@ -238,7 +237,6 @@ mod tests {
     #[test]
     fn round_trip_every_message_shape() {
         // Empty payloads.
-        assert_eq!(round_trip(REQ_PING, &[]), (REQ_PING, vec![]));
         assert_eq!(round_trip(REQ_UNLOAD, &[]), (REQ_UNLOAD, vec![]));
         // Model id string.
         let id = b"parakeet-tdt-0.6b-v3-int8";
@@ -280,7 +278,7 @@ mod tests {
 
     #[test]
     fn truncated_header_is_rejected() {
-        let mut cur = Cursor::new(vec![REQ_PING, 0x03]);
+        let mut cur = Cursor::new(vec![REQ_UNLOAD, 0x03]);
         assert!(read_frame(&mut cur).is_err());
     }
 

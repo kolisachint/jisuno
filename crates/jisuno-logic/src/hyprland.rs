@@ -27,18 +27,13 @@ pub enum Edge {
 }
 
 /// The `jisuno ctl` action (argument after `jisuno ctl`) for a command and
-/// edge. `None` when the command has no action on that edge: a toggle has no
-/// release, and hold commands other than dictate/command have no release.
+/// edge. `None` when the command has no action on that edge: only the dictation
+/// hold has a release.
 pub fn ctl_action(command: Command, edge: Edge) -> Option<&'static str> {
     match (command, edge) {
         (Command::Dictate, Edge::Press) => Some("dictate-start"),
         (Command::Dictate, Edge::Release) => Some("dictate-stop"),
-        (Command::VoiceCommand, Edge::Press) => Some("command-start"),
-        (Command::VoiceCommand, Edge::Release) => Some("command-stop"),
-        (Command::HandsFreeToggle, Edge::Press) => Some("toggle"),
-        (Command::Pause, Edge::Press) => Some("pause"),
         (Command::Cancel, Edge::Press) => Some("cancel"),
-        (Command::Confirm, Edge::Press) => Some("confirm"),
         (Command::Settings, Edge::Press) => Some("settings"),
         (Command::Menu, Edge::Press) => Some("menu"),
         (Command::Warm, Edge::Press) => Some("warm"),
@@ -151,7 +146,7 @@ fn exec_line(exe: &Path, action: &str) -> Result<String> {
 /// be written into a bind (see [`exec_command`]).
 ///
 /// Global bindings only. A hold binding emits `bind` on press and `bindr` on
-/// release (dictate and command). A chord emits `bind`. A hold or chord with a
+/// release. A chord emits `bind`. A hold or chord with a
 /// command that has no press action is skipped with a comment.
 pub fn generate(bindings: &Keybindings, exe: &Path) -> Result<String> {
     let mut out = String::new();
@@ -178,7 +173,7 @@ pub fn generate(bindings: &Keybindings, exe: &Path) -> Result<String> {
             out.push_str(&line);
         } else {
             out.push_str(&format!(
-                "# skipped: {} has no hands-free action on a chord; hold it instead\n",
+                "# skipped: {} works only on a hold key\n",
                 binding.command.id()
             ));
         }
@@ -220,8 +215,8 @@ fn global_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
         }
         Ok(Some(out))
     } else {
-        // Dictate and command need a hold: a chord press would leave the mic open.
-        if matches!(binding.command, Command::Dictate | Command::VoiceCommand) {
+        // Dictation needs a hold: a chord press would leave the mic open.
+        if binding.command == Command::Dictate {
             return Ok(None);
         }
         let Some(press) = ctl_action(binding.command, Edge::Press) else {
@@ -237,33 +232,60 @@ fn global_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> {
 /// `hyprctl` arguments that bind a `when` binding for the session. `Ok(None)`
 /// when the command has no ctl action; `Err` when `exe` cannot go into a bind.
 ///
-/// Example for Esc while listening: `["keyword", "bind", ",Escape,exec,'/usr/bin/jisuno' ctl cancel"]`.
-pub fn session_bind_argv(binding: &Binding, exe: &Path) -> Result<Option<Vec<String>>> {
+/// Other modifiers do not matter to it: the user holds the dictation key, and
+/// that is a modifier. Hyprland takes `keyword` with a `hyprland.conf` and
+/// only `eval` with a `hyprland.lua`. For Esc while listening:
+///
+/// * `["keyword", "bindi", ",Escape,exec,'/usr/bin/jisuno' ctl cancel"]`
+/// * `["eval", "hl.bind(\"ESCAPE\", hl.dsp.exec_cmd(\"'/usr/bin/jisuno' ctl cancel\"), { ignore_mods = true })"]`
+pub fn session_bind_argv(
+    binding: &Binding,
+    exe: &Path,
+    target: BindTarget,
+) -> Result<Option<Vec<String>>> {
     let Some(action) = ctl_action(binding.command, Edge::Press) else {
         return Ok(None);
     };
-    let (mods, key) = mods_and_key(&binding.key);
-    Ok(Some(vec![
-        "keyword".to_string(),
-        "bind".to_string(),
-        format!("{mods},{key},exec,{}", exec_command(exe, action)?),
-    ]))
+    Ok(Some(match target {
+        BindTarget::Conf => {
+            let (mods, key) = mods_and_key(&binding.key);
+            vec![
+                "keyword".to_string(),
+                "bindi".to_string(),
+                format!("{mods},{key},exec,{}", exec_command(exe, action)?),
+            ]
+        }
+        BindTarget::ShortcutsLua => vec![
+            "eval".to_string(),
+            format!(
+                "hl.bind({}, hl.dsp.exec_cmd({}), {{ ignore_mods = true }})",
+                lua_quote(&omarchy_keys(binding))?,
+                lua_quote(&exec_command(exe, action)?)?,
+            ),
+        ],
+    }))
 }
 
-/// `hyprctl` arguments that remove a session bind. Example for Esc:
-/// `["keyword", "unbind", ",Escape"]`.
+/// `hyprctl` arguments that remove a session bind.
 ///
-/// `hyprctl keyword unbind` removes every bind on that key and modifier mask,
-/// not only jisuno's: a bind the user has on the same key is removed too. Once
-/// the first session has ended, re-add the user's binds, for example with
-/// `hyprctl reload` (which re-reads hyprland.conf).
-pub fn session_unbind_argv(binding: &Binding) -> Vec<String> {
-    let (mods, key) = mods_and_key(&binding.key);
-    vec![
-        "keyword".to_string(),
-        "unbind".to_string(),
-        format!("{mods},{key}"),
-    ]
+/// Hyprland then removes every bind on that key and modifier mask, not only
+/// jisuno's: a bind the user has on the same key is removed too, until
+/// Hyprland next reads its config.
+pub fn session_unbind_argv(binding: &Binding, target: BindTarget) -> Vec<String> {
+    match target {
+        BindTarget::Conf => {
+            let (mods, key) = mods_and_key(&binding.key);
+            vec![
+                "keyword".to_string(),
+                "unbind".to_string(),
+                format!("{mods},{key}"),
+            ]
+        }
+        BindTarget::ShortcutsLua => vec![
+            "eval".to_string(),
+            format!("hl.unbind(\"{}\")", omarchy_keys(binding)),
+        ],
+    }
 }
 
 /// `path` with a leading `home` replaced by `~`, for the source line.
@@ -297,18 +319,6 @@ pub enum BindTarget {
     /// Omarchy's lua layout: `~/.config/jisuno/shortcuts.lua`, which Omarchy
     /// loads itself when jisuno is the default dictation backend.
     ShortcutsLua,
-}
-
-impl BindTarget {
-    /// The file the other target writes. Switching outputs leaves that file
-    /// live (Hyprland still loads it), so the caller warns about it instead
-    /// of deleting what may hold the user's own binds.
-    pub fn other_path<'a>(&self, conf: &'a Path, shortcuts_lua: &'a Path) -> &'a Path {
-        match self {
-            BindTarget::Conf => shortcuts_lua,
-            BindTarget::ShortcutsLua => conf,
-        }
-    }
 }
 
 /// Pick the bindings file for a Hyprland config dir. Stock Hyprland gets
@@ -374,19 +384,6 @@ fn lua_quote(value: &str) -> Result<String> {
     Ok(format!("\"{value}\""))
 }
 
-/// Modifiers in canonical order (ctrl, option, shift, cmd), the order both
-/// the `o.bind` spelling and the compact id use so the two agree.
-fn sorted_mods(modifiers: &[Modifier]) -> Vec<Modifier> {
-    let mut mods = modifiers.to_vec();
-    mods.sort_by_key(|m| match m {
-        Modifier::Ctrl => 0,
-        Modifier::Opt => 1,
-        Modifier::Shift => 2,
-        Modifier::Cmd => 3,
-    });
-    mods
-}
-
 /// `o.bind` key for a binding (`ALT + Alt_R`, `CTRL + ALT + W`): Omarchy
 /// modifiers joined with ` + ` and the xkb keysym, the spelling Omarchy's
 /// own dictation binds use (`default/hypr/bindings/dictation.lua`). Chords
@@ -396,33 +393,10 @@ fn omarchy_keys(binding: &Binding) -> String {
     match &binding.key {
         Key::Hold(side) => format!("{} + {}", hold_mod(*side), hold_keysym(*side)),
         Key::Chord { modifiers, key } => {
-            let mut parts: Vec<String> = sorted_mods(modifiers)
-                .iter()
-                .map(|m| mod_name(*m).to_string())
-                .collect();
+            let mut parts: Vec<String> =
+                modifiers.iter().map(|m| mod_name(*m).to_string()).collect();
             parts.push(key_keysym(key).to_ascii_uppercase());
             parts.join(" + ")
-        }
-    }
-}
-
-/// Compact key id for a binding (`ALT+ALT_R`): upper case, no spaces,
-/// canonical modifier order, key last. Matches the normalization backends
-/// use against `o.dictation_keys` (see Superwhisper's `shortcuts.lua`).
-fn omarchy_compact_id(binding: &Binding) -> String {
-    match &binding.key {
-        Key::Hold(side) => format!(
-            "{}+{}",
-            hold_mod(*side),
-            hold_keysym(*side).to_ascii_uppercase()
-        ),
-        Key::Chord { modifiers, key } => {
-            let mut parts: Vec<String> = sorted_mods(modifiers)
-                .iter()
-                .map(|m| mod_name(*m).to_string())
-                .collect();
-            parts.push(key_keysym(key).to_ascii_uppercase());
-            parts.join("+")
         }
     }
 }
@@ -446,9 +420,9 @@ fn omarchy_command(exe: &Path, action: &str) -> Result<String> {
 /// when `exe` cannot go into a bind (see [`omarchy_command`]).
 ///
 /// Each global binding becomes an `o.bind` (chords) or `o.bind_hold`
-/// (holds), the same calls Omarchy's own dictation binds use. A hold first
-/// takes over Omarchy's dictation key when it owns that key, so press and
-/// release both reach the app instead of firing the previous backend too.
+/// (holds), the same calls Omarchy's own dictation binds use. The dictation hold
+/// first takes Omarchy's own dictation keys away, so press and release reach
+/// the app once.
 /// Bindings with a `when` stay runtime-only (see [`session_bind_argv`]).
 pub fn generate_shortcuts_lua(bindings: &Keybindings, exe: &Path) -> Result<String> {
     let mut out = String::new();
@@ -461,19 +435,6 @@ pub fn generate_shortcuts_lua(bindings: &Keybindings, exe: &Path) -> Result<Stri
     // has no load-time side effects besides binds — a reload re-executes it
     // and just re-registers the same binds. A guard would turn setup+reload
     // into a silent no-op (bootstrap.lua only evicts require-loaded modules).
-    out.push_str(
-        "\n-- Normalize an Omarchy key spelling (upper case, no spaces, modifiers\n\
-         -- sorted, key last) to compare against `o.dictation_keys`.\n\
-         local function jisuno_chord_id(chord)\n\
-         \x20\x20local parts = {}\n\
-         \x20\x20for part in chord:gmatch(\"[^+]+\") do parts[#parts + 1] = part:gsub(\"%s\", \"\"):upper() end\n\
-         \x20\x20local key = table.remove(parts)\n\
-         \x20\x20table.sort(parts)\n\
-         \x20\x20parts[#parts + 1] = key\n\
-         \x20\x20return table.concat(parts, \"+\")\n\
-         end\n",
-    );
-
     for binding in &bindings.bindings {
         let label = binding.key.display_on(Platform::Linux);
         if let Some(when) = binding.when {
@@ -489,12 +450,64 @@ pub fn generate_shortcuts_lua(bindings: &Keybindings, exe: &Path) -> Result<Stri
             out.push_str(&lines);
         } else {
             out.push_str(&format!(
-                "-- skipped: {} has no hands-free action on a chord; hold it instead\n",
+                "-- skipped: {} works only on a hold key\n",
                 binding.command.id()
             ));
         }
     }
     Ok(out)
+}
+
+/// Lines that take Omarchy's own dictation keys away before Jisuno's are
+/// registered: Omarchy binds Right Alt to hold and Alt+Space to toggle for
+/// whichever tool is chosen, and Jisuno has no toggle. On a layout where Right
+/// Alt is AltGr, Omarchy's own bind sends the hold to Jisuno, so it stays as
+/// long as Right Alt is the dictation key.
+fn release_omarchy_keys(dictate: &Binding) -> String {
+    let mut keys = vec!["ALT + SPACE", "ALT + Alt_R"];
+    if dictate.key != Key::Hold(HoldSide::RightOption) {
+        keys.push("ISO_Level3_Shift");
+    }
+    let mut out = String::from(
+        "-- Omarchy's own dictation keys, including the Alt+Space toggle that\n\
+         -- Jisuno does not have. Personal bindings load after this file.\n\
+         if type(hl) == \"table\" and type(hl.unbind) == \"function\" then\n",
+    );
+    for key in keys {
+        out.push_str(&format!("  pcall(hl.unbind, \"{key}\")\n"));
+    }
+    out.push_str("end\n");
+    out
+}
+
+/// The program Omarchy runs for its dictation key while Jisuno is the chosen
+/// tool: `omarchy-dictation-jisuno start` on press, `stop` on release. It has
+/// to exist before Omarchy loads [`generate_shortcuts_lua`]'s file. `stop`
+/// always succeeds: Omarchy also calls it to switch to another tool, and a
+/// failure there would keep the user on Jisuno.
+pub fn omarchy_adapter(exe: &Path) -> String {
+    let exe = shell_quote(&exe.display().to_string());
+    format!(
+        "#!/bin/bash\n\
+         {ADAPTER_MARK}\n\
+         case \"${{1:-}}\" in\n\
+         \x20 start)  exec {exe} ctl dictate-start ;;\n\
+         \x20 stop)   {exe} ctl dictate-stop; exit 0 ;;\n\
+         \x20 toggle) exit 0 ;; # Jisuno has no toggle. Hold the key.\n\
+         \x20 *)      exit 1 ;;\n\
+         esac\n"
+    )
+}
+
+/// The line that marks an adapter as Jisuno's own file.
+const ADAPTER_MARK: &str = "# Written by Jisuno. Omarchy runs this for its dictation key.";
+
+/// Whether Jisuno wrote this file (binds, shortcuts or adapter), so it may
+/// replace or remove it.
+pub fn is_generated(text: &str) -> bool {
+    text.lines()
+        .take(2)
+        .any(|line| line == ADAPTER_MARK || line.contains("Generated by `jisuno setup hyprland`"))
 }
 
 /// The `o.bind` / `o.bind_hold` lines for one sessionless binding, or `None`
@@ -504,8 +517,8 @@ fn shortcuts_lua_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> 
     if binding.hold && !matches!(binding.key, Key::Hold(_)) {
         return Ok(None);
     }
-    // Dictate and command need a hold: a chord press would leave the mic open.
-    if !binding.hold && matches!(binding.command, Command::Dictate | Command::VoiceCommand) {
+    // Dictation needs a hold: a chord press would leave the mic open.
+    if !binding.hold && binding.command == Command::Dictate {
         return Ok(None);
     }
     let Some(press) = ctl_action(binding.command, Edge::Press) else {
@@ -514,32 +527,9 @@ fn shortcuts_lua_lines(binding: &Binding, exe: &Path) -> Result<Option<String>> 
     let press_cmd = lua_quote(&omarchy_command(exe, press)?)?;
     let mut out = String::new();
     if binding.hold {
-        let id = omarchy_compact_id(binding);
-        // Omarchy's own push-to-talk owns Right Alt on releases without
-        // `o.dictation_keys`. Clear the key BEFORE registering ours: `unbind`
-        // removes every bind on the key, including ones already registered.
-        // Scoped to the legacy key only; the registry loop above covers
-        // newer Omarchy releases.
-        if id == "ALT+ALT_R" {
-            out.push_str("-- Right Alt still starts Omarchy's previous dictation\n");
-            out.push_str("-- path here; clear it before registering ours.\n");
-            out.push_str("if type(hl) == \"table\" and type(hl.unbind) == \"function\" then\n");
-            out.push_str(&format!(
-                "  pcall(hl.unbind, \"{}\")\nend\n",
-                omarchy_keys(binding),
-            ));
+        if binding.command == Command::Dictate {
+            out.push_str(&release_omarchy_keys(binding));
         }
-        out.push_str("-- Take over Omarchy's dictation key when it owns this one,\n");
-        out.push_str("-- so press and release reach the app instead of firing both.\n");
-        out.push_str("if type(o) == \"table\" and type(o.dictation_keys) == \"table\" then\n");
-        // `pairs`: Superwhisper treats `o.dictation_keys` as a map, so
-        // iterate it as one. Stock Omarchy never populates the table, which
-        // keeps this guarded block inert there.
-        out.push_str("  for keys in pairs(o.dictation_keys) do\n");
-        out.push_str(&format!(
-            "    if jisuno_chord_id(keys) == \"{id}\" then hl.unbind(keys) o.dictation_keys[keys] = nil end\n"
-        ));
-        out.push_str("  end\nend\n");
         if let Some(release) = ctl_action(binding.command, Edge::Release) {
             let release_cmd = lua_quote(&omarchy_command(exe, release)?)?;
             out.push_str(&format!(
@@ -588,24 +578,14 @@ mod tests {
 bindd = , Alt_R, voice.dictate, exec, '/usr/bin/jisuno' ctl dictate-start
 bindr = ALT, Alt_R, exec, '/usr/bin/jisuno' ctl dictate-stop
 
-# voice.command (Right Super)
-bindd = , Super_R, voice.command, exec, '/usr/bin/jisuno' ctl command-start
-bindr = SUPER, Super_R, exec, '/usr/bin/jisuno' ctl command-stop
-
 # model.warm (Ctrl+Alt+W)
 bindd = CTRL ALT, w, model.warm, exec, '/usr/bin/jisuno' ctl warm
-
-# voice.hands_free_toggle (Ctrl+Alt+Space)
-bindd = CTRL ALT, space, voice.hands_free_toggle, exec, '/usr/bin/jisuno' ctl toggle
 
 # jisuno.settings (Ctrl+Alt+,)
 bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
 
 # Bound by jisuno only while its context is active (not in this file):
 # voice.cancel (Esc, when listening) -> jisuno ctl cancel
-# voice.cancel (Esc, when confirming) -> jisuno ctl cancel
-# voice.confirm (Return, when confirming) -> jisuno ctl confirm
-# voice.pause (Ctrl+Alt+P, when listening) -> jisuno ctl pause
 ";
         assert_eq!(defaults_conf(), expected);
     }
@@ -617,7 +597,6 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
             "bindd = , Alt_R, voice.dictate, exec, '/usr/bin/jisuno' ctl dictate-start\n"
         ));
         assert!(conf.contains("bindr = ALT, Alt_R, exec, '/usr/bin/jisuno' ctl dictate-stop\n"));
-        assert!(conf.contains("bindr = SUPER, Super_R, exec, '/usr/bin/jisuno' ctl command-stop\n"));
         assert!(
             conf.contains("bindd = CTRL ALT, w, model.warm, exec, '/usr/bin/jisuno' ctl warm\n")
         );
@@ -628,17 +607,6 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
     fn when_bindings_are_not_in_the_file() {
         let conf = defaults_conf();
         assert!(!conf.contains("bindd = , Escape"));
-        assert!(!conf.contains("bindd = , Return"));
-        assert!(!conf.contains("bindd = CTRL ALT, p"));
-    }
-
-    #[test]
-    fn pause_chord_as_global_binding_uses_pause_action() {
-        let text = r#"{"bindings": [{"key": "ctrl+option+p", "command": "voice.pause"}]}"#;
-        let bindings = keybindings::parse(text).expect("valid");
-        assert!(generate(&bindings, Path::new(EXE))
-            .expect("generates")
-            .contains("bindd = CTRL ALT, p, voice.pause, exec, '/usr/bin/jisuno' ctl pause\n"));
     }
 
     #[test]
@@ -682,95 +650,61 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
         let bindings = keybindings::parse(text).expect("valid");
         let conf = generate(&bindings, Path::new(EXE)).expect("generates");
         assert!(!conf.contains("bind = CTRL ALT, d"));
-        assert!(conf.contains("# skipped: voice.dictate has no hands-free action on a chord"));
+        assert!(conf.contains("# skipped: voice.dictate works only on a hold key"));
     }
 
     #[test]
-    fn session_bind_for_escape_matches_spec_strings() {
+    fn escape_is_bound_in_the_words_of_each_config() {
         let bindings = keybindings::defaults();
         let esc = bindings
             .bindings
             .iter()
-            .find(|b| {
-                b.command == Command::Cancel && b.when == Some(crate::keybindings::When::Listening)
-            })
+            .find(|b| b.command == Command::Cancel)
             .expect("default escape binding");
+        let bind = |target| {
+            session_bind_argv(esc, Path::new(EXE), target)
+                .expect("bind")
+                .expect("has an action")
+        };
         assert_eq!(
-            session_bind_argv(esc, Path::new(EXE)).expect("bind"),
-            Some(vec![
-                "keyword".to_string(),
-                "bind".to_string(),
-                ",Escape,exec,'/usr/bin/jisuno' ctl cancel".to_string(),
-            ])
-        );
-        assert_eq!(
-            session_unbind_argv(esc),
-            vec![
-                "keyword".to_string(),
-                "unbind".to_string(),
-                ",Escape".to_string()
+            bind(BindTarget::Conf),
+            [
+                "keyword",
+                "bindi",
+                ",Escape,exec,'/usr/bin/jisuno' ctl cancel"
             ]
         );
-    }
-
-    #[test]
-    fn session_bind_for_pause_uses_mods() {
-        let bindings = keybindings::defaults();
-        let pause = bindings
-            .bindings
-            .iter()
-            .find(|b| b.command == Command::Pause)
-            .expect("default pause binding");
         assert_eq!(
-            session_bind_argv(pause, Path::new(EXE))
-                .expect("bind")
-                .expect("pause has an action")[2],
-            "CTRL ALT,p,exec,'/usr/bin/jisuno' ctl pause"
+            session_unbind_argv(esc, BindTarget::Conf),
+            ["keyword", "unbind", ",Escape"]
         );
-        assert_eq!(session_unbind_argv(pause)[2], "CTRL ALT,p");
+        assert_eq!(
+            bind(BindTarget::ShortcutsLua),
+            [
+                "eval",
+                "hl.bind(\"ESCAPE\", hl.dsp.exec_cmd(\"'/usr/bin/jisuno' ctl cancel\"), { ignore_mods = true })"
+            ]
+        );
+        assert_eq!(
+            session_unbind_argv(esc, BindTarget::ShortcutsLua),
+            ["eval", "hl.unbind(\"ESCAPE\")"]
+        );
     }
 
     #[test]
     fn ctl_action_edges() {
         let text = r#"{"bindings": [{"key": "ctrl+option+u", "when": "listening", "command": "model.unload"}]}"#;
         let bindings = keybindings::parse(text).expect("valid");
-        assert!(session_bind_argv(&bindings.bindings[0], Path::new(EXE))
-            .expect("bind")
-            .is_some());
+        assert!(
+            session_bind_argv(&bindings.bindings[0], Path::new(EXE), BindTarget::Conf)
+                .expect("bind")
+                .is_some()
+        );
         assert_eq!(
             ctl_action(Command::Dictate, Edge::Release),
             Some("dictate-stop")
         );
-        assert_eq!(ctl_action(Command::HandsFreeToggle, Edge::Release), None);
         assert_eq!(ctl_action(Command::Cancel, Edge::Release), None);
-    }
-
-    #[test]
-    fn other_path_points_at_the_file_the_target_did_not_write() {
-        let conf = Path::new("/home/u/.config/hypr/jisuno.conf");
-        let lua = Path::new("/home/u/.config/jisuno/shortcuts.lua");
-        assert_eq!(BindTarget::Conf.other_path(conf, lua), lua);
-        assert_eq!(BindTarget::ShortcutsLua.other_path(conf, lua), conf);
-    }
-
-    #[test]
-    fn emitted_keys_match_compact_id_for_reordered_modifiers() {
-        // `parse` rejects non-canonical modifier order, so build the chord
-        // directly: the emitted `o.bind` string still sorts like the id.
-        let binding = Binding {
-            key: Key::Chord {
-                modifiers: vec![Modifier::Opt, Modifier::Ctrl],
-                key: "w".to_string(),
-            },
-            hold: false,
-            when: None,
-            command: Command::Warm,
-        };
-        assert_eq!(omarchy_keys(&binding), "CTRL + ALT + W");
-        assert_eq!(
-            omarchy_keys(&binding).replace(' ', ""),
-            omarchy_compact_id(&binding)
-        );
     }
 
     #[test]
@@ -790,9 +724,7 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
         let text = r#"{"bindings": [{"key": "ctrl+option+d", "command": "voice.dictate"}]}"#;
         let bindings = keybindings::parse(text).expect("valid");
         let lua = generate_shortcuts_lua(&bindings, Path::new(EXE)).expect("valid");
-        assert!(lua.contains(
-            "-- skipped: voice.dictate has no hands-free action on a chord; hold it instead"
-        ));
+        assert!(lua.contains("-- skipped: voice.dictate works only on a hold key"));
     }
 
     #[test]
@@ -832,32 +764,37 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
     #[test]
     fn exe_path_is_always_single_quoted() {
         assert_eq!(
-            exec_line(Path::new("/opt/my apps/jisuno"), "toggle").expect("valid"),
-            "exec, '/opt/my apps/jisuno' ctl toggle"
+            exec_line(Path::new("/opt/my apps/jisuno"), "warm").expect("valid"),
+            "exec, '/opt/my apps/jisuno' ctl warm"
         );
         assert_eq!(
-            exec_command(Path::new("/usr/bin/jisuno"), "toggle").expect("valid"),
-            "'/usr/bin/jisuno' ctl toggle"
+            exec_command(Path::new("/usr/bin/jisuno"), "warm").expect("valid"),
+            "'/usr/bin/jisuno' ctl warm"
         );
         assert_eq!(
-            exec_command(Path::new("/opt/it's/jisuno"), "toggle").expect("valid"),
-            r"'/opt/it'\''s/jisuno' ctl toggle"
+            exec_command(Path::new("/opt/it's/jisuno"), "warm").expect("valid"),
+            r"'/opt/it'\''s/jisuno' ctl warm"
         );
     }
 
     #[test]
     fn exe_path_with_hash_comma_or_newline_is_rejected() {
         for bad in ["/opt/a#b/jisuno", "/opt/a,b/jisuno", "/opt/a\nb/jisuno"] {
-            let error = exec_command(Path::new(bad), "toggle").unwrap_err();
+            let error = exec_command(Path::new(bad), "warm").unwrap_err();
             assert!(
                 error.to_string().contains("cannot hold"),
                 "{bad:?}: {error}"
             );
         }
-        let text = r#"{"bindings": [{"key": "ctrl+option+p", "command": "voice.pause"}]}"#;
+        let text = r#"{"bindings": [{"key": "ctrl+option+w", "command": "model.warm"}]}"#;
         let bindings = keybindings::parse(text).expect("valid");
         assert!(generate(&bindings, Path::new("/opt/a#b/jisuno")).is_err());
-        assert!(session_bind_argv(&bindings.bindings[0], Path::new("/opt/a,b/jisuno")).is_err());
+        assert!(session_bind_argv(
+            &bindings.bindings[0],
+            Path::new("/opt/a,b/jisuno"),
+            BindTarget::Conf
+        )
+        .is_err());
     }
 
     #[test]
@@ -925,11 +862,11 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
     }
 
     fn lua_bindings() -> Keybindings {
-        // A hold (dictate), a chord (warm) and a runtime-only pause.
+        // A hold (dictate), a chord (warm) and a runtime-only Esc.
         let text = r#"{"bindings": [
             {"key": "right_option", "hold": true, "command": "voice.dictate"},
             {"key": "ctrl+option+w", "command": "model.warm"},
-            {"key": "ctrl+option+p", "command": "voice.pause", "when": "listening"}
+            {"key": "escape", "command": "voice.cancel", "when": "listening"}
         ]}"#;
         keybindings::parse(text).expect("valid")
     }
@@ -943,20 +880,79 @@ bindd = CTRL ALT, comma, jisuno.settings, exec, '/usr/bin/jisuno' ctl settings
         // setup+reload a silent no-op.
         assert!(!text.contains("package.loaded"));
         assert!(text.contains("default dictation backend"));
-        // A hold takes over Omarchy's dictation key, then binds press/release.
-        assert!(text.contains("o.dictation_keys"));
         assert!(text.contains(
             "o.bind_hold(\"ALT + Alt_R\", \"voice.dictate\", \"'/home/u/.local/bin/jisuno' ctl dictate-start\", \"voice.dictate (release)\", \"'/home/u/.local/bin/jisuno' ctl dictate-stop\", { ignore_mods = true })"
         ));
-        assert!(text.contains("ALT+ALT_R"));
         // A chord is one press bind.
         assert!(text.contains(
             "o.bind(\"CTRL + ALT + W\", \"model.warm\", \"'/home/u/.local/bin/jisuno' ctl warm\")"
         ));
         // Runtime-only binds stay comments.
-        assert!(text.contains("voice.pause (Ctrl+Alt+P, when listening) is added at runtime"));
-        // Right Alt is handed over from Omarchy's previous dictation path.
-        assert!(text.contains("pcall(hl.unbind, \"ALT + Alt_R\")"));
+        assert!(text.contains("voice.cancel (Esc, when listening) is added at runtime"));
+        // Omarchy's own dictation keys are released first; AltGr stays.
+        let release = text
+            .find("pcall(hl.unbind, \"ALT + Alt_R\")")
+            .expect("releases Right Alt");
+        assert!(release < text.find("o.bind_hold").expect("binds the hold"));
+        assert!(text.contains("pcall(hl.unbind, \"ALT + SPACE\")"));
+        assert!(!text.contains("ISO_Level3_Shift"));
+    }
+
+    #[test]
+    fn another_dictation_key_frees_right_alt_on_every_layout() {
+        let text =
+            r#"{"bindings": [{"key": "right_ctrl", "hold": true, "command": "voice.dictate"}]}"#;
+        let bindings = keybindings::parse(text).expect("valid");
+        let text = generate_shortcuts_lua(&bindings, Path::new("/usr/bin/jisuno")).expect("valid");
+        assert!(text.contains("pcall(hl.unbind, \"ISO_Level3_Shift\")"));
+        assert!(text.contains("o.bind_hold(\"CTRL + Control_R\""));
+    }
+
+    #[test]
+    fn the_adapter_answers_every_call_omarchy_makes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let log = dir.path().join("log");
+        // A path with a space and a quote, as a user's folder may have.
+        let exe = dir.path().join("it's here");
+        std::fs::write(
+            &exe,
+            format!("#!/bin/bash\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+        )
+        .expect("fake jisuno");
+        let adapter = dir.path().join("adapter");
+        std::fs::write(&adapter, omarchy_adapter(&exe)).expect("adapter");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let run = |args: &[&str]| {
+            std::process::Command::new("bash")
+                .arg(&adapter)
+                .args(args)
+                .status()
+                .expect("bash runs")
+                .success()
+        };
+        assert!(!run(&["start"]), "start reports what jisuno reports");
+        assert!(run(&["stop"]), "stop never blocks a switch to another tool");
+        assert!(run(&["toggle"]));
+        assert!(!run(&[]));
+        assert_eq!(
+            std::fs::read_to_string(&log).expect("log"),
+            "ctl dictate-start\nctl dictate-stop\n"
+        );
+    }
+
+    #[test]
+    fn jisuno_knows_its_own_files() {
+        let exe = Path::new(EXE);
+        let bindings = keybindings::defaults();
+        for text in [
+            generate(&bindings, exe).expect("conf"),
+            generate_shortcuts_lua(&bindings, exe).expect("lua"),
+            omarchy_adapter(exe),
+        ] {
+            assert!(is_generated(&text), "{text}");
+        }
+        assert!(!is_generated("#!/bin/bash\nexec my-own-script\n"));
     }
 
     #[test]

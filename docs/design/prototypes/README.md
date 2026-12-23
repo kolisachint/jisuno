@@ -1,5 +1,8 @@
 # Prototypes and design log
 
+A record of v1 to v3. The current prototype is `../prototype/jisuno-v6.html`. These versions show voice commands and
+hands-free mode, which are gone (`../jisuno.md` §10, round 11).
+
 Clickable HTML prototypes of Jisuno, made to agree on the design before it is built. Each version
 is a single self-contained file: open it in a browser. A version is never edited once a newer one
 exists; changes go into the next version and are logged here.
@@ -11,7 +14,7 @@ from the budget in `../jisuno.md` §5, the desktop and its windows are fakes.
 |--|--|--|--|
 | v1 | 2026-11-26 | `v1.html` | superseded by v2 |
 | v2 | 2026-11-26 | `v2.html` | superseded by v3 |
-| v3 | 2026-11-26 | `v3.html` | current, signed off 2026-11-26; spec in `../app-ui.md` |
+| v3 | 2026-11-26 | `v3.html` | superseded; signed off 2026-11-26 |
 
 ## v3: app UI spec and full clickable flow (2026-11-26)
 

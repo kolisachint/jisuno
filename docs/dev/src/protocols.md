@@ -93,7 +93,6 @@ Ids (`u64` little-endian) name a streaming utterance. One utterance runs at a ti
 | `0x14` | PARTIAL | id | `PARTIAL` (id and text) or `ERROR` |
 | `0x20` | TRANSCRIBE | `f32` samples | `FINAL` with id `0`, or `ERROR` |
 | `0x30` | STATUS | none | `STATUS` (JSON) |
-| `0x31` | PING | none | `PONG` |
 
 ### Replies (child to parent)
 
@@ -138,15 +137,13 @@ Errors: `{"ok":false,"error":"model not installed"}` for `warm` without the mode
 
 | File | Schema | Defaults | Notes |
 |---|---|---|---|
-| `settings.json` | `crates/jisuno-logic/schemas/settings.schema.json` | `crates/jisuno-logic/defaults/settings.json` | `deny_unknown_fields`: an unknown key rejects the file. |
+| `settings.json` | `crates/jisuno-logic/schemas/settings.schema.json` | `crates/jisuno-logic/defaults/settings.json` | An unknown key rejects the file. Keys from older versions are skipped. |
 | `keybindings.json` | `schemas/keybindings.schema.json` | `defaults/keybindings.json` | `{"$schema", "bindings": [...]}`. |
 | `theme.json` | `schemas/theme.schema.json` | `defaults/theme.json` | Every key is optional. |
-| `voice-control-config.json` | `schemas/voice-control-config.schema.json` | `defaults/voice-control-config.json` | `version` (must be `1`) and `commands`. Validated by `jisuno-logic/src/voice_control/`. |
 
 The first run writes the defaults and the schemas (`embedded_app_files` in `app/config.rs`). The schema files
 are embedded in the binary. Keys, values and the user meaning are in the
-[config file reference](../../user/src/config-files.md). The voice-command format is in
-`docs/design/voice-control.md` §3, and the validation rules are in §7.
+[config file reference](../../user/src/config-files.md).
 
-Parse errors name the file, the line and the problem, for example `keybindings.json:12: unknown key "hald"`.
-The parsers keep line numbers, so `jisuno control validate` and the HUD report the same line.
+Parse errors name the file, the line and the problem, for example `keybindings.json:12: Unknown key "hald" in "hald"`.
+The overlay and Settings show the same line.

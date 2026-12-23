@@ -51,11 +51,8 @@ Jisuno does not check for updates. To update, download the new zip from Releases
 
 ## First run
 
-When you first open Jisuno, the Welcome window opens. It:
+When you first open Jisuno, Setup opens and goes one step at a time: the speech model (about 1 GB), then
+[permissions](permissions.md) on macOS or the [dictation key](linux.md#4-the-dictation-key) on Linux, then a box to
+try it in.
 
-1. Checks each permission and links to the right System Settings pane. See
-   [Permissions](permissions.md).
-2. Writes the four config files in full, with every key set to its default, plus a copy of the
-   JSON Schemas in `~/.config/jisuno/schemas/`. This needs no network. See
-   [Config files](config-files.md).
-3. Offers the model download, about 650 MB. See [Models](models.md).
+Jisuno writes its [config files](config-files.md) with every key set to its default. This needs no network.

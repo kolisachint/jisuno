@@ -4,7 +4,7 @@ Three documents, three audiences. Start with the one you need.
 
 | Folder | Book | For | Start at |
 |---|---|---|---|
-| [`user/`](user/src/SUMMARY.md) | mdBook: user guide | People who use Jisuno: install, permissions, dictation, voice commands, settings, config files, agents, FAQ | [Introduction](user/src/introduction.md) |
+| [`user/`](user/src/SUMMARY.md) | mdBook: user guide | People who use Jisuno: install, permissions, dictation, settings, config files, scripts, FAQ | [Introduction](user/src/introduction.md) |
 | [`dev/`](dev/src/SUMMARY.md) | mdBook: developer guide | People who build, test, release or change the code: architecture, build, tests, performance, protocols, decisions | [Introduction](dev/src/introduction.md) |
 | [`design/`](design/README.md) | Design record (Markdown) | Decisions and specs, signed off. The code follows these documents. | [README](design/README.md) |
 

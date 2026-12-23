@@ -32,8 +32,6 @@ pub const KEYBINDINGS_DEFAULTS: &str = include_str!("../defaults/keybindings.jso
 pub const KEYBINDINGS_SCHEMA: &str = include_str!("../schemas/keybindings.schema.json");
 pub const THEME_DEFAULTS: &str = include_str!("../defaults/theme.json");
 pub const THEME_SCHEMA: &str = include_str!("../schemas/theme.schema.json");
-pub const VOICE_CONTROL_DEFAULTS: &str = include_str!("../defaults/voice-control-config.json");
-pub const VOICE_CONTROL_SCHEMA: &str = include_str!("../schemas/voice-control-config.schema.json");
 
 /// Every embedded file with its name under the config dir, in first-run write order.
 pub fn first_run_files() -> Vec<EmbeddedFile> {
@@ -61,14 +59,6 @@ pub fn first_run_files() -> Vec<EmbeddedFile> {
         EmbeddedFile {
             name: "schemas/theme.schema.json",
             contents: THEME_SCHEMA,
-        },
-        EmbeddedFile {
-            name: "voice-control-config.json",
-            contents: VOICE_CONTROL_DEFAULTS,
-        },
-        EmbeddedFile {
-            name: "schemas/voice-control-config.schema.json",
-            contents: VOICE_CONTROL_SCHEMA,
         },
     ]
 }

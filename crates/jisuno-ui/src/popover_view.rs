@@ -1,369 +1,347 @@
-//! The menu bar popover view (macOS and Linux): renders a [`PopoverModel`] at the
-//! popover width (`POPOVER_W`, `app-ui.md` §4) with the shared Settings cards in
-//! miniature (`spec-ui.md` B). System fonts (see `tokens::ui_font`), like the HUD.
+//! The panel view (macOS and Linux): renders a [`PopoverModel`] at
+//! [`POPOVER_W`].
 //!
 //! The view emits [`PopoverIntent`]s through the callback; the host performs
 //! them and feeds updated models back.
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, rgb, Div, FontWeight};
+use gpui::{div, prelude::*, px, rgb, Div};
 
 use crate::components::{
-    badge, body, button, caption, card, group_label, key_cap, mic_orb, notice, status_dot,
-    ButtonKind, Tap, Tone,
+    badge, body, button, caption, card, check_mark, group_label, key_cap, label, mark_tile, notice,
+    progress_bar, status_pill, tinted, title, word_text, ButtonKind, Tap, Tone,
 };
-use crate::popover_model::{ModelPresence, PermissionPane, PopoverIntent, PopoverModel};
-use crate::settings_model::{split_model_ref, with_latency};
+use crate::hud_model::finished_spans;
+use crate::icons::{icon, Icon};
+use crate::popover_model::{PopoverIntent, PopoverModel, RecentItem};
+use crate::status_model::{ModelAction, ModelPresence, NeedCard, System};
 use crate::tokens::{
-    ui_font, Theme, BODY, CARD_RADIUS, CONTROL_MIN_H, POPOVER_ORB, POPOVER_PAD, POPOVER_W,
-    RADIUS_CONTROL,
+    ui_font, Theme, CARD_RADIUS, POPOVER_MARK, POPOVER_PAD, POPOVER_W, RADIUS_CONTROL,
+    RADIUS_WINDOW,
 };
-use jisuno_logic::keybindings::Platform;
 
-/// Host callback: receives the intent plus the GPUI window/app so the
-/// host can update its state (`entity.update(cx, …)`) and perform the
-/// file/OS side of the intent.
+/// Host callback: the intent plus the GPUI window and app.
 pub type PopoverEmit = Rc<dyn Fn(PopoverIntent, &mut gpui::Window, &mut gpui::App)>;
 
-/// Rows of a popover card are at least this high.
-const ROW_MIN_H: f32 = 30.0;
+/// Rows of a panel card are at least this high.
+const ROW_MIN_H: f32 = 34.0;
 
 fn emit_tap(on_intent: &PopoverEmit, intent: PopoverIntent) -> Tap {
     let on_intent = on_intent.clone();
-    Rc::new(move |window: &mut gpui::Window, cx: &mut gpui::App| {
-        on_intent(intent.clone(), window, cx);
-    })
+    Rc::new(move |window, cx| on_intent(intent.clone(), window, cx))
 }
 
-/// The tone name from [`ModelState::line`] as a [`Tone`].
-fn tone_from(name: &str) -> Tone {
-    match name {
-        "ok" => Tone::Ok,
-        "warning" => Tone::Warning,
-        "caution" => Tone::Caution,
-        _ => Tone::Soft,
-    }
+/// Run `tap` on click, with a hover wash.
+fn tappable(row: Div, theme: &Theme, tap: Tap) -> Div {
+    let hover = tinted(theme.palette.text, 0.05);
+    row.cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            tap(window, cx)
+        })
 }
 
-/// A popover group: small uppercase label over its card.
-fn group(title: &str, rows: Vec<Div>, theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(group_label(title, theme))
-        .child(card(rows, theme))
-}
-
-/// A popover row that runs `tap` on click (none for a plain row): 30 pt high
-/// minimum, 10 pt side padding, a hover wash when clickable.
-fn prow(theme: &Theme, tap: Option<Tap>, child: Div) -> Div {
-    let mut row = div()
-        .flex()
-        .items_center()
-        .min_h(px(ROW_MIN_H))
-        .px(px(10.0))
-        .py(px(5.0))
-        .child(child);
-    if let Some(tap) = tap {
-        let hover = crate::components::tinted(theme.palette.text, 0.05);
-        row = row
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                move |_, window: &mut gpui::Window, cx: &mut gpui::App| {
-                    tap(window, cx);
-                },
-            );
-    }
-    row
-}
-
-/// A popover row: `min_h` 30, 10 pt side padding, content in a flex row.
-fn line(child: Div) -> Div {
+/// A panel row: content in a flex row, 12 pt side padding.
+fn line() -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(8.0))
         .min_h(px(ROW_MIN_H))
-        .px(px(10.0))
-        .py(px(5.0))
-        .child(child)
+        .px(px(12.0))
+        .py(px(6.0))
 }
 
-/// Render the popover. `on_intent` receives every interaction.
+/// Text that takes the free width and ends in an ellipsis.
+fn stretch(child: impl IntoElement) -> Div {
+    div().flex_1().min_w(px(0.0)).truncate().child(child)
+}
+
+/// Render the panel. `on_intent` receives every interaction.
 pub fn popover_view(model: &PopoverModel, theme: &Theme, on_intent: PopoverEmit) -> Div {
+    let card = model.status.need_card();
     let mut root = div()
+        .relative()
         .w(px(POPOVER_W))
         .bg(rgb(theme.palette.popover))
-        .rounded(px(CARD_RADIUS))
-        .p(px(POPOVER_PAD + 2.0))
+        .border_1()
+        .border_color(rgb(theme.palette.border))
+        .rounded(px(RADIUS_WINDOW))
+        .p(px(POPOVER_PAD))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(header(model, theme))
-        .child(model_section(model, theme, &on_intent))
-        .child(permissions_section(model, theme, &on_intent));
-    if let Some(holder) = &model.secure_input_holder {
+        .gap(px(10.0))
+        .children(card.as_ref().map(|card| need_card(card, theme, &on_intent)))
+        .child(header(model, theme, &on_intent));
+    if card.is_none() {
+        root = root.child(key_line(model, theme));
+    }
+    if let Some(app) = &model.status.key_paused_by {
         root = root.child(notice(
-            format!("Secure input on ({holder}) · keys paused"),
+            format!("{app} has a password field open. The hold key works again when it closes."),
             Tone::Caution,
             theme,
         ));
     }
-    root = root.child(recent_section(model, theme, &on_intent));
-    root = root.child(footer(theme, &on_intent));
-    if let Some(toast) = &model.toast {
-        root = root.child(
-            div()
-                .rounded(px(RADIUS_CONTROL))
-                .px(px(10.0))
-                .py(px(6.0))
-                .bg(rgb(theme.palette.chip))
-                .border_1()
-                .border_color(rgb(theme.palette.chip_line))
-                .text_size(px(12.0))
-                .font_family(ui_font())
-                .text_color(rgb(theme.palette.text))
-                .child(toast.clone()),
-        );
+    if card.is_none() {
+        root = root.child(access(model, theme, &on_intent));
     }
-    root
+    root.child(recent(model, theme, &on_intent))
+        .child(footer(model, theme, &on_intent))
+        .children(model.toast.as_ref().map(|toast| {
+            div()
+                .absolute()
+                .bottom(px(52.0))
+                .left_0()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .rounded(px(RADIUS_CONTROL))
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .bg(rgb(theme.palette.text))
+                        .text_size(px(12.0))
+                        .font_family(ui_font())
+                        .text_color(rgb(theme.palette.bg))
+                        .child(toast.clone()),
+                )
+        }))
 }
 
-fn header(model: &PopoverModel, theme: &Theme) -> Div {
-    let (tone, line_copy) = model.model.line();
+/// The card that asks for what is missing, one button per row.
+fn need_card(card: &NeedCard, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    let warning = theme.palette.warning;
+    let rows = card.rows.iter().map(|(name, fix)| {
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(28.0))
+            .child(stretch(body(*name, theme)));
+        match fix {
+            Some(fix) => row.child(button(
+                fix.label(),
+                ButtonKind::Primary,
+                theme,
+                true,
+                Some(emit_tap(on_intent, PopoverIntent::Fix(*fix))),
+            )),
+            None => row.child(check_mark(theme)),
+        }
+    });
     div()
+        .rounded(px(CARD_RADIUS))
+        .p(px(12.0))
+        .bg(tinted(warning, 0.09))
+        .border_1()
+        .border_color(tinted(warning, 0.45))
         .flex()
-        .items_center()
+        .flex_col()
         .gap(px(10.0))
-        .px(px(6.0))
-        .pt(px(4.0))
-        .child(mic_orb(POPOVER_ORB))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .min_w(px(0.0))
-                .flex_1()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_family(ui_font())
-                        .text_color(rgb(theme.palette.text))
-                        .child("Jisuno"),
-                )
-                .child(caption(friendly_model_name(&model.model_name), theme))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .min_w(px(0.0))
-                        .child(status_dot(tone_from(tone), theme))
-                        .child(caption(line_copy, theme)),
-                ),
+                .child(label(card.title.clone(), theme))
+                .child(caption(card.text.clone(), theme)),
         )
+        .children(rows)
 }
 
-/// The display name for a `ModelRef` string (`parakeet-tdt-0.6b-v3-int8` →
-/// `Parakeet TDT 0.6B v3`; `…int8@560` → `Nemotron Speech Streaming 0.6B · 560 ms`).
-/// Unknown ids show as they are.
-fn friendly_model_name(model_ref: &str) -> String {
-    match split_model_ref(model_ref) {
-        (Some(id), latency) => with_latency(id.name(), latency),
-        (None, _) => model_ref.to_string(),
-    }
-}
-
-fn model_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
-    let (tone, state_copy) = model.model.line();
-    let (intent, kind) = match &model.model.presence {
-        ModelPresence::NotDownloaded => (Some(PopoverIntent::DownloadModel), ButtonKind::Primary),
-        ModelPresence::Warm => (Some(PopoverIntent::UnloadModel), ButtonKind::Secondary),
-        ModelPresence::Cold => (Some(PopoverIntent::WarmModel), ButtonKind::Secondary),
-        ModelPresence::Downloading { .. } | ModelPresence::Cancelling | ModelPresence::Loading => {
-            (None, ButtonKind::Secondary)
-        }
+fn header(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    let status = &model.status;
+    let (tone, headline) = status.headline();
+    let (action, enabled) = status.model.action();
+    let kind = if action == ModelAction::Download {
+        ButtonKind::Primary
+    } else {
+        ButtonKind::Secondary
     };
-    // Busy (downloading, cancelling or loading): the label stays, the button is inert.
-    let idle = model.model.action_enabled();
-    let tap = intent
-        .filter(|_| idle)
-        .map(|intent| emit_tap(on_intent, intent));
-    let mut action = div().flex().items_center().gap(px(6.0)).flex_shrink_0();
-    if idle && model.model.action_label() == "Warm model" {
-        action = action.child(key_cap("⌃⌥W", theme));
-    }
-    action = action.child(button(model.model.action_label(), kind, theme, idle, tap));
-    let info = div()
+    let tap = enabled.then(|| emit_tap(on_intent, PopoverIntent::Model(action)));
+    let mut column = div()
+        .flex_1()
+        .min_w(px(0.0))
         .flex()
-        .items_center()
-        .gap(px(6.0))
-        .min_w(px(0.0))
-        .flex_1()
-        .child(status_dot(tone_from(tone), theme))
+        .flex_col()
+        .gap(px(4.0))
         .child(
-            div()
-                .min_w(px(0.0))
-                .text_size(px(BODY.size))
-                .font_family(ui_font())
-                .text_color(rgb(theme.palette.text))
-                .child(state_copy),
-        );
-    group("Model", vec![line(info).child(action)], theme)
-}
-
-fn permissions_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
-    let rows = model
-        .permissions
-        .rows()
-        .into_iter()
-        .map(|(pane, allowed)| permission_row(pane, allowed, theme, on_intent))
-        .collect();
-    group("Permissions", rows, theme)
-}
-
-fn permission_row(
-    pane: PermissionPane,
-    allowed: bool,
-    theme: &Theme,
-    on_intent: &PopoverEmit,
-) -> Div {
-    let name = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .truncate()
-        .child(body(pane.name().to_string(), theme));
-    if allowed {
-        prow(
-            theme,
-            None,
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .w_full()
-                .min_h(px(ROW_MIN_H))
-                .child(name)
-                .child(badge("Allowed", Tone::Ok, theme)),
+                .justify_between()
+                .child(title("Jisuno", theme))
+                .child(status_pill(headline, tone, theme)),
         )
-    } else {
-        // No System Settings deep link on Linux: the row is inert (no tap,
-        // no chevron), only the badge answers it.
-        let link = pane.settings_link(Platform::current());
-        let tap = link.map(|_| emit_tap(on_intent, PopoverIntent::OpenPermissionPane(pane)));
-        let mut content = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .w_full()
-            .min_h(px(ROW_MIN_H))
-            .child(name)
-            .child(badge("Not allowed", Tone::Warning, theme));
-        if link.is_some() {
-            content = content.child(
-                div()
-                    .text_size(px(BODY.size))
-                    .text_color(rgb(theme.palette.soft))
-                    .child("›"),
-            );
-        }
-        prow(theme, tap, content)
+        .child(caption(status.detail(), theme))
+        .child(
+            div()
+                .flex()
+                .mt(px(6.0))
+                .child(button(action.label(), kind, theme, enabled, tap)),
+        );
+    if let ModelPresence::Downloading { percent } = status.model {
+        column = column.child(div().mt(px(6.0)).child(progress_bar(percent, theme)));
+    }
+    div()
+        .flex()
+        .gap(px(12.0))
+        .p(px(12.0))
+        .rounded(px(CARD_RADIUS))
+        .bg(rgb(theme.palette.panel))
+        .border_1()
+        .border_color(rgb(theme.palette.border))
+        .child(mark_tile(POPOVER_MARK))
+        .child(column)
+}
+
+/// How to dictate, in one line.
+fn key_line(model: &PopoverModel, theme: &Theme) -> Div {
+    let line = div().flex().items_center().gap(px(6.0)).px(px(4.0));
+    match &model.status.dictate_key {
+        Some(key) => line
+            .child(caption("Hold", theme))
+            .child(key_cap(key.clone(), theme))
+            .child(caption("and speak. Let go to insert.", theme)),
+        None => line.child(caption("Set a dictation key in Settings.", theme)),
     }
 }
 
-fn recent_section(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
-    let rows = model.recent_rows();
-    let mut items: Vec<Div> = Vec::new();
-    if rows.is_empty() {
-        items.push(line(caption("Nothing yet.".to_string(), theme)));
+/// What the system allows: one line, the details on click.
+fn access(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    let (name, state) = match model.status.system {
+        System::MacOs => ("Permissions", "Both allowed"),
+        System::Omarchy => ("Omarchy", "Connected"),
+        System::Linux => ("Hyprland", "Connected"),
+    };
+    let chevron = if model.access_open {
+        Icon::ChevronDown
+    } else {
+        Icon::Chevron
+    };
+    let mut rows = vec![tappable(
+        line()
+            .child(check_mark(theme))
+            .child(stretch(body(name, theme)))
+            .child(caption(state, theme))
+            .child(icon(chevron, 13.0, theme.palette.soft)),
+        theme,
+        emit_tap(on_intent, PopoverIntent::ToggleAccess),
+    )];
+    if model.access_open {
+        let word = match model.status.system {
+            System::MacOs => ["Allowed", "Allowed"],
+            System::Omarchy | System::Linux => ["Found", "Jisuno"],
+        };
+        rows.extend(model.access_names().iter().zip(word).map(|(name, word)| {
+            line()
+                .child(stretch(body(*name, theme)))
+                .child(badge(word, Tone::Ok, theme))
+        }));
     }
-    for (index, item) in rows.iter().enumerate() {
-        let mut content = div()
+    card(rows, theme)
+}
+
+fn recent(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    let rows = if model.recent.is_empty() {
+        vec![div()
             .flex()
-            .items_center()
-            .gap(px(8.0))
-            .w_full()
-            .min_h(px(CONTROL_MIN_H - 4.0))
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(12.0))
+            .child(icon(Icon::Microphone, 18.0, theme.dictate_text))
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate()
-                    .child(body(item.display_text(), theme)),
-            );
-        if let Some(tag) = item.tag() {
-            let tone = if item.failed {
-                Tone::Caution
-            } else {
-                Tone::Soft
-            };
-            content = content.child(badge(tag, tone, theme));
-        }
-        items.push(prow(
-            theme,
-            Some(emit_tap(on_intent, PopoverIntent::CopyRecent(index))),
-            content,
-        ));
-    }
-    let mut section = div()
+                    .child(label("Nothing yet", theme))
+                    .child(caption(
+                        "Your last five dictations show here until you quit.",
+                        theme,
+                    )),
+            )]
+    } else {
+        model
+            .recent
+            .iter()
+            .enumerate()
+            .map(|(index, item)| recent_row(index, item, theme, on_intent))
+            .collect()
+    };
+    let hint = (!model.recent.is_empty()).then(|| caption("click to copy", theme));
+    div()
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .child(group_label("Recent · memory only", theme));
-    section = section.child(card(items, theme));
-    section.child(caption(
-        "Recent is kept in memory until you quit".to_string(),
-        theme,
-    ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(6.0))
+                .child(group_label("Recent, kept in memory only", theme))
+                .children(hint),
+        )
+        .child(card(rows, theme))
 }
 
-/// A footer row: the label plus an optional key hint. Linux shows the
-/// Hyprland bind for Settings; Quit has no bind there, so no hint.
-fn footer_row(
-    label: &str,
-    hint: Option<&str>,
-    intent: PopoverIntent,
-    theme: &Theme,
-    on_intent: &PopoverEmit,
-) -> Div {
-    let mut row = div()
-        .flex()
-        .items_center()
-        .w_full()
-        .min_h(px(ROW_MIN_H))
-        .child(div().flex_1().child(body(label.to_string(), theme)));
-    if let Some(hint) = hint {
-        row = row.child(key_cap(hint, theme));
+fn recent_row(index: usize, item: &RecentItem, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    let text = div()
+        .text_size(px(crate::tokens::BODY.size))
+        .line_height(px(crate::tokens::BODY.line))
+        .truncate()
+        .child(word_text(
+            &finished_spans(&item.text, &item.word_confidence),
+            theme,
+        ));
+    let mut row = line()
+        .child(icon(Icon::Microphone, 13.0, theme.dictate_text))
+        .child(stretch(text));
+    if item.not_inserted {
+        row = row.child(badge("not inserted", Tone::Warning, theme));
     }
-    prow(theme, Some(emit_tap(on_intent, intent)), row)
+    tappable(
+        row.child(icon(Icon::Copy, 13.0, theme.palette.soft)),
+        theme,
+        emit_tap(on_intent, PopoverIntent::CopyRecent(index)),
+    )
 }
 
-fn footer(theme: &Theme, on_intent: &PopoverEmit) -> Div {
-    // The Settings bind is Ctrl+Alt+, on both platforms; only the label
-    // differs (the Linux UI has no ⌃ glyph). Quit is unbound on Linux.
-    let linux = Platform::current() == Platform::Linux;
-    card(
-        vec![
-            footer_row(
-                "Settings…",
-                Some(if linux { "Ctrl+Alt+," } else { "⌃⌥," }),
-                PopoverIntent::OpenSettings,
-                theme,
-                on_intent,
-            ),
-            footer_row(
-                "Quit Jisuno",
-                if linux { None } else { Some("⌘Q") },
-                PopoverIntent::Quit,
-                theme,
-                on_intent,
-            ),
-        ],
-        theme,
-    )
+fn footer(model: &PopoverModel, theme: &Theme, on_intent: &PopoverEmit) -> Div {
+    // Quit has no key on Linux, so no hint there.
+    let quit = (model.status.system == System::MacOs).then(|| "⌘Q".to_string());
+    let item = |name: &'static str, hint: Option<String>, intent| {
+        tappable(
+            div()
+                .flex_auto()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .min_h(px(32.0))
+                .pl(px(12.0))
+                .pr(px(10.0))
+                .rounded(px(9.0))
+                .bg(rgb(theme.palette.panel))
+                .border_1()
+                .border_color(rgb(theme.palette.border))
+                .child(body(name, theme))
+                .children(hint.map(|hint| key_cap(hint, theme))),
+            theme,
+            emit_tap(on_intent, intent),
+        )
+    };
+    div()
+        .flex()
+        .gap(px(8.0))
+        .child(item(
+            "Settings",
+            model.settings_key.clone(),
+            PopoverIntent::OpenSettings,
+        ))
+        .child(item("Quit", quit, PopoverIntent::Quit))
 }

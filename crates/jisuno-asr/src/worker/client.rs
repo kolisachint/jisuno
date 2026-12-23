@@ -66,7 +66,6 @@ struct Pending {
     partial: HashMap<u64, HypWaiter>,
     load: Option<mpsc::Sender<Result<u64, String>>>,
     status: Option<mpsc::Sender<String>>,
-    pong: Option<mpsc::Sender<()>>,
 }
 
 /// Parent-side handle to one helper child. `Drop` kills and reaps the child.
@@ -241,28 +240,6 @@ impl AsrWorker {
         }
     }
 
-    /// Round-trip check; the child answers PONG.
-    pub fn ping(&self, timeout: Duration) -> anyhow::Result<()> {
-        self.check_alive()?;
-        let (tx, rx) = mpsc::channel::<()>();
-        {
-            let mut p = self.pending.lock().expect("pending mutex poisoned");
-            if p.pong.is_some() {
-                return Err(anyhow!("a worker PING is already in flight"));
-            }
-            p.pong = Some(tx);
-        }
-        self.send(REQ_PING, &[])?;
-        match rx.recv_timeout(timeout) {
-            Ok(()) => Ok(()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.pending.lock().expect("pending mutex poisoned").pong = None;
-                Err(self.timeout_or_crash("PING"))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(WorkerCrashed.into()),
-        }
-    }
-
     /// Ask the child to exit (it replies, then exits 0), wait up to 2 s,
     /// then kill and reap. The OS reclaims the whole child RSS on exit —
     /// that is the point of the helper process.
@@ -333,7 +310,7 @@ impl AsrWorker {
 
     /// A call that got no reply: blame the child when it is dead, else a
     /// [`WorkerTimedOut`]. LOAD and hypothesis waiters stay registered (a late
-    /// reply is dropped); STATUS and PING free theirs.
+    /// reply is dropped); STATUS frees its own.
     fn timeout_or_crash(&self, what: &str) -> anyhow::Error {
         if self.is_alive() {
             WorkerTimedOut {
@@ -427,11 +404,6 @@ fn reader_loop(stdout: impl std::io::Read, pending: Arc<Mutex<Pending>>) {
             REP_STATUS => {
                 if let Some(tx) = p.status.take() {
                     let _ = tx.send(String::from_utf8(payload).unwrap_or_default());
-                }
-            }
-            REP_PONG => {
-                if let Some(tx) = p.pong.take() {
-                    let _ = tx.send(());
                 }
             }
             _ => {}

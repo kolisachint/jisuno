@@ -152,7 +152,6 @@ export function resolveJisunoBin(): string {
 ## Notes
 
 - The TUI reads only the stdout protocol. Keep that contract as it is.
-- The client's own silence countdown uses 600 ms, which matches `serve`'s default `--silence-ms`. It is
-  not the 500 ms hands-free setting from the desktop app.
+- The client's own silence countdown uses 600 ms, which matches `serve`'s default `--silence-ms`.
 - `VoiceDaemon.dispose()` sends `SHUTDOWN`, waits briefly, then kills the process. Call it once, when
   the TUI exits, not for each press.

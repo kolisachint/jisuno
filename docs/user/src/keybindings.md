@@ -1,101 +1,51 @@
 # Keybindings
 
-The keys below are the defaults. They are stored in `~/.config/jisuno/keybindings.json`. The file
-format and key spelling are in [Config files](config-files.md).
+The keys below are the defaults. They are stored in `~/.config/jisuno/keybindings.json`. The file format and key
+spelling are in [Config files](config-files.md).
 
 ## Default keys
 
-| Command | Key | File form | Hold | When | What it does |
-|---|---|---|---|---|---|
-| `voice.dictate` | Right ⌥ | `right_option` | yes | global | Hold, speak, release. The text goes into the focused app. |
-| `voice.command` | Right ⌘ | `right_cmd` | yes | global | Hold, say a phrase, release. Jisuno runs its steps. |
-| `model.warm` | ⌃⌥W | `ctrl+option+w` | no | global | Loads the model ahead of time. |
-| `voice.hands_free_toggle` | ⌃⌥Space | `ctrl+option+space` | no | global | Starts or stops hands-free dictation. |
-| `voice.pause` | ⌃⌥P | `ctrl+option+p` | no | `listening` | Pauses or resumes a hands-free session. |
-| `voice.cancel` | Esc | `escape` | no | listening | Cancels the current utterance. Nothing is inserted. |
-| `voice.cancel` | Esc | `escape` | no | confirming | Cancels the pending command. |
-| `voice.confirm` | Return | `return` | no | confirming | Runs the pending command. |
-| `jisuno.settings` | ⌃⌥, | `ctrl+option+,` | no | global | Opens Settings. |
+| Command | Key | File form | What it does |
+|---|---|---|---|
+| `voice.dictate` | Right ⌥ (Right Alt) | `right_option`, `"hold": true` | Hold, speak, let go. The text goes in at the cursor. |
+| `voice.cancel` | Esc | `escape`, `"when": "listening"` | Cancels while Jisuno listens. Nothing is inserted. |
+| `model.warm` | ⌃⌥W | `ctrl+option+w` | Loads the model ahead of time. |
+| `jisuno.settings` | ⌃⌥, | `ctrl+option+,` | Opens Settings. |
 
-Two commands have no default key: `model.unload` and `jisuno.menu`. Bind them in the file if you want
-a key.
+Two commands have no default key: `model.unload` and `jisuno.menu` (opens the panel).
 
-"global" means the binding works anywhere while Jisuno runs. "listening" means it works only while
-Jisuno is recording. "confirming" means it works only while a command waits for your confirmation.
-Esc and Return are not taken from other apps outside those two states.
+Esc is taken from the other apps only while Jisuno listens.
 
-## Linux
+## Rules for the hold key
 
-On Linux the keys come from Hyprland, not from Jisuno. `jisuno setup hyprland` writes the binds from this file to
-`~/.config/hypr/jisuno.conf` (or `~/.config/jisuno/shortcuts.lua` on Omarchy's lua layout). Right Alt and Right Super are the hold keys (`right_option`, `right_cmd` in the
-file). Esc and Return are bound only while a session is listening or confirming. Re-run `jisuno setup hyprland`
-after you change this file. Settings → Keybindings is read only on Linux. See [Linux](linux.md).
+- It works alone. If you press another key during the hold, the hold is dropped and the combination goes to the app.
+- A press shorter than 150 ms is a tap, and nothing happens.
+- It must be a modifier on the right side: `right_option`, `right_cmd`, `right_shift` or `right_ctrl`.
 
-## Rules for hold keys
+## Change a key
 
-- A hold key works alone. If another key is pressed during the hold, the hold is dropped and the key
-  combination goes to the app. Right Command + C copies in the app, and Jisuno does nothing.
-- The first hold key wins. Pressing the other hold key during a hold is ignored.
-- A release shorter than 150 ms is a tap, and nothing happens.
+- **macOS:** in **Settings → Keys**, click a key and press the new one. Esc cancels. If another command has that
+  key, the row names it, and **Use it here** moves the key. **Reset** brings the default back.
+- **Linux:** Hyprland owns the keys. Change them in `keybindings.json` and save. Jisuno writes them to Hyprland
+  again and reloads it. See [Linux](linux.md).
+- **By hand:** edit `key` in the file, or delete an entry to leave its command without a key.
 
-See [Dictation](dictation.md) for the details.
+A file with a mistake is not used. The keys from before stay, and the overlay and **Settings → Advanced** show the
+line.
 
 ## Reserved keys
 
-These keys cannot be bound. Jisuno rejects the file and keeps the last good one.
-
-| Key | Why | Message |
-|---|---|---|
-| Fn / Globe | Apple dictation uses it. | `Fn/Globe is reserved for Apple dictation · pick another key` |
-| A left modifier alone as a hold key | Left modifiers are used in everyday shortcuts. | `Hold keys must be a single right-side modifier (right_option, right_cmd, right_shift, right_ctrl)` |
-| ⌘Space | Spotlight | `cmd+space is a macOS system shortcut (Spotlight) · use another key` |
-| ⌃Space | Input source switch | `ctrl+space is a macOS system shortcut (input source) · use another key` |
-| ⌘Tab | App switcher | `cmd+tab is a macOS system shortcut (app switcher) · use another key` |
-| ⌘Q | Quits the app | `cmd+q quits the frontmost app · use another key` |
-| ⌘H | Hides the app | `cmd+h hides the frontmost app · use another key` |
-| Esc or Return with no `when` | They must stay free for other apps. | `escape/return need a "when" (listening or confirming) · unscoped escape/return is rejected` |
-| A plain letter with no modifier and no `when` | It would stop you typing. | `"<key>" types text · add a modifier or a "when"` |
-| Any other key as a hold key | Holds are modifiers only. | `Only a single right-side modifier can be a hold key` |
-| A chord as a hold key, such as `right_option+w` | A hold is one key alone. | `A hold binding is one key alone · remove the chord or drop "hold"` |
-
-Other file errors:
-
-- Two bindings with the same key and the same `when`: `Duplicate binding: "<key>" (when: <when|global>) is already bound to "<command>"`.
-- An unknown command ID: `Unknown command "<id>" · see the bindable commands list`.
-- A bad key spelling, wrong modifier order, or uppercase: `Unknown key`, `Modifiers must be in ctrl+option+shift+cmd order`, or `Keys are lowercase`.
-
-## Warnings
-
-Some keys are common app shortcuts: ⌘W, ⌘S, ⌘Z, ⌘C, ⌘V, ⌘X, ⌘A, ⌘M and ⌘,. You can bind them. Jisuno
-shows a warning badge next to the binding in Settings, because the binding takes the key from every
-app:
-
-```
-Warning: "cmd+s" is a common app shortcut (Save) · apps will stop getting it
-```
-
-## Command IDs
-
-| Command | What it does |
+| Key | Why |
 |---|---|
-| `voice.dictate` | Hold to dictate. Release inserts the text. |
-| `voice.command` | Hold to speak a command phrase. Release runs it. |
-| `voice.cancel` | Cancels the current utterance or the pending confirmation. |
-| `voice.confirm` | Runs the pending confirmed command. |
-| `voice.hands_free_toggle` | Starts or stops hands-free dictation. |
-| `voice.pause` | Pauses or resumes hands-free dictation. The dictation time limit stops while paused. |
-| `model.warm` | Loads the model ahead of time. |
-| `model.unload` | Unloads the model now. No default key. |
-| `jisuno.settings` | Opens Settings. |
-| `jisuno.menu` | Opens the menu bar popover. No default key. |
+| Fn or Globe | Apple dictation uses it |
+| A left modifier as the hold key | Everyday shortcuts use it |
+| ⌘Space, ⌃Space, ⌘Tab, ⌘Q, ⌘H | macOS uses them |
+| Esc or Return without `when` | Other apps need them |
+| A plain letter without a modifier | It would stop you typing |
 
-## Rebinding a key
+⌘W, ⌘S, ⌘Z, ⌘C, ⌘V, ⌘X, ⌘A, ⌘M and ⌘, are allowed, with a warning: other apps no longer get them.
 
-Use either method. Changes take effect at once.
+## Files from older versions
 
-- **In Settings → Keybindings.** Click the key of a binding, press the new chord (or hold the
-  right-side modifier for a hold key), and release. Press Esc to cancel and keep the old key. If the
-  key is already used, the row names the other command. Choose Replace to move the key, or Cancel.
-  Replace leaves the other command with no key.
-- **In `keybindings.json`.** Edit the `key` value, or delete an entry to unbind its command. Save the
-  file. An invalid file is rejected and the last good one stays live.
+Bindings for `voice.command`, `voice.confirm`, `voice.hands_free_toggle` and `voice.pause` are skipped. The rest of
+the file works as before, and you can delete those lines.

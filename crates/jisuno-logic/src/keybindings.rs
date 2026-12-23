@@ -205,11 +205,6 @@ impl Key {
         parse_key(raw)
     }
 
-    /// Canonical file spelling (`ctrl+option+w`, `right_option`).
-    pub fn to_file_string(&self) -> String {
-        self.file()
-    }
-
     /// Display form for the running platform (see [`Key::display_on`]).
     pub fn display(&self) -> String {
         self.display_on(Platform::current())
@@ -231,7 +226,7 @@ impl Key {
             }
             (Self::Chord { modifiers, key }, Platform::Linux) => {
                 let mut parts: Vec<&str> = modifiers.iter().map(|m| m.linux_name()).collect();
-                let name = key_token_display_linux(key);
+                let name = key_token_display(key);
                 parts.push(&name);
                 parts.join("+")
             }
@@ -239,7 +234,7 @@ impl Key {
     }
 
     /// Canonical file spelling (`ctrl+option+w`, `right_option`).
-    pub fn file(&self) -> String {
+    pub fn to_file_string(&self) -> String {
         match self {
             Self::Hold(side) => side.file_name().to_string(),
             Self::Chord { modifiers, key } => {
@@ -253,7 +248,7 @@ impl Key {
 
 impl Serialize for Key {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.file())
+        serializer.serialize_str(&self.to_file_string())
     }
 }
 
@@ -309,20 +304,8 @@ impl Hash for Key {
     }
 }
 
+/// A key token as printed on keycaps: words as words, letters and F-keys upper-cased.
 fn key_token_display(token: &str) -> String {
-    match token {
-        "space" => "Space".to_string(),
-        "escape" => "Esc".to_string(),
-        "return" => "Return".to_string(),
-        "tab" => "Tab".to_string(),
-        "delete" => "Delete".to_string(),
-        _ => token.to_uppercase(),
-    }
-}
-
-/// Linux spelling of a key token: letters and F-keys upper-cased, words as
-/// printed on keycaps.
-fn key_token_display_linux(token: &str) -> String {
     match token {
         "space" => "Space".to_string(),
         "escape" => "Esc".to_string(),
@@ -338,41 +321,41 @@ fn key_token_display_linux(token: &str) -> String {
 #[serde(rename_all = "lowercase")]
 pub enum When {
     Listening,
-    Confirming,
 }
 
 impl When {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Listening => "listening",
-            Self::Confirming => "confirming",
         }
     }
 
     fn from_str(s: &str) -> Option<Self> {
         match s {
             "listening" => Some(Self::Listening),
-            "confirming" => Some(Self::Confirming),
             _ => None,
         }
     }
 }
+
+/// Commands and contexts that earlier releases wrote and this one no longer
+/// has. A binding that names one is skipped with a warning, so an old file
+/// stays valid.
+const REMOVED_COMMANDS: &[&str] = &[
+    "voice.command",
+    "voice.confirm",
+    "voice.hands_free_toggle",
+    "voice.pause",
+];
+const REMOVED_WHENS: &[&str] = &["confirming"];
 
 /// Every bindable command id (§10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Command {
     #[serde(rename = "voice.dictate")]
     Dictate,
-    #[serde(rename = "voice.command")]
-    VoiceCommand,
     #[serde(rename = "voice.cancel")]
     Cancel,
-    #[serde(rename = "voice.confirm")]
-    Confirm,
-    #[serde(rename = "voice.hands_free_toggle")]
-    HandsFreeToggle,
-    #[serde(rename = "voice.pause")]
-    Pause,
     #[serde(rename = "model.warm")]
     Warm,
     #[serde(rename = "model.unload")]
@@ -384,20 +367,11 @@ pub enum Command {
 }
 
 impl Command {
-    /// Dotted command id used in the file.
-    /// Machine id from the §10 command list (`voice.dictate`).
-    pub fn as_str(self) -> &'static str {
-        self.id()
-    }
-
+    /// Command id used in the file (`voice.dictate`).
     pub fn id(self) -> &'static str {
         match self {
             Self::Dictate => "voice.dictate",
-            Self::VoiceCommand => "voice.command",
             Self::Cancel => "voice.cancel",
-            Self::Confirm => "voice.confirm",
-            Self::HandsFreeToggle => "voice.hands_free_toggle",
-            Self::Pause => "voice.pause",
             Self::Warm => "model.warm",
             Self::Unload => "model.unload",
             Self::Settings => "jisuno.settings",
@@ -408,11 +382,7 @@ impl Command {
     fn from_id(id: &str) -> Option<Self> {
         match id {
             "voice.dictate" => Some(Self::Dictate),
-            "voice.command" => Some(Self::VoiceCommand),
             "voice.cancel" => Some(Self::Cancel),
-            "voice.confirm" => Some(Self::Confirm),
-            "voice.hands_free_toggle" => Some(Self::HandsFreeToggle),
-            "voice.pause" => Some(Self::Pause),
             "model.warm" => Some(Self::Warm),
             "model.unload" => Some(Self::Unload),
             "jisuno.settings" => Some(Self::Settings),
@@ -608,6 +578,17 @@ pub fn parse_with_warnings(text: &str) -> Result<(Keybindings, Vec<Diagnostic>),
             },
         };
 
+        let when_raw = object.get("when").and_then(|w| w.as_str());
+        let removed_when = when_raw.filter(|w| REMOVED_WHENS.contains(w));
+        if REMOVED_COMMANDS.contains(&command_raw) || removed_when.is_some() {
+            let gone = removed_when.unwrap_or(command_raw);
+            warnings.push(Diagnostic::warning(
+                line,
+                format!("\"{key_raw}\" is for \"{gone}\", which Jisuno no longer has · skipped"),
+            ));
+            continue;
+        }
+
         let mut when_invalid = false;
         let when: Option<When> = match object.get("when") {
             None => None,
@@ -621,7 +602,7 @@ pub fn parse_with_warnings(text: &str) -> Result<(Keybindings, Vec<Diagnostic>),
                     None => {
                         errors.push(Diagnostic::error(
                             line,
-                            format!("Unknown when \"{w}\" · use listening or confirming"),
+                            format!("Unknown when \"{w}\" · the only context is listening"),
                         ));
                         when_invalid = true;
                         None
@@ -914,7 +895,7 @@ fn reserved_check(key: &Key, raw: &str, hold: bool, when: Option<When>) -> Optio
         )
     {
         return Some(
-            "escape/return need a \"when\" (listening or confirming) · unscoped escape/return is rejected"
+            "escape/return need \"when\": \"listening\" · unscoped escape/return is rejected"
                 .to_string(),
         );
     }
@@ -1003,7 +984,7 @@ mod tests {
     #[test]
     fn defaults_match_section_3_table() {
         let bindings = defaults();
-        assert_eq!(bindings.bindings.len(), 9);
+        assert_eq!(bindings.bindings.len(), 4);
         let rows = [
             (
                 Key::Hold(HoldSide::RightOption),
@@ -1012,10 +993,13 @@ mod tests {
                 Command::Dictate,
             ),
             (
-                Key::Hold(HoldSide::RightCmd),
-                true,
-                None,
-                Command::VoiceCommand,
+                Key::Chord {
+                    modifiers: vec![],
+                    key: "escape".into(),
+                },
+                false,
+                Some(When::Listening),
+                Command::Cancel,
             ),
             (
                 Key::Chord {
@@ -1025,51 +1009,6 @@ mod tests {
                 false,
                 None,
                 Command::Warm,
-            ),
-            (
-                Key::Chord {
-                    modifiers: vec![Modifier::Ctrl, Modifier::Opt],
-                    key: "space".into(),
-                },
-                false,
-                None,
-                Command::HandsFreeToggle,
-            ),
-            (
-                Key::Chord {
-                    modifiers: vec![],
-                    key: "escape".into(),
-                },
-                false,
-                Some(When::Listening),
-                Command::Cancel,
-            ),
-            (
-                Key::Chord {
-                    modifiers: vec![],
-                    key: "escape".into(),
-                },
-                false,
-                Some(When::Confirming),
-                Command::Cancel,
-            ),
-            (
-                Key::Chord {
-                    modifiers: vec![],
-                    key: "return".into(),
-                },
-                false,
-                Some(When::Confirming),
-                Command::Confirm,
-            ),
-            (
-                Key::Chord {
-                    modifiers: vec![Modifier::Ctrl, Modifier::Opt],
-                    key: "p".into(),
-                },
-                false,
-                Some(When::Listening),
-                Command::Pause,
             ),
             (
                 Key::Chord {
@@ -1165,15 +1104,15 @@ mod tests {
     fn reserved_unscoped_escape() {
         expect_error(
             &single_binding("escape", false, None, "voice.cancel"),
-            "escape/return need a \"when\" (listening or confirming) · unscoped escape/return is rejected",
+            "escape/return need \"when\": \"listening\" · unscoped escape/return is rejected",
         );
     }
 
     #[test]
     fn reserved_unscoped_return() {
         expect_error(
-            &single_binding("return", false, None, "voice.confirm"),
-            "escape/return need a \"when\" (listening or confirming) · unscoped escape/return is rejected",
+            &single_binding("return", false, None, "voice.cancel"),
+            "escape/return need \"when\": \"listening\" · unscoped escape/return is rejected",
         );
     }
 
@@ -1216,7 +1155,7 @@ mod tests {
     fn duplicate_key_when_scoped() {
         let text = "{\"bindings\": [\
             {\"key\": \"escape\", \"when\": \"listening\", \"command\": \"voice.cancel\"}, \
-            {\"key\": \"escape\", \"when\": \"listening\", \"command\": \"voice.confirm\"}]}";
+            {\"key\": \"escape\", \"when\": \"listening\", \"command\": \"model.unload\"}]}";
         expect_error(
             text,
             "Duplicate binding: \"escape\" (when: listening) is already bound to \"voice.cancel\"",
@@ -1293,14 +1232,6 @@ mod tests {
                 key: "f5".into(),
             }
         );
-    }
-
-    #[test]
-    fn same_key_different_when_is_ok() {
-        let text = "{\"bindings\": [\
-            {\"key\": \"escape\", \"when\": \"listening\", \"command\": \"voice.cancel\"}, \
-            {\"key\": \"escape\", \"when\": \"confirming\", \"command\": \"voice.cancel\"}]}";
-        assert!(parse(text).is_ok());
     }
 
     #[test]
@@ -1399,10 +1330,6 @@ mod tests {
             bindings.lookup(&esc, Some(When::Listening)),
             Some(Command::Cancel)
         );
-        assert_eq!(
-            bindings.lookup(&esc, Some(When::Confirming)),
-            Some(Command::Cancel)
-        );
 
         let missing = Key::Chord {
             modifiers: vec![Modifier::Cmd],
@@ -1423,10 +1350,6 @@ mod tests {
             .expect("must clash");
         assert_eq!(clash.command, Command::Cancel);
         assert!(bindings.conflict(&esc, None).is_none());
-        let clash = bindings
-            .conflict(&esc, Some(When::Confirming))
-            .expect("must clash");
-        assert_eq!(clash.command, Command::Cancel);
     }
 
     #[test]
@@ -1522,7 +1445,7 @@ mod tests {
         // `when` must not add the reserved-key error.
         expect_error(
             &single_binding("j", false, Some("sleeping"), "model.warm"),
-            "Unknown when \"sleeping\" · use listening or confirming",
+            "Unknown when \"sleeping\" · the only context is listening",
         );
     }
 
@@ -1552,9 +1475,7 @@ mod tests {
     #[test]
     fn settings_recorder_api() {
         assert_eq!(When::Listening.as_str(), "listening");
-        assert_eq!(When::Confirming.as_str(), "confirming");
-        assert_eq!(Command::Dictate.as_str(), "voice.dictate");
-        assert_eq!(Command::Dictate.id(), Command::Dictate.as_str());
+        assert_eq!(Command::Dictate.id(), "voice.dictate");
 
         let bindings = defaults();
         let escape = Key::parse("escape").expect("escape must parse");
@@ -1563,7 +1484,7 @@ mod tests {
             .expect("escape is taken in listening");
         let rendered = format!(
             "Taken by {} ({})",
-            clash.command.as_str(),
+            clash.command.id(),
             clash.when.map(When::as_str).unwrap_or("global")
         );
         assert_eq!(rendered, "Taken by voice.cancel (listening)");
@@ -1614,44 +1535,6 @@ mod tests {
     }
 
     #[test]
-    fn voice_pause_default_is_listening_only() {
-        let bindings = defaults();
-        let key = Key::parse("ctrl+option+p").expect("valid key");
-        assert_eq!(
-            bindings.lookup(&key, Some(When::Listening)),
-            Some(Command::Pause)
-        );
-        // Not bound outside a context, so ⌃⌥P reaches apps when idle.
-        assert_eq!(bindings.lookup(&key, None), None);
-        assert_eq!(bindings.lookup(&key, Some(When::Confirming)), None);
-        assert_eq!(Command::Pause.id(), "voice.pause");
-        assert_eq!(Command::from_id("voice.pause"), Some(Command::Pause));
-    }
-
-    #[test]
-    fn voice_pause_parses_with_listening_context() {
-        let text = single_binding("ctrl+option+p", false, Some("listening"), "voice.pause");
-        let (parsed, warnings) = parse_with_warnings(&text).expect("valid");
-        assert!(warnings.is_empty());
-        assert_eq!(parsed.bindings[0].command, Command::Pause);
-        assert_eq!(parsed.bindings[0].when, Some(When::Listening));
-    }
-
-    #[test]
-    fn voice_pause_global_is_allowed_but_not_default() {
-        // A user may bind it globally; the parser does not reject it.
-        let text = single_binding("ctrl+option+p", false, None, "voice.pause");
-        assert!(parse(&text).is_ok());
-    }
-
-    #[test]
-    fn voice_pause_display_form() {
-        let key = Key::parse("ctrl+option+p").expect("valid key");
-        assert_eq!(key.display_on(Platform::MacOs), "⌃⌥P");
-        assert_eq!(key.display_on(Platform::Linux), "Ctrl+Alt+P");
-    }
-
-    #[test]
     fn linux_display_labels() {
         let cases = [
             ("right_option", "Right Alt"),
@@ -1680,5 +1563,31 @@ mod tests {
         assert_eq!(Platform::current(), expected);
         let key = Key::parse("ctrl+option+p").expect("valid key");
         assert_eq!(key.display(), key.display_on(Platform::current()));
+    }
+
+    #[test]
+    fn removed_commands_are_skipped_with_a_warning() {
+        // A keybindings.json written by 0.3: dictation, Esc and the model key
+        // stay; the command key, hands-free, pause and confirm go.
+        let text = concat!(
+            "{\"bindings\": [\n",
+            "  {\"key\": \"right_option\", \"hold\": true, \"command\": \"voice.dictate\"},\n",
+            "  {\"key\": \"right_cmd\", \"hold\": true, \"command\": \"voice.command\"},\n",
+            "  {\"key\": \"ctrl+option+space\", \"command\": \"voice.hands_free_toggle\"},\n",
+            "  {\"key\": \"escape\", \"when\": \"listening\", \"command\": \"voice.cancel\"},\n",
+            "  {\"key\": \"escape\", \"when\": \"confirming\", \"command\": \"voice.cancel\"},\n",
+            "  {\"key\": \"return\", \"when\": \"confirming\", \"command\": \"voice.confirm\"},\n",
+            "  {\"key\": \"ctrl+option+p\", \"when\": \"listening\", \"command\": \"voice.pause\"}\n",
+            "]}"
+        );
+        let (parsed, warnings) = parse_with_warnings(text).expect("an old file stays valid");
+        let kept: Vec<Command> = parsed.bindings.iter().map(|b| b.command).collect();
+        assert_eq!(kept, [Command::Dictate, Command::Cancel]);
+        let lines: Vec<usize> = warnings.iter().map(|w| w.line).collect();
+        assert_eq!(lines, [3, 4, 6, 7, 8]);
+        assert_eq!(
+            warnings[0].message,
+            "\"right_cmd\" is for \"voice.command\", which Jisuno no longer has · skipped"
+        );
     }
 }

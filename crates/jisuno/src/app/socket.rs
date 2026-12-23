@@ -3,10 +3,9 @@
 //! `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` (Linux).
 //!
 //! The listener runs on its own thread with a [`SocketSnapshot`] refreshed by
-//! the tick; `warm`/`unload` travel back as [`HookRequest`] so the tick owns
-//! the model bookkeeping. Connections are served one at a time, in accept
-//! order, on the listener thread; the socket is `0600`, removed on quit, and
-//! a stale file is replaced at startup.
+//! the tick; actions travel back as [`HookRequest`]s so the tick owns all
+//! state. Connections are served one at a time, in accept order; the socket is
+//! `0600`, removed on quit, and a stale file is replaced at startup.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -15,10 +14,25 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::command::HookRequest;
 use crate::app::model::ModelState;
-use crate::ipc::{self, ClientError, HoldKey, Request, Response, Window};
-use jisuno_logic::hold::HoldKind;
+use crate::ipc::{self, ClientError, RecentLine, Request, Response, Window};
+use jisuno_ui::status_model::Fix;
+
+/// What a client asked the app to do; the tick performs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HookRequest {
+    WarmModel,
+    UnloadModel,
+    /// The dictation key went down or up.
+    Dictate {
+        down: bool,
+    },
+    Cancel,
+    Open(Window),
+    Fix(Fix),
+    CopyRecent(usize),
+    Quit,
+}
 
 /// Read and write timeout per connection: a client that stalls cannot hold
 /// up the listener for longer than this.
@@ -28,9 +42,10 @@ const CONN_TIMEOUT: Duration = Duration::from_secs(2);
 /// is cut off here and fails to decode.
 const MAX_LINE: u64 = 4 * 1024;
 
-/// Tick-refreshed answer for `{"cmd":"status"}`. `rss_mb` is the helper
-/// child RSS while the model is warm; `None` falls back to this process.
-#[derive(Debug, Clone)]
+/// What the listener answers from, refreshed by the tick. `rss_mb` is the
+/// helper child's memory while the model is warm; `None` falls back to this
+/// process.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct SocketSnapshot {
     /// The registry model id (`parakeet-tdt-0.6b-v3-int8`).
     pub(crate) model: String,
@@ -40,6 +55,8 @@ pub(crate) struct SocketSnapshot {
     pub(crate) rss_mb: Option<u64>,
     /// Recording or transcribing: unload is refused (the hold would lose its audio).
     pub(crate) busy: bool,
+    /// Newest first.
+    pub(crate) recent: Vec<RecentLine>,
 }
 
 /// `warm` / `loading` / `unloaded` for the socket and the CLI.
@@ -51,8 +68,10 @@ pub(crate) fn state_name(state: &ModelState) -> &'static str {
     }
 }
 
-/// This process's peak RSS in MiB (`ru_maxrss` is bytes on macOS).
-pub(crate) fn process_rss_mb() -> u64 {
+/// This process's peak memory in MiB. `ru_maxrss` is bytes on macOS and KiB on
+/// Linux.
+fn process_rss_mb() -> u64 {
+    // SAFETY: a zeroed rusage is a valid out-parameter for this query.
     let usage = unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
         if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
@@ -60,13 +79,12 @@ pub(crate) fn process_rss_mb() -> u64 {
         }
         usage
     };
-    (usage.ru_maxrss.max(0) as u64) / 1024 / 1024
-}
-
-fn model_ready(model: &str) -> bool {
-    jisuno_asr::setup::Model::parse(model)
-        .map(|m| m.is_ready())
-        .unwrap_or(false)
+    let per_mib = if cfg!(target_os = "macos") {
+        1024 * 1024
+    } else {
+        1024
+    };
+    usage.ru_maxrss.max(0) as u64 / per_mib
 }
 
 fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<HookRequest>) {
@@ -80,33 +98,25 @@ fn answer(request: &Request, snapshot: &SocketSnapshot) -> (Response, Option<Hoo
             ),
             None,
         ),
-        Request::Warm => {
-            if model_ready(&snapshot.model) {
-                (Response::ok(), Some(HookRequest::WarmModel))
-            } else {
-                (Response::err("model not installed"), None)
-            }
+        Request::Warm if crate::app::model::model_ready(&snapshot.model) => {
+            (Response::ok(), Some(HookRequest::WarmModel))
         }
+        Request::Warm => (Response::err("model not installed"), None),
         Request::Unload if snapshot.busy => (Response::err("busy"), None),
         Request::Unload => (Response::ok(), Some(HookRequest::UnloadModel)),
-        Request::Key { key, down } => {
-            let kind = match key {
-                HoldKey::Dictate => HoldKind::Dictate,
-                HoldKey::Command => HoldKind::Command,
-            };
-            (
-                Response::ok(),
-                Some(HookRequest::HoldKey { kind, down: *down }),
-            )
-        }
-        Request::Toggle => (Response::ok(), Some(HookRequest::Toggle)),
-        Request::Pause => (Response::ok(), Some(HookRequest::Pause)),
+        Request::Dictate { down } => (Response::ok(), Some(HookRequest::Dictate { down: *down })),
         Request::Cancel => (Response::ok(), Some(HookRequest::Cancel)),
-        Request::Confirm => (Response::ok(), Some(HookRequest::Confirm)),
-        Request::Open { window } => {
-            let window: Window = *window;
-            (Response::ok(), Some(HookRequest::Open(window)))
+        Request::Open { window } => (Response::ok(), Some(HookRequest::Open(*window))),
+        Request::Fix { fix } => match Fix::from_id(fix) {
+            Some(fix) => (Response::ok(), Some(HookRequest::Fix(fix))),
+            None => (Response::err(format!("no fix named {fix}")), None),
+        },
+        Request::Recent => (Response::recent(snapshot.recent.clone()), None),
+        Request::Copy { index } if *index < snapshot.recent.len() => {
+            (Response::ok(), Some(HookRequest::CopyRecent(*index)))
         }
+        Request::Copy { .. } => (Response::err("no such dictation"), None),
+        Request::Quit => (Response::ok(), Some(HookRequest::Quit)),
     }
 }
 
@@ -192,4 +202,43 @@ pub(crate) fn start(
         }
     });
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hook(request: Request, snapshot: &SocketSnapshot) -> Option<HookRequest> {
+        let (response, hook) = answer(&request, snapshot);
+        assert_eq!(response.ok, hook.is_some(), "{request:?}");
+        hook
+    }
+
+    #[test]
+    fn requests_reach_the_tick_or_say_why_not() {
+        let mut snapshot = SocketSnapshot::default();
+        assert_eq!(
+            hook(Request::Dictate { down: true }, &snapshot),
+            Some(HookRequest::Dictate { down: true })
+        );
+        let fix = |name: &str| Request::Fix { fix: name.into() };
+        assert_eq!(
+            hook(fix("connect-key"), &snapshot),
+            Some(HookRequest::Fix(Fix::ConnectKey))
+        );
+        assert_eq!(hook(fix("everything"), &snapshot), None);
+        assert_eq!(hook(Request::Copy { index: 0 }, &snapshot), None);
+        assert_eq!(
+            hook(Request::Unload, &snapshot),
+            Some(HookRequest::UnloadModel)
+        );
+        // A dictation in progress would lose its audio.
+        snapshot.busy = true;
+        assert_eq!(hook(Request::Unload, &snapshot), None);
+    }
+
+    #[test]
+    fn this_process_uses_a_plausible_amount_of_memory() {
+        assert!((1..100_000).contains(&process_rss_mb()));
+    }
 }

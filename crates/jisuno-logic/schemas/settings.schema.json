@@ -41,17 +41,10 @@
     },
     "dictation_limit_s": {
       "type": "integer",
-      "description": "Maximum dictation length in seconds (hands-free too); at the cap Jisuno stops and transcribes, as if released.",
+      "description": "Maximum dictation length in seconds; at the cap Jisuno stops and transcribes, as if released.",
       "minimum": 10,
       "maximum": 600,
       "default": 120
-    },
-    "hands_free_silence_ms": {
-      "type": "integer",
-      "description": "Silence duration in milliseconds that ends a hands-free session.",
-      "minimum": 200,
-      "maximum": 5000,
-      "default": 500
     },
     "partials": {
       "type": "boolean",
@@ -60,7 +53,7 @@
     },
     "hud_confidence": {
       "type": "boolean",
-      "description": "Show the confidence badge (98%) in the HUD and mark low-confidence words in live text.",
+      "description": "Show the confidence badge (98%) in the HUD and colour unsure words: yellow when slightly unsure, red and underlined when very unsure.",
       "default": true
     },
     "insert": {

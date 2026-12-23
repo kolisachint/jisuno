@@ -1,10 +1,10 @@
-//! Control socket protocol (`jisuno model ...`): one-line JSON requests and
-//! responses over a Unix domain socket.
+//! Control socket protocol (`jisuno model …`, `jisuno ctl …`): one-line JSON
+//! requests and responses over a Unix domain socket.
 //!
-//! Not app-gated, so the CLI builds on Linux: the client connects, sends one
-//! [`Request`] line and reads one [`Response`] line. Any connect failure
-//! means the app is not running ([`ClientError::NotRunning`]). The server
-//! half lives in `app::socket` (macOS only).
+//! Not app-gated, so the CLI builds without the app: the client connects,
+//! sends one [`Request`] line and reads one [`Response`] line. Any connect
+//! failure means the app is not running ([`ClientError::NotRunning`]). The
+//! server half lives in `app::socket`.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -19,42 +19,36 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// One-line JSON request. `{"cmd":"status"}` and friends.
 ///
-/// The `key`, `toggle`, `pause`, `cancel`, `confirm` and `open` commands are
-/// the Linux input path: Hyprland binds run `jisuno ctl ...`, which sends one
-/// of these. The app turns them into the same events the macOS event tap
-/// produces.
+/// `dictate`, `cancel` and `open` are the Linux input path: Hyprland binds run
+/// `jisuno ctl …`, which sends one of these. `fix`, `recent`, `copy` and
+/// `quit` are what a bar item needs for its panel and menu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
 pub enum Request {
     Status,
     Warm,
     Unload,
-    /// Hold key edge: `{"cmd":"key","key":"dictate","down":true}`.
-    Key {
-        key: HoldKey,
+    /// The dictation key went down or up: `{"cmd":"dictate","down":true}`.
+    Dictate {
         down: bool,
     },
-    /// Hands-free toggle (⌃⌥Space): `{"cmd":"toggle"}`.
-    Toggle,
-    /// Pause/resume a hands-free session: `{"cmd":"pause"}`.
-    Pause,
     /// Esc: `{"cmd":"cancel"}`.
     Cancel,
-    /// Return in a confirm prompt: `{"cmd":"confirm"}`.
-    Confirm,
     /// Open a window: `{"cmd":"open","window":"settings"}`.
     Open {
         window: Window,
     },
-}
-
-/// Hold keys reachable over the socket: `dictate` is Right ⌥, `command` is
-/// Right ⌘.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HoldKey {
-    Dictate,
-    Command,
+    /// Press a fix button by its name: `{"cmd":"fix","fix":"connect-key"}`.
+    Fix {
+        fix: String,
+    },
+    /// The last dictations, newest first.
+    Recent,
+    /// Copy a dictation of that list: `{"cmd":"copy","index":0}`.
+    Copy {
+        index: usize,
+    },
+    Quit,
 }
 
 /// Windows `open` can show.
@@ -63,11 +57,28 @@ pub enum HoldKey {
 pub enum Window {
     Settings,
     Menu,
+    Setup,
 }
 
-/// One-line JSON response. `status` fills every field;
-/// `warm`/`unload` answer `{ok:true}`; failures answer `{ok:false,error}`.
+/// One dictation of `recent`, word by word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLine {
+    pub words: Vec<RecentWord>,
+    /// The text did not reach the app it was meant for.
+    pub not_inserted: bool,
+}
+
+/// A word and how sure the model was of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentWord {
+    pub text: String,
+    /// `sure`, `unsure` or `very-unsure`.
+    pub level: String,
+}
+
+/// One-line JSON response: `{"ok":true}` plus what the request asked for, or
+/// `{"ok":false,"error":"…"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Response {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,44 +91,44 @@ pub struct Response {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rss_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<Vec<RecentLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 impl Response {
     pub fn status(model: String, latency_ms: Option<u32>, state: &str, rss_mb: u64) -> Self {
         Self {
-            ok: true,
             model: Some(model),
             latency_ms,
             state: Some(state.to_string()),
             rss_mb: Some(rss_mb),
-            error: None,
+            ..Self::ok()
         }
     }
 
     pub fn ok() -> Self {
         Self {
             ok: true,
-            model: None,
-            latency_ms: None,
-            state: None,
-            rss_mb: None,
-            error: None,
+            ..Self::default()
+        }
+    }
+
+    pub fn recent(recent: Vec<RecentLine>) -> Self {
+        Self {
+            recent: Some(recent),
+            ..Self::ok()
         }
     }
 
     pub fn err(message: impl Into<String>) -> Self {
         Self {
-            ok: false,
-            model: None,
-            latency_ms: None,
-            state: None,
-            rss_mb: None,
             error: Some(message.into()),
+            ..Self::default()
         }
     }
 
-    /// The request line: JSON plus `\n`.
+    /// The response line: JSON plus `\n`.
     pub fn encode_line(&self) -> String {
         let mut line =
             serde_json::to_string(self).unwrap_or_else(|_| r#"{"ok":false}"#.to_string());
@@ -326,64 +337,47 @@ mod tests {
     }
 
     #[test]
-    fn input_request_lines() {
-        assert_eq!(
-            Request::Key {
-                key: HoldKey::Dictate,
-                down: true
-            }
-            .encode_line(),
-            "{\"cmd\":\"key\",\"key\":\"dictate\",\"down\":true}\n"
-        );
-        assert_eq!(
-            Request::Key {
-                key: HoldKey::Command,
-                down: false
-            }
-            .encode_line(),
-            "{\"cmd\":\"key\",\"key\":\"command\",\"down\":false}\n"
-        );
-        assert_eq!(Request::Toggle.encode_line(), "{\"cmd\":\"toggle\"}\n");
-        assert_eq!(Request::Pause.encode_line(), "{\"cmd\":\"pause\"}\n");
-        assert_eq!(Request::Cancel.encode_line(), "{\"cmd\":\"cancel\"}\n");
-        assert_eq!(Request::Confirm.encode_line(), "{\"cmd\":\"confirm\"}\n");
-        assert_eq!(
-            Request::Open {
-                window: Window::Settings
-            }
-            .encode_line(),
-            "{\"cmd\":\"open\",\"window\":\"settings\"}\n"
-        );
+    fn input_requests_round_trip() {
+        let all = [
+            (
+                Request::Dictate { down: true },
+                r#"{"cmd":"dictate","down":true}"#,
+            ),
+            (Request::Cancel, r#"{"cmd":"cancel"}"#),
+            (
+                Request::Open {
+                    window: Window::Setup,
+                },
+                r#"{"cmd":"open","window":"setup"}"#,
+            ),
+            (
+                Request::Fix {
+                    fix: "connect-key".into(),
+                },
+                r#"{"cmd":"fix","fix":"connect-key"}"#,
+            ),
+            (Request::Recent, r#"{"cmd":"recent"}"#),
+            (Request::Copy { index: 1 }, r#"{"cmd":"copy","index":1}"#),
+            (Request::Quit, r#"{"cmd":"quit"}"#),
+        ];
+        for (request, line) in all {
+            assert_eq!(request.encode_line(), format!("{line}\n"));
+            assert_eq!(Request::decode_line(line), Ok(request));
+        }
+        assert!(Request::decode_line(r#"{"cmd":"dictate"}"#).is_err());
+        assert!(Request::decode_line(r#"{"cmd":"open","window":"hud"}"#).is_err());
     }
 
     #[test]
-    fn input_requests_round_trip() {
-        let all = [
-            Request::Key {
-                key: HoldKey::Dictate,
-                down: true,
-            },
-            Request::Key {
-                key: HoldKey::Command,
-                down: false,
-            },
-            Request::Toggle,
-            Request::Pause,
-            Request::Cancel,
-            Request::Confirm,
-            Request::Open {
-                window: Window::Menu,
-            },
-            Request::Status,
-            Request::Warm,
-            Request::Unload,
-        ];
-        for request in all {
-            assert_eq!(Request::decode_line(&request.encode_line()), Ok(request));
-        }
-        assert!(Request::decode_line("{\"cmd\":\"key\",\"key\":\"left\",\"down\":true}").is_err());
-        assert!(Request::decode_line("{\"cmd\":\"open\",\"window\":\"hud\"}").is_err());
-        assert!(Request::decode_line("{\"cmd\":\"key\",\"key\":\"dictate\"}").is_err());
+    fn recent_travels_with_its_word_levels() {
+        let response = Response::recent(vec![RecentLine {
+            words: vec![RecentWord {
+                text: "Priya".into(),
+                level: "unsure".into(),
+            }],
+            not_inserted: true,
+        }]);
+        assert_eq!(Response::decode_line(&response.encode_line()), Ok(response));
     }
 
     #[cfg(not(target_os = "linux"))]

@@ -1,4 +1,4 @@
-//! HUD windows: listening/decoding/ephemeral show, hide, level refresh.
+//! The overlay: what it shows, where, and for how long.
 //!
 //! One HUD window per session: a new state replaces the old one in place
 //! ([`AppState::present_hud`]). Closing one window and opening the next made
@@ -10,22 +10,18 @@ use std::time::{Duration, Instant};
 use std::rc::Rc;
 
 use gpui::{AnyWindowHandle, App};
-use jisuno_logic::keybindings::Platform;
 use jisuno_logic::settings;
 use jisuno_platform::hud_placement::{
     caret_placement, hud_origin, menu_bar_height, mouse_position_gpui, Display, HudSize, Screen,
 };
 #[cfg(target_os = "linux")]
 use jisuno_ui::hud_layer::{open_hud_layer, sync_hud_input_region, LayerPlacement};
-use jisuno_ui::hud_model::{
-    render_model, HudIntent as UiIntent, HudState as UiHud, KeyLabels, Mode as UiMode,
-};
-use jisuno_ui::hud_view::{
-    close_hud_window, present_in_hud_window, update_hud_window, HudLayout, IntentCallback,
-};
+use jisuno_ui::hud_model::{render_model, HudState, Listening};
+use jisuno_ui::hud_view::{close_hud_window, present_in_hud_window, FixCallback, HudLayout};
 #[cfg(target_os = "macos")]
 use jisuno_ui::hud_window::{open_hud_window, place_hud_window, sync_hud_mouse};
 
+use super::model::ModelState;
 use super::state::{AppState, HudPlace, HudWindow, LEVEL_HISTORY, LEVEL_HISTORY_MS};
 
 /// Open the HUD for `state`, returning its window. macOS: the NSPanel at
@@ -33,15 +29,13 @@ use super::state::{AppState, HudPlace, HudWindow, LEVEL_HISTORY, LEVEL_HISTORY_M
 /// top-centre, or at the origin when the place is a free point (the mouse).
 fn open_hud(
     cx: &mut App,
-    state: UiHud,
+    state: HudState,
     place: HudPlace,
-    keys: KeyLabels,
-    on_intent: IntentCallback,
+    on_fix: FixCallback,
 ) -> anyhow::Result<AnyWindowHandle> {
     #[cfg(target_os = "macos")]
     {
-        open_hud_window(cx, state, place.origin, place.layout, keys, Some(on_intent))
-            .map(Into::into)
+        open_hud_window(cx, state, place.origin, place.layout, Some(on_fix)).map(Into::into)
     }
     #[cfg(target_os = "linux")]
     {
@@ -53,15 +47,11 @@ fn open_hud(
         } else {
             LayerPlacement::TopCentre
         };
-        open_hud_layer(cx, state, placement, keys, Some(on_intent)).map(Into::into)
+        open_hud_layer(cx, state, placement, Some(on_fix)).map(Into::into)
     }
 }
 
-// --- HUD ---
-
 impl AppState {
-    // --- HUD ---
-
     /// The HUD layout for a display `width` points wide: macOS widens the
     /// transcript column with the display; the Linux layer surface keeps the
     /// default size.
@@ -119,18 +109,21 @@ impl AppState {
         }
     }
 
-    /// Key hints for the HUD, rendered for the running platform.
-    pub(crate) fn hud_keys(&self) -> KeyLabels {
-        KeyLabels::from_bindings(&self.bindings, Platform::current())
+    /// The fix button's callback: presses travel back over a channel and the
+    /// tick performs them.
+    fn fix_callback(&self) -> FixCallback {
+        let tx = self.fix_tx.clone();
+        Rc::new(move |fix, _window, _cx| {
+            let _ = tx.send(fix);
+        })
     }
 
-    /// The HUD's button callback: presses travel back over a channel and the
-    /// tick performs them (`drain_hud_intents`).
-    pub(crate) fn hud_intent_callback(&self) -> IntentCallback {
-        let tx = self.hud_intent_tx.clone();
-        Rc::new(move |intent: UiIntent, _window, _cx| {
-            let _ = tx.send(intent);
-        })
+    pub(crate) fn drain_fixes(&mut self, cx: &mut App) {
+        let fixes: Vec<_> = self.fix_rx.try_iter().collect();
+        for fix in fixes {
+            self.dismiss_hud();
+            self.perform_fix(cx, fix);
+        }
     }
 
     pub(crate) fn display_metrics(cx: &App) -> Screen {
@@ -151,69 +144,34 @@ impl AppState {
         }
     }
 
-    pub(crate) fn hud_enabled(&self) -> bool {
+    fn hud_enabled(&self) -> bool {
         self.settings.hud != settings::Hud::Off
     }
 
-    pub(crate) fn listening_state(&self) -> Option<UiHud> {
+    fn listening_state(&self) -> Option<HudState> {
         let l = self.listening.as_ref()?;
-        let loading = l.loading_since.map(|since| {
-            let frac = since.elapsed().as_secs_f32() / 1.5;
-            frac.clamp(0.0, 0.95)
-        });
-        // Live partial text (H4) only when the setting is on; the model
-        // stores `None` otherwise.
-        let partial = if self.settings.partials {
-            l.partial.clone()
-        } else {
-            None
-        };
-        let countdown_ms = l.countdown_ms;
-        let bluetooth = l.bluetooth_note;
-        let missing_device = self.missing_device_note.clone();
-        // Confidence is shown only when `hud_confidence` is on. `stable_len`
+        // The scores show only when `hud_confidence` is on. `stable_len`
         // stays unset until a model reports its confirmed prefix.
         let (confidence, word_confidence) = if self.settings.hud_confidence {
             (l.confidence, l.word_confidence.clone())
         } else {
             (None, Vec::new())
         };
-        if l.paused_since.is_some() {
-            return Some(UiHud::Paused {
-                mode: if l.dictate {
-                    UiMode::Dictate
-                } else {
-                    UiMode::Command
-                },
-                elapsed_ms: l.elapsed_ms(std::time::Instant::now()),
-            });
-        }
-        let level_history: Vec<f32> = self.level_history.iter().copied().collect();
-        if l.dictate {
-            Some(UiHud::ListeningDictate {
-                level: l.level,
-                hands_free: l.hands_free,
-                loading,
-                partial,
-                countdown_ms,
-                bluetooth,
-                missing_device,
-                confidence,
-                word_confidence,
-                stable_len: None,
-                level_history,
-            })
-        } else {
-            Some(UiHud::ListeningCommand {
-                level: l.level,
-                loading,
-                partial,
-                confidence,
-                word_confidence,
-                stable_len: None,
-                level_history,
-            })
-        }
+        Some(HudState::Listening(Listening {
+            level: l.level,
+            loading: l
+                .loading_since
+                .filter(|_| self.model_state != ModelState::Warm)
+                .map(|since| (since.elapsed().as_secs_f32() / 1.5).min(0.95)),
+            partial: l.partial.clone().filter(|_| self.settings.partials),
+            countdown_ms: l.countdown_ms,
+            bluetooth: l.bluetooth_note,
+            missing_device: self.missing_device_note.clone(),
+            confidence,
+            word_confidence,
+            stable_len: None,
+            level_history: self.level_history.iter().copied().collect(),
+        }))
     }
 
     pub(crate) fn open_listening_hud(&mut self, cx: &mut App) {
@@ -241,7 +199,7 @@ impl AppState {
 
     /// Where the HUD goes: the open window's place while one is open (a
     /// state change never moves it), else a fresh one ([`Self::fresh_hud_place`]).
-    pub(crate) fn hud_origin(&self, cx: &App) -> Option<HudPlace> {
+    fn hud_origin(&self, cx: &App) -> Option<HudPlace> {
         if let Some(hud) = &self.hud {
             return Some(hud.place);
         }
@@ -253,7 +211,7 @@ impl AppState {
     /// notch, or below the mouse. `None` for `off`, or `cursor` with the
     /// pointer unknown. The caret query is bounded by a short Accessibility
     /// timeout.
-    pub(crate) fn fresh_hud_place(&self, cx: &App) -> Option<HudPlace> {
+    fn fresh_hud_place(&self, cx: &App) -> Option<HudPlace> {
         let hud = self.settings.hud;
         if hud == settings::Hud::Off {
             return None;
@@ -287,13 +245,7 @@ impl AppState {
         })
     }
 
-    pub(crate) fn replace_hud(
-        &mut self,
-        cx: &mut App,
-        state: UiHud,
-        origin: HudPlace,
-        sticky: bool,
-    ) {
+    fn replace_hud(&mut self, cx: &mut App, state: HudState, origin: HudPlace, sticky: bool) {
         self.present_hud(cx, state, origin, sticky, None);
     }
 
@@ -302,14 +254,14 @@ impl AppState {
     fn present_hud(
         &mut self,
         cx: &mut App,
-        state: UiHud,
+        state: HudState,
         origin: HudPlace,
         sticky: bool,
         dismiss_at: Option<Instant>,
     ) {
         if let Some(hud) = self.hud.as_ref() {
             let handle = hud.handle;
-            match present_in_hud_window(handle, state.clone(), self.hud_keys(), cx) {
+            match present_in_hud_window(handle, state.clone(), cx) {
                 Ok(()) => {
                     if let Some(hud) = self.hud.as_mut() {
                         hud.sticky = sticky;
@@ -325,7 +277,7 @@ impl AppState {
                 }
             }
         }
-        match self.open_hud_window(cx, state, origin) {
+        match open_hud(cx, state, origin, self.fix_callback()) {
             Ok(handle) => {
                 self.hud = Some(HudWindow {
                     handle,
@@ -348,26 +300,17 @@ impl AppState {
         }
     }
 
-    pub(crate) fn show_decoding(&mut self, cx: &mut App, dictate: bool, finishing_load: bool) {
+    pub(crate) fn show_decoding(&mut self, cx: &mut App, finishing_load: bool) {
         self.listening = None;
         if !self.hud_enabled() {
             return;
         }
-        let Some(origin) = self.hud_origin(cx) else {
-            return;
-        };
-        let state = UiHud::Decoding {
-            mode: if dictate {
-                UiMode::Dictate
-            } else {
-                UiMode::Command
-            },
-            finishing_load,
-        };
-        self.replace_hud(cx, state, origin, true);
+        if let Some(origin) = self.hud_origin(cx) {
+            self.replace_hud(cx, HudState::Decoding { finishing_load }, origin, true);
+        }
     }
 
-    pub(crate) fn show_ephemeral(&mut self, cx: &mut App, state: UiHud, tag: &str) {
+    pub(crate) fn show_ephemeral(&mut self, cx: &mut App, state: HudState, tag: &str) {
         self.log(&format!("hud: {tag}"));
         if !self.hud_enabled() {
             return;
@@ -386,40 +329,27 @@ impl AppState {
         let Some(origin) = self.hud_origin(cx) else {
             return;
         };
-        let dismiss = render_model(&state, &self.hud_keys()).dismiss_after_ms;
+        let dismiss = render_model(&state).dismiss_after_ms;
         let dismiss_at = dismiss.map(|ms| Instant::now() + Duration::from_millis(ms));
         self.present_hud(cx, state, origin, false, dismiss_at);
-    }
-
-    /// Open a HUD window for `state` at `origin` (see [`open_hud`]).
-    fn open_hud_window(
-        &self,
-        cx: &mut App,
-        state: UiHud,
-        origin: HudPlace,
-    ) -> anyhow::Result<AnyWindowHandle> {
-        open_hud(
-            cx,
-            state,
-            origin,
-            self.hud_keys(),
-            self.hud_intent_callback(),
-        )
     }
 
     /// End the HUD's current state. The window is not closed here: a queued
     /// state, or the state the caller shows next in this tick, takes it over
     /// in place; with nothing to show, the tick closes it
-    /// (`refresh_hud_level`), so a hide followed by a show never stacks two
+    /// (`refresh_hud`), so a hide followed by a show never stacks two
     /// pills.
     pub(crate) fn hide_hud(&mut self, cx: &mut App) {
         self.listening = None;
+        self.dismiss_hud();
+        self.drain_hud_queue(cx);
+    }
+
+    fn dismiss_hud(&mut self) {
         if let Some(hud) = self.hud.as_mut() {
             hud.sticky = false;
             hud.dismiss_at = Some(Instant::now());
-            self.log("hud hidden");
         }
-        self.drain_hud_queue(cx);
     }
 
     /// The HUD is free for the next queued state: no window, or a window
@@ -431,12 +361,12 @@ impl AppState {
         }
     }
 
-    pub(crate) fn drain_hud_queue(&mut self, cx: &mut App) {
+    fn drain_hud_queue(&mut self, cx: &mut App) {
         if !self.hud_free() || !self.hud_enabled() {
             return;
         }
         if let Some(state) = self.hud_queue.pop_front() {
-            let dismiss = render_model(&state, &self.hud_keys()).dismiss_after_ms;
+            let dismiss = render_model(&state).dismiss_after_ms;
             let dismiss_at = dismiss.map(|ms| Instant::now() + Duration::from_millis(ms));
             if let Some(origin) = self.hud_origin(cx) {
                 self.present_hud(cx, state, origin, false, dismiss_at);
@@ -444,7 +374,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn refresh_hud_level(&mut self, cx: &mut App) {
+    pub(crate) fn refresh_hud(&mut self, cx: &mut App) {
         // macOS: the pill takes the mouse only while the pointer is over it.
         #[cfg(target_os = "macos")]
         if let Some(hud) = &self.hud {
@@ -523,7 +453,7 @@ impl AppState {
         if let (Some(hud), Some(state)) = (&self.hud, self.listening_state()) {
             if hud.sticky {
                 let handle = hud.handle;
-                if let Err(e) = update_hud_window(handle, state, cx) {
+                if let Err(e) = present_in_hud_window(handle, state, cx) {
                     self.log(&format!("hud update failed: {e:#}"));
                 }
             }

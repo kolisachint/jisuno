@@ -158,26 +158,6 @@ pub fn on_path(program: &str) -> bool {
     std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
 }
 
-/// Single-quote `arg` for a POSIX shell (`hyprctl dispatch exec` runs its
-/// command through `sh -c`). Pure.
-pub fn shell_quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "'\\''"))
-}
-
-/// Escape `class` as an anchored Hyprland class regex (`^(foo\.bar)$`).
-/// Pure.
-pub fn class_selector(class: &str) -> String {
-    let mut out = String::from("class:^(");
-    for c in class.chars() {
-        if "\\.^$|?*+()[]{}".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push_str(")$");
-    out
-}
-
 /// One window (a Hyprland "client").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Client {
@@ -185,10 +165,6 @@ pub struct Client {
     pub class: String,
     pub title: String,
     pub pid: i32,
-    /// Monitor id the window sits on.
-    pub monitor: Option<i64>,
-    /// Floating windows take pixel moves and resizes; tiled ones do not.
-    pub floating: bool,
 }
 
 /// One output, with geometry in logical pixels.
@@ -204,20 +180,6 @@ pub struct Monitor {
     /// Reserved edges `[left, top, right, bottom]` (bars, logical px).
     pub reserved: [f64; 4],
     pub focused: bool,
-}
-
-impl Monitor {
-    /// The area windows may use: the monitor minus its reserved edges, in
-    /// the same top-left space as `x`/`y`.
-    pub fn usable_rect(&self) -> (f64, f64, f64, f64) {
-        let [left, top, right, bottom] = self.reserved;
-        (
-            self.x + left,
-            self.y + top,
-            (self.width - left - right).max(0.0),
-            (self.height - top - bottom).max(0.0),
-        )
-    }
 }
 
 /// A `bind` entry from `hyprctl binds -j`.
@@ -254,11 +216,6 @@ fn parse_client_value(value: &Value) -> Option<Client> {
         class: str_field(value, "class").unwrap_or_default(),
         title: str_field(value, "title").unwrap_or_default(),
         pid: value.get("pid").and_then(Value::as_i64).unwrap_or(-1) as i32,
-        monitor: value.get("monitor").and_then(Value::as_i64),
-        floating: value
-            .get("floating")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
     })
 }
 
@@ -333,57 +290,17 @@ pub fn parse_binds(text: &str) -> Result<Vec<Bind>> {
         .collect())
 }
 
-/// True when some bind runs `jisuno ctl ...` (the Hyprland hotkey wiring).
-/// The executable may be quoted (`'/usr/bin/jisuno' ctl toggle`, as
-/// `jisuno setup hyprland` writes it), so match `jisuno` followed by ` ctl`.
-/// Newer Hyprland interns bind commands (`HL.Dispatcher(exec_cmd)` with a
-/// numeric arg), hiding the command entirely; the binds `setup hyprland`
-/// writes for Omarchy carry the command id as their description instead, so
-/// a jisuno description counts on any dispatcher. (Stock `.conf` binds have
-/// no description and stay invisible to newer Hyprland; see the docs.)
-pub fn binds_run_jisuno_ctl(binds: &[Bind]) -> bool {
+/// True when some bind sends the dictation key to Jisuno.
+///
+/// Older Hyprland shows what a bind runs (`'/usr/bin/jisuno' ctl
+/// dictate-start`). Newer Hyprland hides it, so the binds Jisuno writes carry
+/// the command's name as their description, and that counts as well.
+pub fn binds_send_dictation(binds: &[Bind]) -> bool {
     binds.iter().any(|bind| {
         (bind.dispatcher == "exec"
             && bind.arg.contains("jisuno")
-            && (bind.arg.contains(" ctl ") || bind.arg.ends_with(" ctl")))
-            || is_jisuno_command_description(&bind.description)
-    })
-}
-
-/// Whether an Omarchy `o.bind` description names a jisuno command: the
-/// command id, or the id with ` (release)` for a hold release edge.
-fn is_jisuno_command_description(description: &str) -> bool {
-    const IDS: &[&str] = &[
-        "voice.dictate",
-        "voice.command",
-        "voice.cancel",
-        "voice.confirm",
-        "voice.hands_free_toggle",
-        "voice.pause",
-        "model.warm",
-        "model.unload",
-        "jisuno.settings",
-        "jisuno.menu",
-    ];
-    let base = description
-        .strip_suffix(" (release)")
-        .unwrap_or(description);
-    IDS.contains(&base)
-}
-
-/// First client whose class is `class` and, when given, whose title contains
-/// `title`. Pure.
-pub fn find_client<'a>(
-    clients: &'a [Client],
-    class: &str,
-    title: Option<&str>,
-) -> Option<&'a Client> {
-    clients.iter().find(|client| {
-        client.class == class
-            && match title {
-                Some(filter) if !filter.is_empty() => client.title.contains(filter),
-                _ => true,
-            }
+            && bind.arg.contains(" ctl dictate-start"))
+            || bind.description == "voice.dictate"
     })
 }
 
@@ -395,13 +312,16 @@ pub fn find_own_window<'a>(clients: &'a [Client], pid: i32, title: &str) -> Opti
 }
 
 /// Focus this process's window titled `title`. A client cannot focus itself
-/// on Hyprland, so the request goes to the compositor as `focuswindow` on
-/// the window's address. Fails when no such window is mapped.
+/// on Hyprland, so the request goes to the compositor with the window's
+/// address: `focuswindow`, or its Lua form where `hyprland.lua` is in use.
+/// Fails when no such window is mapped.
 pub fn focus_own_window(pid: i32, title: &str) -> Result<()> {
     let clients = clients()?;
     let client = find_own_window(&clients, pid, title)
         .ok_or_else(|| anyhow!("no window titled {title:?} for pid {pid}"))?;
-    dispatch("focuswindow", &format!("address:{}", client.address))
+    let address = format!("address:{}", client.address);
+    dispatch(&["focuswindow", &address])
+        .or_else(|_| dispatch(&[&format!("hl.dsp.focus({{ window = \"{address}\" }})")]))
 }
 
 fn str_field(value: &Value, key: &str) -> Option<String> {
@@ -448,15 +368,11 @@ pub fn binds() -> Result<Vec<Bind>> {
     parse_binds(&query(&["binds", "-j"])?)
 }
 
-/// `hyprctl dispatch <dispatcher> <arg>`. Hyprland answers `ok` on success;
+/// `hyprctl dispatch <args>`. Hyprland answers `ok` on success;
 /// anything else is returned as the error.
-pub fn dispatch(dispatcher: &str, arg: &str) -> Result<()> {
-    let output = run(
-        "hyprctl",
-        &["dispatch", dispatcher, arg],
-        None,
-        QUERY_TIMEOUT,
-    )?;
+fn dispatch(args: &[&str]) -> Result<()> {
+    let args = [&["dispatch"], args].concat();
+    let output = run("hyprctl", &args, None, QUERY_TIMEOUT)?;
     let reply = output.stdout_text();
     if output.success && reply.trim() == "ok" {
         return Ok(());
@@ -466,7 +382,7 @@ pub fn dispatch(dispatcher: &str, arg: &str) -> Result<()> {
     } else {
         reply.trim().to_string()
     };
-    bail!("hyprctl dispatch {dispatcher} failed: {detail}")
+    bail!("hyprctl {} failed: {detail}", args.join(" "))
 }
 
 #[cfg(test)]
@@ -526,8 +442,6 @@ mod tests {
         assert_eq!(client.class, "foot");
         assert_eq!(client.title, "cat");
         assert_eq!(client.pid, 12345);
-        assert_eq!(client.monitor, Some(0));
-        assert!(!client.floating);
     }
 
     #[test]
@@ -543,28 +457,11 @@ mod tests {
         let clients = parse_clients(CLIENTS).unwrap();
         let classes: Vec<&str> = clients.iter().map(|c| c.class.as_str()).collect();
         assert_eq!(classes, ["foot", "firefox"]);
-        assert_eq!(clients[1].monitor, Some(1));
     }
 
     #[test]
     fn clients_must_be_an_array() {
         assert!(parse_clients("{}").is_err());
-    }
-
-    #[test]
-    fn find_client_matches_class_and_title() {
-        let clients = parse_clients(CLIENTS).unwrap();
-        assert_eq!(
-            find_client(&clients, "firefox", None).map(|c| c.pid),
-            Some(22001)
-        );
-        assert_eq!(
-            find_client(&clients, "firefox", Some("Docs")).map(|c| c.pid),
-            Some(22001)
-        );
-        assert!(find_client(&clients, "firefox", Some("Mail")).is_none());
-        assert!(find_client(&clients, "Firefox", None).is_none());
-        assert!(find_client(&clients, "kitty", None).is_none());
     }
 
     #[test]
@@ -588,7 +485,6 @@ mod tests {
         assert_eq!(primary.height, 1440.0);
         assert_eq!(primary.reserved, [0.0, 40.0, 0.0, 0.0]);
         assert!(primary.focused);
-        assert_eq!(primary.usable_rect(), (0.0, 40.0, 2560.0, 1400.0));
     }
 
     #[test]
@@ -617,114 +513,39 @@ mod tests {
     }
 
     #[test]
-    fn jisuno_ctl_bind_is_detected() {
-        let binds = parse_binds(BINDS).unwrap();
-        assert_eq!(binds.len(), 2);
-        assert!(binds_run_jisuno_ctl(&binds));
-        let others = vec![Bind {
-            dispatcher: "exec".into(),
-            arg: "firefox".into(),
-            description: String::new(),
-        }];
-        assert!(!binds_run_jisuno_ctl(&others));
-        // A jisuno line that is not an exec dispatch does not count.
-        let wrong_kind = vec![Bind {
-            dispatcher: "killactive".into(),
-            arg: "jisuno ctl toggle".into(),
-            description: String::new(),
-        }];
-        assert!(!binds_run_jisuno_ctl(&wrong_kind));
-    }
-
-    #[test]
-    fn quoted_jisuno_ctl_bind_is_detected() {
-        let bind = |arg: &str| {
-            vec![Bind {
-                dispatcher: "exec".into(),
+    fn only_the_dictation_key_counts() {
+        let bind = |dispatcher: &str, arg: &str, description: &str| {
+            [Bind {
+                dispatcher: dispatcher.into(),
                 arg: arg.into(),
-                description: String::new(),
-            }]
-        };
-        assert!(binds_run_jisuno_ctl(&bind("'/usr/bin/jisuno' ctl toggle")));
-        assert!(binds_run_jisuno_ctl(&bind(
-            "'/opt/my apps/jisuno' ctl dictate-start"
-        )));
-        assert!(binds_run_jisuno_ctl(&bind("/usr/bin/jisuno ctl")));
-        assert!(!binds_run_jisuno_ctl(&bind("'/usr/bin/firefox' --new")));
-        assert!(!binds_run_jisuno_ctl(&bind("jisuno-old-ctl-tool")));
-    }
-
-    #[test]
-    fn interned_args_count_by_description() {
-        // Hyprland 0.57 interns bind commands: numeric arg, command invisible.
-        let interned = |description: &str| {
-            vec![Bind {
-                dispatcher: "HL.Dispatcher(exec_cmd)".into(),
-                arg: "319".into(),
                 description: description.into(),
             }]
         };
-        assert!(binds_run_jisuno_ctl(&interned("voice.dictate (release)")));
-        assert!(binds_run_jisuno_ctl(&interned("jisuno.menu")));
-        assert!(!binds_run_jisuno_ctl(&interned("Toggle dictation")));
-        assert!(!binds_run_jisuno_ctl(&interned("")));
-    }
-
-    #[test]
-    fn omarchy_lua_binds_count_by_description() {
-        let lua = |description: &str| {
-            vec![Bind {
-                dispatcher: "__lua".into(),
-                arg: String::new(),
-                description: description.into(),
-            }]
-        };
-        assert!(binds_run_jisuno_ctl(&lua("voice.dictate")));
-        assert!(binds_run_jisuno_ctl(&lua("voice.dictate (release)")));
-        assert!(binds_run_jisuno_ctl(&lua("jisuno.settings")));
-        assert!(!binds_run_jisuno_ctl(&lua(
-            "Start dictation (push-to-talk)"
-        )));
-        assert!(!binds_run_jisuno_ctl(&lua("")));
-        assert!(!binds_run_jisuno_ctl(&lua("voice.dictate (release")));
-    }
-
-    #[test]
-    fn lua_description_ids_match_command_ids() {
-        use jisuno_logic::keybindings::Command::*;
-        let ids = [
-            Dictate,
-            VoiceCommand,
-            Cancel,
-            Confirm,
-            HandsFreeToggle,
-            Pause,
-            Warm,
-            Unload,
-            Settings,
-            Menu,
-        ]
-        .map(|command| command.id());
-        for id in ids {
-            assert!(
-                is_jisuno_command_description(id),
-                "{id} from Command::id has no lua description match"
+        for (dispatcher, arg, description, expected) in [
+            ("exec", "jisuno ctl dictate-start", "", true),
+            ("exec", "'/opt/my apps/jisuno' ctl dictate-start", "", true),
+            // Hyprland 0.57 hides the command; Omarchy's lua binds have none.
+            ("HL.Dispatcher(exec_cmd)", "319", "voice.dictate", true),
+            ("__lua", "", "voice.dictate", true),
+            ("exec", "'/usr/bin/jisuno' ctl warm", "model.warm", false),
+            ("exec", "'/usr/bin/firefox' --new", "", false),
+            ("killactive", "jisuno ctl dictate-start", "", false),
+            ("__lua", "", "Start dictation (push-to-talk)", false),
+        ] {
+            assert_eq!(
+                binds_send_dictation(&bind(dispatcher, arg, description)),
+                expected,
+                "{dispatcher} {arg} {description}"
             );
         }
+        assert!(binds_send_dictation(&parse_binds(BINDS).unwrap()));
     }
 
     #[test]
-    fn shell_quote_survives_single_quotes() {
-        assert_eq!(shell_quote("firefox"), "'firefox'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
-    }
-
-    #[test]
-    fn class_selector_is_anchored_and_escaped() {
-        assert_eq!(class_selector("foot"), "class:^(foot)$");
+    fn the_description_is_the_command_name() {
         assert_eq!(
-            class_selector("org.gnome.Nautilus"),
-            r"class:^(org\.gnome\.Nautilus)$"
+            jisuno_logic::keybindings::Command::Dictate.id(),
+            "voice.dictate"
         );
     }
 

@@ -10,7 +10,7 @@ rust-version.workspace = true
 [features]
 # Offscreen snapshot tool (`examples/snapshots.rs`): enables GPUI's headless
 # test platform. Off by default; the library never needs it.
-snapshots = ["gpui_platform/test-support"]
+snapshots = ["dep:gpui_platform", "gpui_platform/test-support"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -22,17 +22,15 @@ serde_json = { workspace = true }
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 
-# Window bootstrap for the examples (mirrors inkuno's `gpui_platform::application()`);
-# the library itself opens no windows. Linux needs an explicit backend.
+# Only the snapshot tool draws; the library itself opens no windows. Without a
+# windowing backend, Linux has no fonts.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"], optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 raw-window-handle = "0.6"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
 
 [[example]]
 name = "snapshots"

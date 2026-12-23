@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "jisuno",
+  "name": "Jisuno",
+  "version": "1.0.0",
+  "author": "Jisuno",
+  "license": "MIT",
+  "description": "Hold Right Alt, speak, let go. Shows what Jisuno is doing, your last dictations, and what it still needs.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Jisuno.qml"
+  },
+  "barWidget": {
+    "displayName": "Jisuno",
+    "description": "Dictation status, the last five dictations, settings and quit.",
+    "category": "Audio",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

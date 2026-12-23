@@ -13,10 +13,7 @@ use std::{env, fmt};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::embedded;
-
 const DICTATION_LIMIT_S: RangeInclusive<u32> = 10..=600;
-const HANDS_FREE_SILENCE_MS: RangeInclusive<u32> = 200..=5000;
 
 /// Chunk sizes the cache-aware Nemotron model supports (`model_latency_ms`).
 pub const MODEL_LATENCIES_MS: &[u32] = &[80, 160, 560, 1120];
@@ -36,7 +33,6 @@ const KNOWN_KEYS: &[&str] = &[
     "unload_after_idle_min",
     "input_device",
     "dictation_limit_s",
-    "hands_free_silence_ms",
     "partials",
     "hud_confidence",
     "insert",
@@ -49,9 +45,27 @@ const KNOWN_KEYS: &[&str] = &[
     "dictionary",
 ];
 
-/// The `settings.json` document. Missing keys take their default; unknown keys are errors.
+/// Keys that earlier releases wrote and this one no longer has. A file that
+/// still carries one stays valid: the key is skipped (see [`removed_keys`]).
+const REMOVED_KEYS: &[&str] = &["hands_free_silence_ms"];
+
+/// The removed keys that `text` still has, for the log. Empty when `text` is
+/// not a JSON object.
+pub fn removed_keys(text: &str) -> Vec<&'static str> {
+    match serde_json::from_str(text) {
+        Ok(serde_json::Value::Object(object)) => REMOVED_KEYS
+            .iter()
+            .copied()
+            .filter(|key| object.contains_key(*key))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The `settings.json` document. Missing keys take their default;
+/// [`Settings::parse`] rejects unknown keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Settings {
     #[serde(rename = "$schema")]
     pub schema: String,
@@ -63,7 +77,6 @@ pub struct Settings {
     pub unload_after_idle_min: u32,
     pub input_device: String,
     pub dictation_limit_s: u32,
-    pub hands_free_silence_ms: u32,
     pub partials: bool,
     pub hud_confidence: bool,
     pub insert: Insert,
@@ -137,7 +150,6 @@ impl Default for Settings {
             unload_after_idle_min: 10,
             input_device: "system".to_string(),
             dictation_limit_s: 120,
-            hands_free_silence_ms: 500,
             partials: true,
             hud_confidence: true,
             insert: Insert::default(),
@@ -185,7 +197,8 @@ impl Settings {
         let object = value
             .as_object()
             .ok_or_else(|| Diagnostic::new(1, "must be a JSON object"))?;
-        if let Some(key) = object.keys().find(|k| !KNOWN_KEYS.contains(&k.as_str())) {
+        let known = |key: &str| KNOWN_KEYS.contains(&key) || REMOVED_KEYS.contains(&key);
+        if let Some(key) = object.keys().find(|k| !known(k)) {
             return Err(Diagnostic::new(
                 key_line(text, key),
                 format!("unknown key \"{key}\""),
@@ -219,12 +232,6 @@ impl Settings {
             "dictation_limit_s",
             settings.dictation_limit_s,
             DICTATION_LIMIT_S,
-        )?;
-        check_range(
-            text,
-            "hands_free_silence_ms",
-            settings.hands_free_silence_ms,
-            HANDS_FREE_SILENCE_MS,
         )?;
         if let Some((heard, why)) = crate::dictionary::problem(&settings.dictionary) {
             let line = line_containing(text, &format!("\"{heard}\""))
@@ -331,21 +338,6 @@ pub struct EmbeddedFile {
     pub contents: &'static str,
 }
 
-/// settings.json and its schema, embedded. Other modules add their own files and the caller
-/// merges the lists.
-pub fn embedded_settings_files() -> [EmbeddedFile; 2] {
-    [
-        EmbeddedFile {
-            name: "settings.json",
-            contents: embedded::settings_defaults(),
-        },
-        EmbeddedFile {
-            name: "schemas/settings.schema.json",
-            contents: embedded::SETTINGS_SCHEMA,
-        },
-    ]
-}
-
 /// The config folder: `$JISUNO_CONFIG_DIR`, else `$HOME/.config/jisuno`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir {
@@ -375,10 +367,6 @@ impl ConfigDir {
 
     pub fn theme_path(&self) -> PathBuf {
         self.root.join("theme.json")
-    }
-
-    pub fn voice_control_path(&self) -> PathBuf {
-        self.root.join("voice-control-config.json")
     }
 
     pub fn schemas_dir(&self) -> PathBuf {
@@ -524,49 +512,10 @@ fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Keeps the last value that parsed. Hot reload calls `apply` with each new parse result.
-#[derive(Debug)]
-pub struct LastGood<T> {
-    current: T,
-    last_error: Option<Diagnostic>,
-}
-
-impl<T> LastGood<T> {
-    pub fn new(initial: T) -> Self {
-        Self {
-            current: initial,
-            last_error: None,
-        }
-    }
-
-    pub fn current(&self) -> &T {
-        &self.current
-    }
-
-    /// On `Ok`, replaces the value. On `Err`, keeps the previous value and returns the
-    /// diagnostic to show. A repeat of the error just shown returns `None`, so the HUD shows
-    /// it once. A later `Ok` clears it.
-    pub fn apply(&mut self, result: Result<T, Diagnostic>) -> Option<Diagnostic> {
-        match result {
-            Ok(value) => {
-                self.current = value;
-                self.last_error = None;
-                None
-            }
-            Err(diagnostic) => {
-                if self.last_error.as_ref() == Some(&diagnostic) {
-                    return None;
-                }
-                self.last_error = Some(diagnostic.clone());
-                Some(diagnostic)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::embedded;
 
     fn parse_err(text: &str) -> Diagnostic {
         match Settings::parse(text) {
@@ -578,7 +527,7 @@ mod tests {
     #[test]
     fn defaults_match_defaults_file() {
         // The embedded file is platform-specific (Linux defaults insert by typing).
-        let text = crate::embedded::settings_defaults();
+        let text = embedded::settings_defaults();
         let file: Settings = serde_json::from_str(text).unwrap();
         assert_eq!(file, Settings::default());
         assert_eq!(Settings::parse(text).unwrap(), Settings::default());
@@ -750,16 +699,13 @@ mod tests {
     }
 
     #[test]
-    fn hands_free_silence_range() {
-        assert!(Settings::parse("{\"hands_free_silence_ms\": 200}").is_ok());
-        assert!(Settings::parse("{\"hands_free_silence_ms\": 5000}").is_ok());
-        let low = parse_err("{\"hands_free_silence_ms\": 199}");
-        assert_eq!(
-            low.message,
-            "\"hands_free_silence_ms\" must be between 200 and 5000"
-        );
-        let high = parse_err("{\n\n\"hands_free_silence_ms\": 5001\n}");
-        assert_eq!(high.line, 3);
+    fn removed_keys_are_skipped_and_reported() {
+        // A settings.json written by 0.3 still has the hands-free silence.
+        let text = "{\n  \"sounds\": false,\n  \"hands_free_silence_ms\": 500\n}";
+        assert!(!Settings::parse(text).unwrap().sounds);
+        assert_eq!(removed_keys(text), ["hands_free_silence_ms"]);
+        assert!(removed_keys(embedded::settings_defaults()).is_empty());
+        assert!(removed_keys("not json").is_empty());
     }
 
     #[test]
@@ -851,10 +797,6 @@ mod tests {
         assert_eq!(dir.settings_path(), Path::new("/c/settings.json"));
         assert_eq!(dir.keybindings_path(), Path::new("/c/keybindings.json"));
         assert_eq!(dir.theme_path(), Path::new("/c/theme.json"));
-        assert_eq!(
-            dir.voice_control_path(),
-            Path::new("/c/voice-control-config.json")
-        );
         assert_eq!(dir.schemas_dir(), Path::new("/c/schemas"));
     }
 
@@ -862,13 +804,13 @@ mod tests {
     fn first_run_writes_missing_then_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = ConfigDir::at(tmp.path().join("jisuno"));
-        let files = embedded_settings_files();
+        let files = embedded::first_run_files();
 
         let written = dir.ensure_first_run(&files).unwrap();
-        assert_eq!(written.len(), 2);
+        assert_eq!(written.len(), files.len());
         assert_eq!(
             fs::read_to_string(dir.settings_path()).unwrap(),
-            crate::embedded::settings_defaults()
+            embedded::settings_defaults()
         );
         assert_eq!(
             fs::read_to_string(dir.schemas_dir().join("settings.schema.json")).unwrap(),
@@ -885,11 +827,8 @@ mod tests {
         let dir = ConfigDir::at(tmp.path());
         fs::write(dir.settings_path(), "{\"sounds\": false}\n").unwrap();
 
-        let written = dir.ensure_first_run(&embedded_settings_files()).unwrap();
-        assert_eq!(
-            written,
-            vec![dir.schemas_dir().join("settings.schema.json")]
-        );
+        let written = dir.ensure_first_run(&embedded::first_run_files()).unwrap();
+        assert!(!written.contains(&dir.settings_path()));
         assert_eq!(
             fs::read_to_string(dir.settings_path()).unwrap(),
             "{\"sounds\": false}\n"
@@ -999,27 +938,5 @@ mod tests {
         let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         assert_eq!(dir_names(tmp.path()), vec!["settings.json".to_string()]);
-    }
-
-    #[test]
-    fn last_good_keeps_value_on_error() {
-        let mut holder = LastGood::new(Settings::default());
-        let good = Settings::parse("{\"sounds\": false}").unwrap();
-        assert_eq!(holder.apply(Ok(good.clone())), None);
-        assert_eq!(holder.current(), &good);
-
-        let bad = Settings::parse("{\"bogus\": 1}");
-        let shown = holder.apply(bad.clone());
-        assert_eq!(shown.map(|d| d.line), Some(1));
-        assert_eq!(holder.current(), &good);
-
-        // Same error again: not shown twice.
-        assert_eq!(holder.apply(bad), None);
-        assert_eq!(holder.current(), &good);
-
-        // Fixed, then a new error is shown again.
-        assert_eq!(holder.apply(Ok(Settings::default())), None);
-        assert_eq!(holder.current(), &Settings::default());
-        assert!(holder.apply(Settings::parse("{\"hud\": \"x\"}")).is_some());
     }
 }

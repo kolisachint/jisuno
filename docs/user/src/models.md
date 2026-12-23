@@ -16,9 +16,8 @@ Choose the model in **Settings → Model**, or set `model` in `settings.json`. O
 loaded at a time. A `settings.json` written by an earlier version keeps the model it names.
 
 When the chosen model is not downloaded or fails to load and Parakeet v3 is installed, the app uses
-Parakeet v3 instead and the HUD says so. Your choice in settings stays; the menu shows the model as
-`(fallback)`. Downloading the chosen model, or picking another one, ends the fallback. If Parakeet v3
-is not installed either, the HUD says the model is missing.
+Parakeet v3 instead and the overlay says so. Your choice in settings stays. Downloading the chosen model, or picking another one, ends the fallback. If Parakeet v3
+is not installed either, the overlay says that the model is missing and has the Download button.
 
 On the command line:
 
@@ -87,12 +86,10 @@ Models live in the platform data directory: `~/Library/Application Support/jisun
 The model moves through these states: unloaded, loading, warm, and back to unloaded after it has been
 idle.
 
-- **On demand (default).** Nothing is in memory at login. Holding a dictation key while the model is
-  unloaded starts the load at key-down. The load runs under your speech, and the HUD shows a thin
-  load bar. Only the part of the load still running at key-up adds to the wait. Live partial text
-  starts once the model is warm.
-- **Warm key.** `⌃⌥W` (`model.warm`) loads the model ahead of time. The default commands also
-  include "warm up".
+- **On demand (default).** Nothing is in memory at login. Holding the dictation key while the model is
+  unloaded starts the load at key-down. It loads while you speak, and the overlay says so. Only the part of the load still running at key-up adds to the wait. Live text
+  starts once the model is in memory.
+- **Warm key.** `⌃⌥W` (`model.warm`) loads the model ahead of time.
 - **At login.** Set `model_load` to `at_login` to load the model when you log in.
 - **Idle unload.** `unload_after_idle_min` (default `10`) unloads the model after that many minutes
   without use. `0` means never. `model.unload` unloads it at once. It has no default key. Bind it in
@@ -103,7 +100,7 @@ stops when it unloads. Unloading exits that process, so the operating system tak
 model's memory. The app itself stays small while the model is unloaded (about 32 to 39 MB).
 
 Use `jisuno model status`, `jisuno model warm` and `jisuno model unload` to check and change the state
-from the command line. The app must be running. See [Agents](agents.md#model-commands).
+from the command line. The app must be running. See [Control from scripts and agents](agents.md#model-commands).
 
 ## Memory and speed
 
@@ -116,11 +113,10 @@ measured about 21 ms for clips with pauses, and about 160 ms for a 5.8 s clip wi
 case decodes the whole tail at key-up, so it is slower. The 5 s warm decode (about 380 ms) is above the
 100 ms target. The full numbers and their method are in [`PERF.md`](../../../crates/jisuno-asr/PERF.md).
 
-Settings → Performance shows the targets and the last measured values. The app bundle ships `jisuno-bench`
-next to `jisuno`, so **Run benchmark** works in the installed app. It uses synthetic audio, so its word error
-rate is `n/a`. To measure with your own clips, run the benchmark from a checkout:
-`cargo run --release -p jisuno-bench -- --fixtures-dir <dir>`. Results are cached in
-`~/Library/Caches/jisuno/bench/`.
+**Settings → Advanced** shows the targets and what was last measured on this computer. `Jisuno.app` has `jisuno-bench`
+inside, so **Measure** works there. It uses made-up audio, so it gives no word error rate. To measure with your own
+clips, run the benchmark from a checkout: `cargo run --release -p jisuno-bench -- --fixtures-dir <dir>`. Results are
+kept in `~/Library/Caches/jisuno/bench/`, on Linux in `~/.cache/jisuno/bench/`.
 
 ## Check the model from the command line
 

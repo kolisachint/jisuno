@@ -1,131 +1,44 @@
-# Jisuno: design (v3, signed off 2026-11-26)
+# Jisuno: design
 
-Status: signed off 2026-11-26 (round 6), with `keybindings.md`, `voice-control.md`, `app-ui.md` and
-`prototypes/v3.html`. The UI build may start.
-Last update: 2026-12-04 (round 7). Decisions are logged in §10; they win over any older text.
+Status: current. Decisions are logged in §10; a later round wins over an earlier one and over older text.
+Companion documents: `app-ui.md`, `keybindings.md`. Prototype: `prototype/jisuno-v6.html`.
 
 ## 1. What Jisuno is
 
-**Jisuno** is a voice tool for macOS (menu bar app) and Linux (Hyprland on Wayland), always one key away. It is a
-separate product from
-`voicetools` (no shared code, config, model storage, or release assets; it started from a copy
-of that code).
+**Jisuno is a dictation tool. It is not a command center.** It is a menu bar app on macOS and an app for
+Hyprland on Wayland (Omarchy) on Linux.
 
-- **Dictate**: hold Right ⌥, speak, release; the text lands in the focused app.
-- **Command**: hold Right ⌘, say a phrase from `voice-control-config.json` ("start working",
-  "focus editor", "open note standup"); Jisuno runs its steps.
-- **Cue, not chrome**: a HUD at the notch (or cursor, or off) shows mode, level, live partial
-  text, model loading, then a one-line result. Short tones on start/stop/cancel.
-- **Local and fast**: Parakeet TDT 0.6B v3 int8 (ONNX), or the optional cache-aware Nemotron Speech
-  Streaming 0.6B int8 (round 7). Loads on demand, unloads when idle.
-  Target ≤ 150 ms key-up → text with a warm model (§6).
-- **Files are the settings**: `settings.json`, `keybindings.json`, `theme.json`,
-  `voice-control-config.json`. The Settings window is a view over them.
+- **One way to use it:** hold Right Option (Right Alt), speak, let go. The text goes in at the cursor. Esc cancels.
+- **Local:** speech stays on the computer. The model loads on demand and leaves memory when idle.
+- **Fast:** at most 150 ms from key-up to text with a model in memory (§6).
+- **Quiet:** an overlay shows the words while you speak, then goes. Nothing is asked at launch.
+- **Files are the settings:** `settings.json`, `keybindings.json`, `theme.json`. The Settings window is a view of
+  them.
 
-Platforms: the app runs on **macOS** and on **Linux with Hyprland on Wayland** (round 7, §10). Linux is not a
-generic desktop target: other compositors are out of scope. The platform-independent Rust core is also tested in
-CI on Linux (§3).
+Not part of Jisuno: voice commands, a command key, hands-free mode, pause, a wake word, voice editing. Other Linux
+compositors are out of scope.
 
-## 2. Repo layout (inkuno shape)
+It is separate from `voicetools`: no shared code, config, models or release files.
 
-```
-jisuno/
-  Cargo.toml                  virtual workspace, members = ["crates/*"]
-  crates/
-    jisuno/                   app (GPUI): menu bar on macOS, Hyprland app on Linux; plus the CLI
-                              (setup, models, transcribe, serve, control, model, ctl)
-    jisuno-logic/             pure, builds anywhere: config schemas + load/validate, command
-                              matcher with {slots}, step runner (actions as data), line
-                              protocol, VAD state machine, latency accounting
-    jisuno-asr/               AsrSession trait, parakeet (ort) and nemotron (cache-aware) families,
-                              model registry + download, model lifecycle (load/unload/idle)
-    jisuno-audio/             resample, downmix, WAV; mic capture (cpal) behind a feature
-    jisuno-platform/          macOS: hotkey event tap, text insert, AX actions, window placement,
-                              app launch, login item, permissions, status item. Linux (Hyprland):
-                              hyprctl, wtype/wl-clipboard, Waybar status file
-    jisuno-ui/                theme tokens, HUD pill, popover, settings cards and widgets (GPUI)
-    jisuno-bench/             bench harness and fixtures runner (`jisuno-bench`, bundled in the app)
-  docs/design/                this doc, keybindings.md, voice-control.md, app-ui.md,
-                              prototypes/
-  docs/user/                  mdBook: install, permissions, dictation, commands, config files
-  packaging/                  .app bundle, entitlements, signing, notarization
-```
+## 2. Repo layout
 
-| Today | Moves to |
-|--|--|
-| `main.rs` | `crates/jisuno/src/cli.rs` |
-| `audio.rs`, `mic.rs` | `jisuno-audio` |
-| `vad.rs`, `protocol.rs` | `jisuno-logic` |
-| `transcribe/*`, `setup.rs`, `tls.rs` | `jisuno-asr` |
-| `serve.rs` | `crates/jisuno` (daemon mode, same pipeline as the app) |
-| `docs/hoocode-integration/` | `docs/user/src/tui.md` + `docs/user/src/tui/voice-transcribe.ts` (done) |
+See the repo map in [`AGENTS.md`](../../AGENTS.md) and [`docs/dev/src/architecture.md`](../dev/src/architecture.md).
+Rule: anything that can be pure goes in `jisuno-logic` or in a view model, so it is tested on Linux.
 
 ## 3. CI
 
-| Job | Runner | Covers |
-|--|--|--|
-| fmt, clippy, test | ubuntu | `jisuno-logic`, `jisuno-asr`, `jisuno-audio` (no mic), CLI parsing |
-| ASR fixtures | ubuntu | decode fixed WAVs, check transcript and WER against thresholds |
-| macOS | macos (Apple silicon) | `jisuno-platform`, `jisuno-ui`, app build, bundle |
-| bench | macos | records numbers as an artifact; no gating on shared runners (§6) |
-
-Rule: anything that can be pure goes in `jisuno-logic` so it is tested on Linux. macOS jobs run
-only what needs macOS.
+See [`ci/README.md`](../../ci/README.md). Speed numbers from shared runners are recorded, never gated.
 
 ## 4. Config files
 
-Location `~/.config/jisuno/`. Hot-reloaded; invalid files are rejected and the last good
-config stays live, with the error in the HUD and in `jisuno control validate`.
+`~/.config/jisuno/`, with the keys in [`docs/user/src/config-files.md`](../user/src/config-files.md). They reload
+when saved. A file with a mistake is not used, and the values from before stay.
 
-| File | Owns |
-|--|--|
-| `settings.json` | `model`, `model_load` (on_demand/at_login), `unload_after_idle_min`, `input_device`, `dictation_limit_s`, `hands_free_silence_ms`, partials, `insert` (paste/type) + `insert_type_apps`, `restore_clipboard`, sounds, `hud` position, login item |
-| `keybindings.json` | `{"bindings": [{key, hold?, when?, command}]}` |
-| `theme.json` | theme name, appearance, dictate/command accents, HUD style and latency (`app-ui.md` §5) |
-| `voice-control-config.json` | `commands[]` and `workspaces{}` |
+## 5. Dictation
 
-## 5. Voice control
-
-### 5.1 Commands
-
-```json
-{"id":"move","say":["move {window} to {place}"],
- "steps":[{"do":"window.tile","window":"{window}","place":"{place}"}]}
-```
-
-- Fixed phrases, fuzzy matched (edit distance), plus `{slot}` templates. No LLM, no
-  accessibility-tree traversal at runtime: the matcher only reads the config. Target < 5 ms.
-- `steps` run in order. A step may name an app, window, role and title directly.
-- `"confirm": true` shows the HUD prompt (Return runs, Esc or 6 s cancels). Required on any
-  command with `shell.run`; validation rejects it otherwise.
-- No match: HUD shows "Did you mean …" and nothing runs.
-- `when: {"app": [bundle ids]}` limits a command to those frontmost apps.
-- A failed step stops the command; the HUD names the step and the reason. No rollback.
-- Schema, slot rules and validation errors: `voice-control.md`.
-
-### 5.2 Actions v1
-
-`jisuno.menu`, `jisuno.settings`, `app.open {app, arg}`, `window.focus {window}`,
-`window.tile {window, place}`, `workspace.open/close {workspace}`,
-`ax.press {app, role, name}`, `ax.set_value {app, role, name, value}`, `keys.send {keys}`,
-`shell.run {cmd}` (confirm required), `theme.set {theme}`, `model.warm`, `model.unload`,
-`wait {window|ms}`.
-
-`ax.*` resolve one element by app + role + name at run time (a direct lookup, not a scan).
-
-### 5.3 Agents: `jisuno control`
-
-```
-jisuno control list [--json]
-jisuno control add --id mail --say "open mail" --do app.open --app Mail [--confirm]
-jisuno control remove <id>
-jisuno control validate
-jisuno model status|warm|unload
-```
-
-The CLI validates before writing (exit 2 and nothing written on error), writes atomically, and
-the app hot-reloads. A JSON Schema ships for humans editing by hand. Commands added by agents
-are tagged `"agent": true` so the Settings window can show them.
+The microphone opens at key-down, so no speech is lost. Words show while you speak. At key-up the last words are
+decoded, the text goes into the app that had focus at key-down, and it is kept in Recent (memory only). If that app
+is gone, or takes no text, it waits in Recent.
 
 ## 6. Speed
 
@@ -168,38 +81,18 @@ Targets (round 6), on the reference Mac:
 
 States: `unloaded → loading → warm → (idle) unloaded`.
 
-- `model_load: on_demand` (default): nothing in memory at login.
-- **Warm key** (`⌃⌥W`, its own binding) loads the model ahead of time.
-- If a hold key is pressed while unloaded, loading starts at key-down and runs under your
-  speech; the HUD shows a thin load bar. Partials start once warm. Only the part of the load
-  still left at key-up adds latency.
+- `model_load: on_demand` (default): nothing is in memory at login.
+- A hold while unloaded starts the load under your speech. Only the part of the load that is left at key-up adds
+  delay. The warm key (⌃⌥W) loads it ahead of time.
 - `unload_after_idle_min` (default 10, 0 = never) unloads after no use.
 
-## 8. Keys (macOS defaults, all in `keybindings.json`)
+## 8. Keys
 
-| Command | Key |
-|--|--|
-| `voice.dictate` | hold Right ⌥ |
-| `voice.command` | hold Right ⌘ |
-| `model.warm` | ⌃⌥W |
-| `voice.hands_free_toggle` | ⌃⌥Space |
-| `voice.cancel` | Esc (when listening or confirming) |
-| `voice.confirm` | Return (when confirming) |
-| `jisuno.settings` | ⌃⌥, |
-
-Right-side modifiers held alone are free on a default macOS setup; Fn/Globe stays with Apple
-dictation. A hold key used as part of a chord (Right ⌘+C) must pass through untouched: a hold
-only counts if no other key is pressed during it. The first hold key wins: the other hold key
-pressed during a hold is ignored (it neither switches mode nor breaks the hold). Full table
-and reserved keys: `keybindings.md`.
+See `keybindings.md`.
 
 ## 9. Permissions
 
-Microphone, Accessibility (insert, AX actions, window placement), Input Monitoring (event tap).
-First run checks each one live and links to the right System Settings pane. First run also
-writes all four config files in full (every key with its default) and offers the model
-download (~650 MB). Error states (no mic, permission revoked, model missing, invalid config,
-secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/v3.html`.
+macOS: Microphone and Accessibility. Linux: none. The flow is in `app-ui.md` §6.
 
 ## 10. Decisions log
 
@@ -388,6 +281,21 @@ secure input, focus lost) are specified in `app-ui.md` and shown in `prototypes/
     shadow around the whole transparent window, which showed as a see-through box behind the pill. On Linux the HUD
     layer surface sets its input region to the pill, so its transparent margins pass clicks to the windows below.
 
-## 11. Open questions
-
-None. All design docs are signed off (round 6). Next: the implementation plan and the UI build.
+**2026-12-23, round 11: dictation only** (owner decisions on prototype v5.1 and v6; supersedes every earlier item on
+commands, hands-free, pause, agents and the first run)
+1. Jisuno is a dictation tool, not a command center. Voice commands, the command key, `jisuno control`,
+   `voice-control-config.json`, hands-free mode and pause are removed, with their code. The dictation itself stays as
+   it is.
+2. One key: hold Right Option (Right Alt). Esc cancels.
+3. Nothing is asked at launch. Setup goes one step at a time, and a question comes only from its button. What works
+   is not asked for again.
+4. macOS needs Microphone and Accessibility. Input Monitoring is dropped: the key tap is a default tap.
+5. On Omarchy, one button connects the dictation key through Omarchy's own dictation switch, and Undo gives it
+   back. Jisuno ships its own bar item, made with Omarchy's bar parts.
+6. The bar menu is the same on macOS and Omarchy, and Quit is its last row.
+7. Words have three levels: white, yellow (slightly unsure), red with an underline (very unsure). The score badge has
+   no colour. The limits 0.70 and 0.50 are a first guess, to be tuned with real recordings.
+8. One mark (the wave) and one line icon set on both systems. The app icon is the violet wave.
+9. Settings has seven panes: Commands is gone, Permissions is new, Performance and Files are now Advanced.
+10. Files from older versions keep working: removed keys and commands in them are skipped.
+11. Setup offers the model that `settings.json` names (Nemotron), not always Parakeet.

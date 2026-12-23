@@ -128,7 +128,7 @@ mod linux {
         )
         .ok_or_else(|| anyhow!("neither XDG_CONFIG_HOME nor HOME is set"))?;
         if enabled {
-            let exe = std::env::current_exe().context("locating the jisuno binary")?;
+            let exe = crate::program::path().context("locating the jisuno binary")?;
             let parent = path.parent().context("autostart path has no parent")?;
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
