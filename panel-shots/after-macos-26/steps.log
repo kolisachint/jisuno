@@ -1,0 +1,25 @@
+--- 1-panel
+[00:01.306] needs: [Microphone { refused: false }, Accessibility]
+[00:08.082] socket: Open(Menu)
+[00:08.115] panel open
+--- 2-after-esc
+[00:08.115] panel open
+[00:13.424] panel: Dismiss
+[00:13.427] panel closed (dismissed)
+--- 3-again
+[00:13.427] panel closed (dismissed)
+[00:15.879] socket: Open(Menu)
+[00:15.922] panel open
+--- 4-other-app
+[00:15.879] socket: Open(Menu)
+[00:15.922] panel open
+[00:20.251] panel closed (focus lost)
+--- 5-click-below
+[00:20.251] panel closed (focus lost)
+[00:22.480] socket: Open(Menu)
+[00:22.515] panel open
+--- 6-click-quit
+[00:22.515] panel open
+[00:28.054] socket: Open(Menu)
+[00:28.055] panel closed (toggle)
+1259 /Users/runner/work/jisuno/jisuno/new/Jisuno.app/Contents/MacOS/jisuno
