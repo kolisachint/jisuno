@@ -1,0 +1,18 @@
+[00:00.019] wrote /Users/runner/.config/jisuno/settings.json
+[00:00.019] wrote /Users/runner/.config/jisuno/schemas/settings.schema.json
+[00:00.019] wrote /Users/runner/.config/jisuno/keybindings.json
+[00:00.019] wrote /Users/runner/.config/jisuno/schemas/keybindings.schema.json
+[00:00.019] wrote /Users/runner/.config/jisuno/theme.json
+[00:00.019] wrote /Users/runner/.config/jisuno/schemas/theme.schema.json
+[00:01.153] setup open
+[00:01.178] needs: [Microphone { refused: false }, Accessibility]
+[00:08.472] socket: Open(Menu)
+[00:08.494] panel open
+[00:12.209] panel: Dismiss
+[00:12.209] panel closed (dismissed)
+[00:14.432] socket: Open(Menu)
+[00:14.454] panel open
+[00:17.681] panel closed (focus lost)
+[00:19.853] socket: Open(Menu)
+[00:19.874] panel open
+[00:21.945] socket: Open(Settings)
