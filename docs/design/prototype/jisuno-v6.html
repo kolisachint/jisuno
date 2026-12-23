@@ -1096,7 +1096,16 @@ function animate(){
   }, 90);
 }
 function setPressed(id, val){ all('#' + id + ' button').forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.v === val)); }); }
+/* a redraw between press and release would lose the click, so it waits for the release */
+var press = 0, owed = false;
+function pressed(){ return press && Date.now() - press < 2000; }
+document.addEventListener('pointerdown', function(e){ press = e.target.closest && e.target.closest('[data-hold]') ? 0 : Date.now(); }, true);
+function pressDone(){ setTimeout(function(){ press = 0; if (owed) emit(); }, 0); }
+document.addEventListener('pointerup', pressDone, true); document.addEventListener('pointercancel', pressDone, true);
+document.addEventListener('click', function(){ press = 0; }, true);
 function emit(){
+  if (pressed()){ owed = true; return; }
+  owed = false;
   resolveTheme(); document.documentElement.setAttribute('data-theme', UI.theme);
   setPressed('pLayout', UI.layout); setPressed('pTheme', UI.themePick); setPressed('pPlat', UI.plat); setPressed('pView', UI.view);
   $('pIdeas').setAttribute('aria-pressed', String(UI.ideas)); $('pTry').setAttribute('aria-pressed', String(UI.tryOpen));
