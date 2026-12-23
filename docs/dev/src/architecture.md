@@ -5,11 +5,11 @@
 | Crate | Responsibility | Depends on (internal) | Builds on |
 |---|---|---|---|
 | `jisuno` | Binary. CLI subcommands (including `ctl` and `setup hyprland`), the app (feature `app`, macOS and Linux), the hidden `asr-worker` entry, the control socket server. | `jisuno-asr`, `jisuno-audio`, `jisuno-logic`; with `app`: `jisuno-platform`, `jisuno-ui` | macOS and Linux (app); any (CLI) |
-| `jisuno-logic` | Pure logic: hold state machine, keybindings, settings and voice-command types and validation, matcher, runner, VAD, stdout protocol. | none | all, tested on Linux |
+| `jisuno-logic` | Pure logic: hold state machine, keybindings, settings, Hyprland and Omarchy file text, VAD, stdout protocol. | none | all, tested on Linux |
 | `jisuno-audio` | Mono downmix, anti-aliased resample to 16 kHz, streaming resampler, WAV load, mic capture (`cpal`, feature `mic`), start/stop/cancel tones. | none | all (`mic` needs ALSA on Linux) |
 | `jisuno-asr` | `AsrSession` trait (one interface for both model families: `transcribe/mod.rs`). Parakeet ONNX decode with pause-split streaming (`parakeet.rs`). Nemotron cache-aware streaming (`nemotron/`: streaming mel, chunker, RNNT decode). Model registry, resumable downloads, TLS trust, helper process (`worker/`). | `jisuno-logic` | all |
-| `jisuno-platform` | macOS glue: event tap (`keys`), text insert, frontmost app, permissions, Secure Input, status item, login item, HUD placement, voice-command actions (`actions/`). Linux (Hyprland) backends: `hyprctl.rs` (JSON queries and binds), `linux_status.rs` (Waybar status file and signal), Linux insert (`wtype`, `wl-clipboard`). Other OSes are stubs. | `jisuno-logic` | macOS, Linux (Hyprland) |
-| `jisuno-ui` | GPUI views and view models: HUD (`hud_*`, pill), popover, Settings (`settings_*`, shared `components.rs`), Welcome, theme tokens (`tokens.rs`). Layer-shell HUD window on Linux (`hud_layer.rs`). | `jisuno-logic` | macOS and Linux (GPUI) |
+| `jisuno-platform` | macOS glue: event tap (`keys`), text insert, frontmost app, permissions, Secure Input, status item, login item, overlay placement. Linux (Hyprland) backends: `hyprctl.rs` (JSON queries and binds), `omarchy.rs` (dictation switch, bar), `linux_status.rs` (`status.json` for the bar), Linux insert (`wtype`, `wl-clipboard`). Other OSes are stubs. | `jisuno-logic` | macOS, Linux (Hyprland) |
+| `jisuno-ui` | GPUI views and view models: overlay (`hud_*`), panel (`popover_*`), Setup (`setup_*`), Settings (`settings_*`), shared `components.rs`, `icons.rs` and theme tokens (`tokens.rs`). Layer-shell overlay window on Linux (`hud_layer.rs`). | `jisuno-logic` | macOS and Linux (GPUI) |
 | `jisuno-bench` | Latency, memory and WER harness. Binary `jisuno-bench`, `publish = false`. Shipped inside `Jisuno.app`. | `jisuno-asr`, `jisuno-audio` (no `mic`) | all |
 
 The file-level layout of each crate is in [`AGENTS.md`](../../../AGENTS.md) (repo map) and in the
@@ -37,23 +37,23 @@ stays behind `cfg(target_os = "macos")` and returns an error or a stub elsewhere
 
 | Thread or process | Started by | Owns | Talks to the tick via |
 |---|---|---|---|
-| Main thread: GPUI run loop, 20 ms tick | `app::run`; tick in `app/pipeline.rs` (`tick`) | `AppState`, the `HoldMachine`, HUD, popover, Settings and Welcome windows, the status item | channels drained every tick |
+| Main thread: GPUI run loop, 20 ms tick | `app::run`; tick in `app/pipeline.rs` (`tick`) | `AppState`, the `HoldMachine`, the overlay, the panel, Setup and Settings, the status item | channels drained every tick |
 | Event tap thread | `KeyTap::start` (`jisuno-platform/src/keys.rs`) | the CGEvent tap and its CFRunLoop | `KeyEvent` over `mpsc`; a `should_capture` callback reads the machine |
-| Model worker thread | `worker_main` (`app/worker.rs`), respawned by `app/model.rs` | the `AsrWorker` client, with reader and writer threads (`jisuno-asr/src/worker/client.rs`) | `ToWorker` and `FromWorker` over `mpsc` |
+| Model worker thread | `worker::spawn` (`app/worker.rs`), respawned by `app/model.rs` | the `AsrWorker` client, with reader and writer threads (`jisuno-asr/src/worker/client.rs`) | `ToWorker` and `FromWorker` over `mpsc` |
 | Helper process `jisuno asr-worker` | `AsrWorker::spawn` (`worker/client.rs`) | the ONNX sessions, so all model memory | framed stdin and stdout (`worker/frame.rs`) |
 | Mic callback | `cpal` (`jisuno-audio/src/mic.rs`) | the input stream | native-rate chunks; drained by `drain_mic` |
 | Config watcher | `watch::spawn_watcher` (`watch.rs`), 500 ms poll | mtime and size per file | changed paths; re-parsed on the tick |
-| Control socket | `socket::start` (`app/socket.rs`): one listener thread, one thread per connection | the Unix socket | a `SocketSnapshot` refreshed on each tick; `warm` and `unload` as `HookRequest` |
-| Command thread | `run_command` (`app/command.rs`), one per plan | `MacActions` | `CommandDone` |
-| Short-lived threads | model download (`app/model.rs`), bench child (`app/windows.rs`), tones (`jisuno-audio/src/tones.rs`), clipboard restore (`jisuno-platform/src/insert.rs`), mic permission prompt (`app/mod.rs`) | one task each | a channel or nothing |
+| Control socket | `socket::start` (`app/socket.rs`): one listener thread, one thread per connection | the Unix socket | a `SocketSnapshot` refreshed on each tick; everything else as `HookRequest` |
+| Access check (Linux) | `app/access.rs`, every second with a window open, else every 15 s | `hyprctl` and Omarchy helpers, Connect, Undo | `AccessEvent` |
+| Short-lived threads | model download (`app/model.rs`), bench child (`app/bench.rs`), tones (`jisuno-audio/src/tones.rs`), clipboard restore (`jisuno-platform/src/insert.rs`), microphone question (`app/access.rs`) | one task each | a channel or nothing |
 
-Rule: the tick never blocks. Model loads, finishes and partials run on the worker thread. Voice-command
-steps run on the command thread. `push` to the helper goes through a bounded queue.
+Rule: the tick never blocks. Model loads, finishes and partials run on the worker thread. `push` to the helper goes through a bounded queue.
 
 ### Dictation: key-down to insert
 
 1. **Key-down.** The tap sees Right ⌥ and sends `KeyEvent::HoldDown`. On the next tick, `drain_tap`
-   turns it into `Input::HoldDown(HoldKind::Dictate)` for the `HoldMachine`.
+   turns it into `Input::HoldDown` for the `HoldMachine`. On Linux, the Hyprland bind runs
+   `jisuno ctl dictate-start`, which arrives as a `HookRequest`.
 2. **Machine effects.** On a warm model the machine returns `OpenMic`. On a cold model it also returns
    `StartModelLoad`. `exec_effects` runs them.
 3. **Mic open.** `open_mic` captures the insert target (the frontmost app at key-down), starts the mic,
@@ -61,9 +61,9 @@ steps run on the command thread. `push` to the helper goes through a bounded que
    and starts when the load lands (`flush_cold_stream`).
 4. **Streaming.** `drain_mic` resamples each chunk to 16 kHz and sends `ToWorker::Push`. The helper cuts
    the audio at pauses and decodes each segment while the key is held (see [Streaming](#streaming)).
-   `poll_partials` asks for a `PARTIAL` every 400 ms while `settings.partials` is on.
+   `poll_partials` asks for a `PARTIAL` every 400 ms (100 ms with Nemotron) while `settings.partials` is on.
    Partial text is the finished segments so far (no re-decode).
-5. **Key-up.** The tap sends `HoldUp`. The machine returns `Transcribe { mode, id }` (a release under
+5. **Key-up.** The tap sends `HoldUp`. The machine returns `Transcribe { id }` (a release under
    150 ms returns `CloseMic { discard: true }` instead). `begin_transcribe` sends `ToWorker::Finish`
    with the stream id and, on the cold path, the whole clip as fallback.
 6. **Decode.** The helper decodes the tail after the last cut and returns `FINAL` (`REP_FINAL`). The
@@ -72,26 +72,32 @@ steps run on the command thread. `push` to the helper goes through a bounded que
    previous insert went to the same app less than 60 s ago and did not end in whitespace. It pastes
    (`jisuno-platform/src/insert.rs`: clipboard saved and restored) or types (`InsertMode::Type`),
    depending on `insert` and `insert_type_apps`.
-   If the target app is gone, the text goes to Recent with `not inserted`, and the HUD says
-   `Focus lost: text in Recent`.
+   If the target app is gone, the text goes to Recent with `not inserted`, and the overlay
+   says so.
 
-### Command: key-down to step
+### Access: what is missing, and its button
 
-Steps 1 to 6 are the same, with `HoldKind::Command` (Right ⌘).
+`Access` (`app/access.rs`) keeps a list of `Need`s (`jisuno-ui/src/status_model.rs`). `Status`
+(`app/status.rs`) carries it to every surface: the bar icon, the panel, Setup, Settings and the overlay. So
+they never disagree. A button sends its `Fix`, and `perform_fix` is the only place that asks the system for
+anything.
 
-7. **Match.** `resolve_command` (`app/command.rs`) builds the `Runtime` from the last good
-   `voice-control-config.json`, the installed apps and the workspace windows. It calls
-   `jisuno_logic::matcher` on the transcript and gets a `Resolution`: a match, `No command matched`,
-   or `Did you mean "<phrase>"?`.
-8. **Plan.** `jisuno_logic::runner` turns the match into a `Plan`: steps with resolved slots, the HUD
-   copy and the confirm prompt. A command with `"confirm": true` enters `Confirming` (`show_confirm`)
-   and waits for Return, Esc or 6 s.
-9. **Run.** `run_command` sends the plan and a workspace snapshot to a command thread. That thread runs
-   each step through `MacActions` (`jisuno-platform/src/actions/`), which implements
-   `jisuno_logic::runner::Actions`. Hook steps (`model.warm`, `model.unload`, `jisuno.menu`,
-   `jisuno.settings`, theme) come back to the tick as `HookRequest`.
-10. **Result.** The runner returns an `Outcome`. `CommandDone` updates the HUD and Recent. A failed step
-    stops the plan. Steps that ran are not undone.
+- **Nothing is asked at launch.** Only a press of a button asks.
+- **What works is not asked for again.** On macOS a running key tap is the proof that Accessibility is on. On
+  Linux a `dictate-start` on the socket proves that the key works, and `saved_state.rs` remembers it.
+- On macOS the panel opens once when access that was there is gone, for example after an update.
+- When Accessibility goes off under a running tap, the tap stops at once: macOS can stop taking input
+  otherwise.
+
+### The windows
+
+The panel, Setup and Settings are a `Screen` (`app/screen.rs`): a model that can draw itself. The tick builds a
+new model from live state every 50 ms while a window is open and redraws when it differs. A view sends
+intents over a channel; it never changes state itself.
+
+On Omarchy the bar item is a plugin in QML (`crates/jisuno/omarchy-plugin`), made with Omarchy's own panel
+parts. It watches `status.json` and calls `jisuno ctl`. Dictated text is never in that file: the plugin asks
+for it with `jisuno ctl recent`.
 
 ## Hold state machine
 
@@ -103,23 +109,19 @@ deterministic. Its rules come from `docs/design/keybindings.md` §4 and §5.
 | `Idle` | start, after any finish | hold key down |
 | `Pending` | hold key down, under 150 ms (mic open, no HUD) | release (tap, discard) or 150 ms (`Listening`) |
 | `Listening` | hold passed 150 ms (HUD shown) | release (`Transcribing`), other key (discard), Esc (discard), 2 min cap |
-| `HandsFree` | `⌃⌥Space` | `⌃⌥Space` again, 500 ms of silence, Esc, cap |
 | `Transcribing` | `Transcribe` handed to the host | `TranscriptReady` or its timeout |
-| `Confirming` | a command with `confirm` is resolved | Return (run), Esc or 6 s (cancel) |
 
 Rules that the machine enforces:
 
 - A hold counts only if no other key is pressed during it (`Input::OtherKeyDown`).
-- The first hold key wins. The other hold key during a hold is ignored.
-- Esc is captured only in `Listening`, `HandsFree` and `Confirming`. Return is captured only in
-  `Confirming`. `HoldMachine::captures` decides, and the tap's `should_capture` callback asks it before
-  the key is swallowed.
+- Esc is captured only in `Listening`. `HoldMachine::captures_escape` decides, and the tap's `should_capture`
+  callback asks it before the key is swallowed.
 - The dictation cap is `dictation_limit_s` (default 120). The last 15 s are counted down.
 
 ## Model lifecycle
 
 ```
-unloaded ──(hold key, ⌃⌥W, model.warm, "warm up", at_login)──> loading ──> warm
+unloaded ──(hold key, ⌃⌥W, model.warm, at_login)──> loading ──> warm
    ^                                                                      │
    └──────── unload (idle timer, model.unload, jisuno model unload) ──────┘
 ```
@@ -131,7 +133,7 @@ unloaded ──(hold key, ⌃⌥W, model.warm, "warm up", at_login)──> loadi
 - Unload is refused while the mic is open or a transcription is pending (`can_unload`). The socket
   returns `busy` in that case.
 - The idle timer (`poll_idle_unload`) uses `unload_after_idle_min` (default 10; 0 = never).
-- A helper crash sets the model to unloaded, shows `speech helper exited (…) · restarts on next hold`,
+- A helper crash sets the model to unloaded, says so on the overlay,
   and the next hold starts a new helper. A failed worker thread is respawned, and the utterance is
   re-driven from its fallback audio.
 
@@ -157,26 +159,15 @@ re-decodes the audio so far for each `PARTIAL` (see [Protocols](protocols.md)).
 
 ## Config files and hot reload
 
-- Four files in `~/.config/jisuno/` (`JISUNO_CONFIG_DIR` overrides). First run writes them with every
+- Three files in `~/.config/jisuno/` (`JISUNO_CONFIG_DIR` overrides). First run writes them with every
   key set to its default, plus the schemas.
 - `watch.rs` polls mtime and size every 500 ms. A change is re-parsed on the tick.
-- Parse errors keep the last good value. `LastGood` (`jisuno-logic/src/settings.rs`) holds one per file
-  (settings, keybindings, voice commands, theme). The HUD shows the first error once, with
-  `· using last good config`.
-- If the event tap cannot be restarted with a new `keybindings.json`, the old tap stays (commit
-  `eeb69af`). The HUD says `Keys paused: Input Monitoring is off · using last good config` when the
-  permission is the cause.
-- Timing changes (dictation limit) wait until the machine is `Idle` (`session_active`).
-- The settings file uses `deny_unknown_fields`: an unknown key rejects the whole file.
-
-## Voice-command matching
-
-`jisuno-logic/src/matcher.rs` is a fixed-phrase matcher with `{slot}` templates. It reads only the
-config. There is no model and no accessibility traversal at match time. Constants: a phrase is accepted
-at a distance up to 20% of its length; a word substitution counts only when both words start with the
-same letter and are within 0.34 by character distance; candidates within 0.05 of each other are a tie
-and nothing runs. Filtering by `when` happens before scoring. The rules are in
-`docs/design/voice-control.md` §3 to §5 and the `matcher.rs` tests.
+- A file with a mistake is not used: what was live stays, or the defaults at launch. The overlay shows it once,
+  Settings shows it until it is fixed (`config_errors`).
+- If the event tap cannot be restarted with a new `keybindings.json`, the old tap stays.
+- Timing changes (dictation limit) wait until the machine is `Idle` (`apply_when_idle`).
+- An unknown key rejects the whole file. Keys that older versions wrote are skipped (`REMOVED_KEYS`,
+  `REMOVED_COMMANDS`).
 
 ## Where to start
 
@@ -185,10 +176,10 @@ and nothing runs. Filtering by `when` happens before scoring. The rules are in
 | Hold timing or key rules | `jisuno-logic/src/hold.rs`, `docs/design/keybindings.md` |
 | Key spelling, reserved keys | `jisuno-logic/src/keybindings.rs` |
 | Settings keys | `jisuno-logic/src/settings.rs`, `defaults/settings.json`, `schemas/settings.schema.json` |
-| Voice commands | `jisuno-logic/src/voice_control/`, `matcher.rs`, `runner.rs` |
-| A voice-command action | `jisuno-platform/src/actions/`, then the `Actions` trait in `runner.rs` |
+| A permission or its button | `jisuno-ui/src/status_model.rs` (words), `jisuno/src/app/access.rs` |
+| The Omarchy connection or bar item | `jisuno/src/hyprland_setup.rs`, `jisuno/omarchy-plugin/` |
 | Decode, model files | `jisuno-asr/src/transcribe/parakeet.rs`, `setup.rs`, `download.rs` |
 | Helper protocol | `jisuno-asr/src/worker/` and [Protocols](protocols.md) |
-| HUD text | `jisuno-ui/src/hud_model.rs` (copy), `hud_view.rs` (layout) |
+| Overlay text | `jisuno-ui/src/hud_model.rs` (copy), `hud_view.rs` (layout) |
 | Control socket | `jisuno/src/app/socket.rs`, `jisuno/src/ipc.rs` |
 | CLI flags | `jisuno/src/cli.rs` |

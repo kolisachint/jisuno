@@ -1,26 +1,23 @@
 # Linux (Omarchy / Hyprland)
 
-Jisuno runs on Linux as an app started from Hyprland. It targets Hyprland on Wayland; Omarchy is Hyprland,
-so the steps below apply there. Other compositors are not supported. Prebuilt binaries are released for both
+Jisuno runs on Omarchy and on plain Hyprland. Other compositors are not supported. Prebuilt binaries are released for both
 x86_64 and aarch64 (for example Omarchy on Asahi or Apple silicon).
+
+The short version on Omarchy: install it, start it, press **Connect** in Setup, hold Right Alt and speak.
 
 Differences from macOS:
 
-- There is no menu bar app. The status goes to Waybar. Settings and Welcome are normal windows, and the
-  popover is a panel under Waybar.
-- Hotkeys come from Hyprland, not from a global key tap. Jisuno writes the binds for you.
-- Text goes in by typing (`wtype`) or by paste (`wl-clipboard`).
-- The HUD is a layer-shell overlay named `jisuno-hud`.
-- Voice commands that use the macOS Accessibility API (`ax.*`) are not available. Opening apps, switching
-  workspaces, focusing windows, sending keys, shell steps and waits work.
-- Secure input is never reported, so there is no lock badge.
+- Hyprland owns the keys. Jisuno connects itself to them with one button (section 4).
+- Text goes in by typing (`wtype`), or by paste (`wl-clipboard`) if you choose it.
+- The overlay shows at the top of the screen. Hyprland does not tell where the text cursor is.
+- Linux asks for no permissions.
 
 ## 1. Tools
 
 | Tool | Why | Install |
 |---|---|---|
-| `wtype` | types text into the focused window | your package manager (Omarchy ships it) |
-| `wl-clipboard` (`wl-copy`, `wl-paste`) | paste mode | your package manager |
+| `wtype` | types text and presses the paste keys | your package manager (Omarchy has it) |
+| `wl-clipboard` (`wl-copy`, `wl-paste`) | paste mode and copying from Recent | your package manager (Omarchy has it) |
 | `ydotool` | fallback for typing when `wtype` is missing | optional |
 | ALSA headers | mic capture, at build time | `sudo apt-get install -y libasound2-dev` |
 
@@ -37,7 +34,7 @@ on `PATH`:
 ```sh
 tar -xzf jisuno-app-<version>-<target>.tar.gz
 install -m755 jisuno ~/.local/bin/
-jisuno app      # start the app, or turn on Launch at login (section 7)
+jisuno app      # start the app, and turn on Start at login in it
 ```
 
 On Arch (Omarchy) the runtime libraries are:
@@ -64,81 +61,78 @@ page (`jisuno-<version>-<target>.tar.gz`) are also CLI only.
 
 ## 3. Models
 
-Models are stored in `~/.local/share/jisuno/models/`. Use `jisuno setup` for the default model (Parakeet v3), or
-`jisuno models import` for a Nemotron export. See [Models](models.md).
+Models are stored in `~/.local/share/jisuno/models/`. Setup downloads the one you
+choose. See [Models](models.md).
 
-## 4. Hyprland binds
+## 4. The dictation key
 
-Generate the binds from `keybindings.json`:
+### Omarchy
 
-```sh
-jisuno setup hyprland
-```
+Omarchy gives Right Alt to one dictation tool at a time. Press **Connect** in Setup (or in the panel, or run
+`jisuno setup hyprland`). No password. Jisuno then:
 
-On stock Hyprland this writes `~/.config/hypr/jisuno.conf` and prints the line to add:
+1. writes `~/.local/bin/omarchy-dictation-jisuno`, the program Omarchy runs for its dictation key,
+2. writes `~/.config/jisuno/shortcuts.lua` with the other keys; it also releases Alt+Space, because Jisuno has no
+   toggle,
+3. makes itself Omarchy's dictation tool with `omarchy-dictation-use`, and reloads Hyprland,
+4. adds its item to the bar (section 5).
+
+**Undo**, in Setup and in **Settings → Omarchy**, gives the key back to the tool that had it and removes these files.
+`jisuno setup hyprland --undo` does the same. If you choose another dictation tool in Omarchy later, Jisuno's panel
+says who has the key and offers to take it back.
+
+### Plain Hyprland
+
+Press **Connect** in Setup, or run `jisuno setup hyprland`. Jisuno writes `~/.config/hypr/jisuno.conf` and loads it. To
+keep the key after a restart, add the line that it shows to `~/.config/hypr/hyprland.conf`:
 
 ```
 source = ~/.config/hypr/jisuno.conf
 ```
 
-Add that line to `~/.config/hypr/hyprland.conf` yourself. Jisuno never edits `hyprland.conf`.
+Jisuno never edits `hyprland.conf`.
 
-On Omarchy (lua layout, no `hyprland.conf`) it writes `~/.config/jisuno/shortcuts.lua` instead, which Omarchy
-loads itself when jisuno is the default dictation backend (`omarchy-default-dictation` prints `jisuno`).
-Reload Hyprland (`hyprctl reload`) after running it. Run `jisuno setup hyprland` again after you change
-`keybindings.json`. Both files say they are overwritten on each run. Run it again after upgrading too: the
-stock `jisuno.conf` binds now carry a description (`bindd`), which the Hotkeys check on Hyprland 0.57+ needs.
-
-The default binds:
+### The keys
 
 | Key | Action |
 |---|---|
-| Right Alt (hold) | dictate: press starts, release transcribes and inserts |
-| Right Super (hold) | command: press starts, release runs the phrase |
-| Ctrl+Alt+Space | hands-free toggle |
-| Ctrl+Alt+P | pause or resume a hands-free session |
+| Right Alt (hold) | dictate |
+| Esc, while Jisuno listens | cancel |
 | Ctrl+Alt+W | load the model ahead of time |
 | Ctrl+Alt+, | open Settings |
 
-Esc and Return are bound only while a session is listening or a command is waiting for confirmation. The app adds
-those binds when the state starts and removes them when it ends. Ctrl+Alt+P is bound the same way while a
-hands-free session is listening.
+They come from `keybindings.json`. When you save that file, and after an update, Jisuno writes its Hyprland file again
+and reloads Hyprland.
 
-Hyprland unbinds a key completely, so a bind you have on Esc, Return or Ctrl+Alt+P is removed too when a session
-ends. After the first session, re-add your own binds, for example with `hyprctl reload`.
+Jisuno adds the Esc bind when it starts to listen and removes it afterwards. Hyprland then removes every bind on plain
+Esc, so a bind of your own on it is gone until the next `hyprctl reload`.
 
-Hold keys follow the same rules as on macOS: a hold counts only when no other key is pressed during it, and a
-release under 150 ms is a tap. See [Dictation](dictation.md).
+## 5. The bar
 
-## 5. The `jisuno ctl` command
+### Omarchy
 
-`jisuno ctl` sends one command to the running app over its socket, `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` (or
-`~/.local/state/jisuno/jisuno.sock` when `XDG_RUNTIME_DIR` is unset). The Hyprland binds call it. You can also call
-it from scripts:
+Connect adds a Jisuno item to the bar, made with Omarchy's own panel parts.
 
-| Command | Effect |
+| Action | What happens |
 |---|---|
-| `jisuno ctl dictate-start` / `dictate-stop` | dictation press and release |
-| `jisuno ctl command-start` / `command-stop` | command press and release |
-| `jisuno ctl toggle` | hands-free start or stop |
-| `jisuno ctl pause` | pause or resume a hands-free session |
-| `jisuno ctl cancel` | Esc |
-| `jisuno ctl confirm` | Return, for a pending command |
-| `jisuno ctl settings` | open Settings |
-| `jisuno ctl menu` | open the popover |
-| `jisuno ctl warm` / `unload` | load or unload the model |
-| `jisuno ctl status [--waybar]` | print the model state; `--waybar` prints one line of JSON |
+| Left click | opens the panel: the state, what is missing, your last five dictations, the model, Settings and Quit |
+| Right click | opens the menu, with **Quit Jisuno** as its last row |
+| Click again, Esc, or a click outside | closes it |
 
-The app must be running. Without it, `jisuno ctl` prints `Jisuno is not running`. `status --waybar` still
-exits 0, so Waybar keeps the module.
+| Icon | Meaning |
+|---|---|
+| Wave | ready |
+| Pale wave | the model is not in memory; it loads when you speak |
+| Wave in a violet circle | listening |
+| Turning ring | working on your words, or loading |
+| Orange dot | needs you: open the panel |
+| Very pale wave | not running; the panel has a Start button |
 
-## 6. Waybar
+To move or hide it, use Omarchy's bar settings. It is the plugin `jisuno` in `~/.config/omarchy/plugins/`.
 
-Add a custom module. `jisuno ctl status --waybar` prints the `status.json` the app writes, `{"text", "tooltip",
-"class"}`. The app keeps that file in `$XDG_RUNTIME_DIR/jisuno/` (or `~/.local/state/jisuno/` when it is unset).
-If the file is missing, the app is not running: the command then prints
-`{"text":"","tooltip":"jisuno is not running","class":"off"}` and exits 0, so Waybar keeps the module. The app sends
-`SIGRTMIN+8` to Waybar after each state change, so `signal: 8` refreshes the module at once:
+### Waybar
+
+Add a custom module:
 
 ```jsonc
 "custom/jisuno": {
@@ -146,28 +140,24 @@ If the file is missing, the app is not running: the command then prints
   "return-type": "json",
   "signal": 8,
   "on-click": "jisuno ctl menu",
+  "on-click-right": "jisuno ctl settings",
   "tooltip": true
 }
 ```
 
-Add `"custom/jisuno"` to `modules-right` and restart Waybar. `class` is an array of CSS classes. The first is the
-state: `idle`, `dictate` (text `dictating`), `command`, `loading` or `error`. `warning` is added when the app needs
-attention (the text gets ` !`). `secure` is added when secure input is on (text ` (secure input)`); the Linux app
-never reports secure input, so it does not appear there. `off` is the class of the not-running fallback. Style
-them in Waybar's CSS, for example `#custom-jisuno.dictate { ... }`.
+Add `"custom/jisuno"` to `modules-right` and restart Waybar. The text is one icon that never changes its width. The
+state is in `class`: `ready`, `unloaded`, `listening` or `working`, with `attention` when Jisuno needs you, and `off`
+when it is not running. Style them in CSS, for example `#custom-jisuno.listening { color: #a78bfa; }`.
 
-On Omarchy the bar is not Waybar, so this module does not apply. An Omarchy bar widget
-(`bar-widget` plugin, polling `jisuno ctl status --waybar`) does not ship yet; the
-Superwhisper bar panel (`superwhisper-panel` in `~/.config/omarchy/plugins`) is the closest
-reference for one. Until then, the popover (`jisuno ctl menu`) is the status surface.
+The app writes this JSON to `$XDG_RUNTIME_DIR/jisuno/status.json` on every change and sends `SIGRTMIN+8` to Waybar. The
+file never holds dictated text.
 
-## 7. Start at login and the app launcher
+## 6. Start at login and the app launcher
 
-Turn on **Launch at login** in Settings → General. Jisuno writes `~/.config/autostart/jisuno.desktop`. Omarchy
-honours XDG autostart. Turning it off removes the file. The login item runs `jisuno app` and stays silent.
+Turn on **Start at login** in **Settings → General**. Jisuno writes `~/.config/autostart/jisuno.desktop`, which Omarchy
+uses.
 
-A desktop launcher waits for a new window and gives up after 15 seconds, so an entry that runs plain
-`jisuno app` shows nothing. Start the app with `--settings` instead, which opens Settings once:
+For an app launcher, start it with `--settings`, so that a window opens:
 
 ```ini
 [Desktop Entry]
@@ -177,37 +167,16 @@ Exec=jisuno app --settings
 Terminal=false
 ```
 
-On a first run (no `settings.json` yet) the Welcome window opens instead. When Jisuno is already running, any
-`jisuno app` (with or without `--settings`) asks the running app to open Settings and exits 0. If that request
-fails, it prints an `another Jisuno instance` error and exits 1.
+When Jisuno already runs, `jisuno app` opens its Settings.
 
-## 8. Permissions
+## 7. Troubleshooting
 
-The Linux permission rows are not the macOS ones. The Welcome window and the popover show:
-
-- **Microphone**: allowed when a default input device exists.
-- **Text insertion**: allowed when `wtype` or `ydotool` is on `PATH`.
-- **Hotkeys**: allowed when `hyprctl binds` lists the `jisuno ctl` binds. Until you have run
-  `jisuno setup hyprland` and enabled the binds (the `source` line on stock Hyprland, a reload
-  on Omarchy), it shows not allowed. The app also says
-  `Hotkeys are not set up · run jisuno setup hyprland` on a notice.
-
-## 9. Troubleshooting
-
-- **Nothing happens on a key press.** Check the Hotkeys row. Run `hyprctl binds | grep jisuno`. If it is empty,
-on stock Hyprland add the `source` line and reload; on Omarchy check that `~/.config/jisuno/shortcuts.lua`
-exists, that `omarchy-default-dictation` prints `jisuno`, and that you reloaded Hyprland after writing it.
-- **Text does not appear, or the first character is lost.** Check that `wtype` is installed. Jisuno waits a
-  short moment before typing to let the virtual keyboard settle. If the first character still drops, use paste
-  mode (`insert` = `paste` in `settings.json`).
-- **The HUD does not show.** Check `hud` in `settings.json` (`off` hides it), and that the app runs on the focused
-  monitor. The HUD is a layer-shell overlay, so it needs a compositor with layer-shell support (Hyprland has it).
-- **`jisuno ctl` says the socket is missing.** The app is not running, or `XDG_RUNTIME_DIR` differs between your
-  session and the bind. Start the app from Hyprland or from the same session.
-
-## 10. Migrating from `jisuno-serve-daemon`
-
-If you previously dictated through `jisuno-serve-daemon` (the `omarchy-dictation-jisuno` adapter), the app
-replaces it: the model now lives in the app's `asr-worker` child instead of a separate `jisuno serve` process.
-Running both doubles resident memory (about 1 GB each). Once the app binds are live (§4), stop and disable the
-daemon (`systemctl --user disable --now jisuno-serve.service`) and let the app own dictation.
+- **Nothing happens when you hold the key.** Open the panel. If the key is not connected, it says so and has the
+  button. On Omarchy, `omarchy-default-dictation` should print `jisuno`.
+- **The text does not go in.** It is in Recent, in the panel. Check that `wtype` is installed.
+- **The first letter is lost.** Set **Insert by** to **Paste** in Settings.
+- **The overlay does not show.** Check **Position** in Settings. `Off` hides it.
+- **`jisuno ctl` says that Jisuno is not running.** Start it, or check that `XDG_RUNTIME_DIR` is the same in both
+  places.
+- **`jisuno-serve-daemon` from an older setup.** The app replaces it. Stop it with
+  `systemctl --user disable --now jisuno-serve.service`, because both keep a model in memory.

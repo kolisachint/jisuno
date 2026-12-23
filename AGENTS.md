@@ -2,14 +2,15 @@
 
 ## Repo Map
 
-`jisuno` is a Cargo virtual workspace (`crates/*`): a local, offline voice-to-text
-tool for macOS and Linux (Hyprland on Wayland). It ships an app (`app` feature: menu
-bar on macOS, Hyprland app on Linux) and a `jisuno` CLI. The app records from a hotkey
-(on Linux, a Hyprland bind runs `jisuno ctl`), runs the model in a helper child process
-(`jisuno asr-worker`), inserts text or runs voice commands. The CLI covers `setup`
-(`setup hyprland` writes the Linux binds), `models` (`models import`), `transcribe`,
-`serve`, `control`, `model`, `ctl`. Two ASR families: Parakeet (pause-split) and
-Nemotron (cache-aware streaming). Target layout: `docs/design/jisuno.md` §2.
+`jisuno` is a Cargo virtual workspace (`crates/*`): a local, offline dictation tool for macOS and
+Linux (Omarchy and Hyprland on Wayland). There is one way to use it: hold the key, speak, let go.
+**No voice commands and no hands-free mode. Do not add them back.**
+
+It ships an app (`app` feature: menu bar on macOS, Hyprland app on Linux) and a `jisuno` CLI. The app
+records while the key is held (on Linux, a Hyprland bind runs `jisuno ctl`), runs the model in a helper
+child process (`jisuno asr-worker`) and inserts the text. The CLI covers `setup` (`setup hyprland`
+connects the Linux key), `models` (`models import`), `transcribe`, `serve`, `model`, `ctl`. Two ASR
+families: Parakeet (pause-split) and Nemotron (cache-aware streaming).
 Decisions: `docs/design/jisuno.md` §10 (later rounds win).
 
 Docs (keep these current when behavior changes):
@@ -25,47 +26,49 @@ Code:
 - `crates/jisuno/` — the `jisuno` binary (CLI, and the menu bar app with feature `app`)
   - `src/main.rs` — module declarations and entry point (`cli::run()`)
   - `src/cli.rs` — clap subcommands (`setup` and `setup hyprland`, `models` with
-    `import`, `transcribe` with `--latency-ms`, `serve`, `control`, `model`, `ctl`,
-    hidden `asr-worker`, `app`), the mic → VAD → resample → transcribe pipeline for `transcribe`
+    `import`, `transcribe` with `--latency-ms`, `serve`, `model`, `ctl`, hidden
+    `asr-worker`, `app`), the mic → VAD → resample → transcribe pipeline for `transcribe`
   - `src/serve.rs` — persistent daemon: loads models once, then answers
     `START`/`CANCEL`/`SHUTDOWN` on stdin (one capture at a time). Streams live
     `PARTIAL`s by re-decoding the audio-so-far on a `--partial-ms` interval,
     then emits one `FINAL`
-  - `src/control.rs` — `jisuno control`: list/add/remove/validate voice commands
-    (validates, then writes atomically; exit 2 on validation error)
   - `src/ipc.rs` — one-line JSON protocol on the app's control socket, used by
     `jisuno model status|warm|unload` and `jisuno ctl <action>` (client side; server in
     `app/socket.rs`). Socket: `~/Library/Application Support/jisuno/jisuno.sock` on macOS,
     `$XDG_RUNTIME_DIR/jisuno/jisuno.sock` on Linux
-  - `src/runtime.rs` — voice-command runtime values: fixed slot lists, host inventory
+  - `src/hyprland_setup.rs` — Linux: connect and undo the dictation key (Omarchy's dictation switch,
+    or `jisuno.conf`), who has the key, install of the bar item
+  - `src/saved_state.rs` — what the app remembers between runs (last version, access, previous tool)
+  - `omarchy-plugin/` — the Omarchy bar item (QML), embedded in the binary and written by Connect
   - `src/watch.rs` — config file watcher (poll mtime and size on a thread)
   - `src/app/` — app (`app` feature): menu bar on macOS, Hyprland app on Linux (`cfg` gated)
-    - `mod.rs` — startup (config, permissions, event tap, socket), GPUI run loop, 20 ms tick
+    - `mod.rs` — startup, GPUI run loop
     - `state.rs` — `AppState` and its value types
-    - `pipeline.rs` — hold → mic → transcribe → insert; tones; Bluetooth/missing-mic notes
+    - `pipeline.rs` — the 20 ms tick; hold → mic → transcribe → insert; Bluetooth and missing-mic notes
+    - `access.rs` — what the system still has to allow (`Need`), and the buttons that fix it
+    - `keys.rs` — macOS event tap, control socket requests, the Esc bind while listening
     - `worker.rs` — helper client thread: streaming and full-clip decodes
-    - `model.rs` — model load, cancel, unload, idle unload, helper respawn
-    - `config.rs` — config reload, first-run writes, secure-input poll, tap restart
-    - `command.rs` — voice-command execution (runner plans, HUD copy, Recent)
-    - `hud.rs` — HUD show, hide, level refresh
-    - `status.rs` — menu bar icon state (macOS) or `status.json` for Waybar (Linux), model line, permission rows
-    - `windows.rs` — popover, Settings and Welcome windows
+    - `model.rs` — model load, cancel, unload, idle unload, download, helper respawn
+    - `config.rs` — settings files: load, reload, what a mistake does
+    - `hud.rs` — overlay show, hide, level refresh
+    - `status.rs` — the `Status` every surface draws, the bar icon, what the socket reports
+    - `screen.rs` — how a window draws a model and sends intents back
+    - `panel.rs`, `setup_window.rs`, `settings_window.rs` — the three windows
+    - `bench.rs` — the speed table in Settings
+    - `log.rs` — the log file
     - `socket.rs` — control socket server (path per platform, see `ipc.rs`)
 - `crates/jisuno-logic/` — pure, no audio/ONNX/network deps
-  - `src/hold.rs` — hold-key and utterance state machine (hold-alone, first hold wins, caps)
-  - `src/keybindings.rs` — `keybindings.json`: parse, validate, display (incl. `voice.pause`)
+  - `src/hold.rs` — hold-key and utterance state machine (hold-alone, tap, cap)
+  - `src/keybindings.rs` — `keybindings.json`: parse, validate, display
   - `src/hyprland.rs` — Hyprland bind generator (`jisuno setup hyprland`), `jisuno ctl` action names, session binds
   - `src/settings.rs` — `settings.json`: typed settings, parse with line diagnostics, first-run files
-  - `src/matcher.rs` — voice-command phrase matcher (`{slot}` templates, fuzzy words)
-  - `src/runner.rs` — command steps as data: plans, failure and HUD messages
-  - `src/voice_control/` — `voice-control-config.json`: types, line scanner, validation
   - `src/text_cleanup.rs` — opt-in dictation cleanup (`dictation_cleanup`): spoken punctuation, line breaks, filler words
   - `src/vad.rs` — energy VAD with auto-stop on trailing silence
     (`Speech`/`Silence`/`SilenceStart`/`SilenceTimeout`)
   - `src/protocol.rs` — the stdout line protocol
     (`STATUS`/`SEGMENT`/`DONE`/`ERROR`, plus `READY`/`LEVEL`/`PARTIAL`/`PHASE`/
     `FINAL` for `serve`)
-  - `defaults/` and `schemas/` — the four config files' defaults and JSON Schemas (embedded in the binary)
+  - `defaults/` and `schemas/` — the three settings files' defaults and JSON Schemas (embedded in the binary)
 - `crates/jisuno-audio/` — audio helpers, mic capture, cues
   - `src/audio.rs` — mono downmix, anti-aliased resample → 16 kHz (windowed-sinc
     low-pass before decimation), WAV loading, chunked streaming resampler
@@ -85,13 +88,14 @@ Code:
   - `src/tls.rs` — TLS trust for model downloads
   - `PERF.md` — measured latency, memory and experiments (keep numbers in README in sync)
 - `crates/jisuno-platform/` — macOS: event tap (`keys.rs`), text insertion (`insert.rs`), frontmost app,
-  permissions, secure input, menu bar status item, HUD placement, and voice-command actions in
-  `actions/` (`app`, `ax`, `window`, `workspace`, `shell`, `keys_send`, `wait`). Linux (Hyprland):
-  `hyprctl.rs` (JSON queries and binds, `run` helper with timeouts), `linux_status.rs`
-  (`status.json` and `SIGRTMIN+8` for Waybar), `wtype`/`wl-clipboard` insertion in `insert.rs`
-- `crates/jisuno-ui/` — GPUI views and view models for the app: HUD pill (`hud_*`), popover,
-  Settings (`settings_*`), Welcome, shared widgets (`components.rs`), theme tokens (`tokens.rs`).
-  `hud_layer.rs` is the Linux layer-shell HUD. macOS and Linux; GPUI behind the target cfg
+  permissions, secure input, menu bar icon and menu (`status_item.rs`), overlay placement. Linux (Hyprland):
+  `hyprctl.rs` (JSON queries and binds, `run` helper with timeouts), `omarchy.rs` (Omarchy's dictation
+  switch and bar), `linux_status.rs` (`status.json` for the bar item and Waybar), `wtype`/`wl-clipboard`
+  insertion in `insert.rs`
+- `crates/jisuno-ui/` — GPUI views and view models for the app: overlay pill (`hud_*`), panel
+  (`popover_*`), Setup (`setup_*`), Settings (`settings_*`), the shared state words (`status_model.rs`),
+  line icons (`icons.rs`), widgets (`components.rs`), theme tokens (`tokens.rs`).
+  `hud_layer.rs` is the Linux layer-shell overlay. macOS and Linux; GPUI behind the target cfg
 - `crates/jisuno-bench/` — ASR latency, memory and WER harness (binary `jisuno-bench`,
   `publish = false`); `jisuno bench` is not wired yet
 - `.github/workflows/` — `ci.yml`, `release.yml`, `mirror-models.yml`, `export-nemotron.yml` (manual)

@@ -27,16 +27,15 @@ Linux clippy cross-check from a Mac: see [Building](building.md#linux).
 
 ## Where tests live
 
-- Pure logic (hold machine, matcher, runner, validation, keybindings, settings, protocol, VAD) has unit tests
+- Pure logic (hold machine, keybindings, settings, Hyprland and Omarchy files, protocol, VAD) has unit tests
   in the module, and some integration tests in `crates/jisuno-logic/tests/` (for example `defaults.rs`).
   These run on Linux.
-- `crates/jisuno/tests/` runs the built binary (`CARGO_BIN_EXE_jisuno`): `control.rs` for the agent CLI,
-  `model_cli.rs` for `jisuno model` without the app (exit 1), and `models.rs` for `jisuno models` against
+- `crates/jisuno/tests/` runs the built binary (`CARGO_BIN_EXE_jisuno`): `model_cli.rs` for `jisuno model` without the app (exit 1) and `models.rs` for `jisuno models` against
   a temporary `JISUNO_MODELS_DIR`.
 - `crates/jisuno-asr/tests/worker.rs` covers the helper protocol and lifecycle against the fake backend
   (no model). `streaming.rs` covers pause-split streaming.
 - `crates/jisuno-bench/tests/determinism.rs` checks that decodes are deterministic.
-- macOS-only tests (`jisuno-platform` actions, keys, insert; `jisuno-ui` views) sit behind
+- macOS-only tests (`jisuno-platform` keys, insert, bar icon) sit behind
   `cfg(target_os = "macos")`. A test that changes the real system (posts keys, opens windows, writes the
   clipboard) is an `example`, not a test. See [Live checks](#live-checks).
 
@@ -114,13 +113,12 @@ user's files are not changed.
 
 | Check | Command | Notes |
 |---|---|---|
-| Hold without a key press | `cargo run -p jisuno --features app,dev` with `--debug-wav` and `--debug-hold-ms` (see [Building](building.md#debug-hooks-dev-feature)) | Feeds a WAV through the real pipeline and the real model. Needs no Input Monitoring. |
-| Synthetic Right ⌥ or Right ⌘ hold at HID level | `cargo run -p jisuno-platform --example hold_sim -- 800 option` (or `command`) | Posts a modifier down and up. The hold must exceed 150 ms. The app must be running with the tap. |
-| Live tap and machine decisions | `cargo run -p jisuno-platform --example tap_probe` | Needs Input Monitoring. Prints every key event and the machine's answer. |
+| Hold without a key press | `cargo run -p jisuno --features app,dev` with `--debug-wav` and `--debug-hold-ms` (see [Building](building.md#debug-hooks-dev-feature)) | Feeds a WAV through the real pipeline and the real model. Needs no permission for the key. |
+| Synthetic Right ⌥ hold at HID level | `cargo run -p jisuno-platform --example hold_sim -- 800 option` | Posts a modifier down and up. The hold must exceed 150 ms. The app must be running with the tap. |
+| Live tap and machine decisions | `cargo run -p jisuno-platform --example tap_probe` | Needs Accessibility. Prints every key event and the machine's answer. |
 | Insert into the frontmost app | `cargo run -p jisuno-platform --example insert_probe -- "hello" paste` | Waits 3 s, so click the target first. `type` tests typed insert. |
-| Safe voice actions | `cargo run -p jisuno-platform --example action_probe` | Opens TextEdit, tiles it and restores it. No `shell.run` or `keys.send`. |
 | Model state and warm | `jisuno model status`, `jisuno model warm`, `jisuno model unload` | Needs the running app. |
-| Screenshots of windows | `JISUNO_GALLERY_VIEW=settings cargo run -p jisuno-ui --example windows_gallery` (`JISUNO_GALLERY_PANE`, `JISUNO_GALLERY_DARK`) and `cargo run -p jisuno-ui --example hud_gallery` | GPUI galleries; no model needed. |
+| Pictures of every window and overlay state | `cargo run -p jisuno-ui --features snapshots --example snapshots` | Drawn off screen, dark and light. No model needed. |
 | Screen capture | `screencapture -x /tmp/shot.png` | A macOS command. Not wired into scripts. |
 
 Test WAVs without a microphone:

@@ -28,9 +28,9 @@ Not yet in CI: the ASR fixture job (design §3, "ASR fixtures", ubuntu).
 
 `ci/e2e-linux.sh` drives the Linux app on a headless sway: it starts sway with
 a `HEADLESS-1` output and a focused foot running `cat > $OUT`, then `jisuno app`
-(dev build) with a WAV fixture as the mic. It dictates, pauses and resumes a
-hands-free session through `jisuno ctl`, takes `grim` screenshots of the HUD
-and checks that the expected words reach the terminal. Needs sway, foot,
+(dev build) with a WAV fixture as the mic. It dictates
+and cancels through `jisuno ctl`, takes `grim` screenshots of the overlay and
+checks that the expected words reach the terminal. Needs sway, foot,
 wtype, grim, python3, a model directory (`JISUNO_MODELS_DIR`) and a fixture
 (`JISUNO_E2E_WAV`, transcript containing `JISUNO_E2E_EXPECT`, default
 `quadrangle`). Output goes to `JISUNO_E2E_OUT` (default `$TMPDIR/jisuno-e2e`).

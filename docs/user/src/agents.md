@@ -1,119 +1,41 @@
-# Agents and the control CLI
+# Control from scripts and agents
 
-`jisuno control` lets a script or an AI agent change voice commands without editing JSON by hand.
-It checks the change before writing, so an invalid command is never saved. It writes the file in one
-step (a temporary file, then a rename), and Jisuno reloads it.
+`jisuno ctl` sends one request to the running app over its socket. Hyprland's key binds and the Omarchy bar item use
+the same command.
 
-The file is still plain JSON. You can edit it by hand as well. See [Voice commands](commands.md) for
-the format.
-
-`jisuno control` edits `~/.config/jisuno/voice-control-config.json`, or the folder in `JISUNO_CONFIG_DIR`.
-The file must exist. The app writes it on first run. Until then every `control` command exits `1` with
-`no voice-control-config.json at <path> (run the app once or create it)`.
-
-## Commands
-
-```
-jisuno control list [--json]
-jisuno control add --id <id> --say <phrase> --do <action> [<action arguments>] [--confirm] [--when-app <bundle id>]
-jisuno control remove <id>
-jisuno control validate
-```
-
-- `list` prints the commands as a table: ID, phrases and steps. `--json` prints the commands array.
-- `add` creates a one-step command. `--say` can be given more than once for several phrases.
-  `--confirm` requires a confirmation before the command runs. `--when-app` limits the command to one
-  frontmost app, and can be given more than once.
-- `remove` deletes a command by ID.
-- `validate` checks the file and prints any errors and warnings.
-
-Each argument of the action has its own flag:
-
-| Flag | Used by |
+| Command | Effect |
 |---|---|
-| `--app` | `app.open`, `ax.press`, `ax.set_value` |
-| `--arg` | `app.open` (file, URL or extra argument) |
-| `--window`, `--place` | `window.focus`, `window.tile` |
-| `--workspace` | `workspace.open`, `workspace.close` |
-| `--role`, `--name`, `--value` | `ax.press`, `ax.set_value` |
-| `--keys` | `keys.send` |
-| `--cmd`, `--cwd` | `shell.run` |
-| `--theme` | `theme.set` |
-| `--ms` | `wait` |
+| `jisuno ctl dictate-start` / `dictate-stop` | press and release of the dictation key |
+| `jisuno ctl cancel` | Esc |
+| `jisuno ctl settings` | open Settings |
+| `jisuno ctl menu` | open or close the panel |
+| `jisuno ctl setup` | open Setup |
+| `jisuno ctl warm` / `unload` | load the model, or free its memory |
+| `jisuno ctl status` | print `warm`, `loading` or `unloaded` |
+| `jisuno ctl status --waybar` | print one line of JSON for Waybar (Linux) |
+| `jisuno ctl recent` | print the last five dictations as JSON, newest first |
+| `jisuno ctl copy <n>` | copy one of them; `0` is the newest |
+| `jisuno ctl fix <name>` | do what the button of a missing step does, for example `connect-key` |
+| `jisuno ctl quit` | quit the app |
 
-Action names and their arguments are listed in [Voice commands](commands.md#actions).
+The socket is `~/Library/Application Support/jisuno/jisuno.sock` on macOS and `$XDG_RUNTIME_DIR/jisuno/jisuno.sock`
+on Linux (`~/.local/state/jisuno/jisuno.sock` when that variable is not set). Only your user can open it.
+
+Without the app, the command prints `error: Jisuno is not running` and exits `1`. `status --waybar` still exits `0`,
+so Waybar keeps its module.
 
 ## Model commands
 
-```
-jisuno model status
-jisuno model warm
-jisuno model unload
-```
-
-These talk to the running menu bar app over its control socket,
-`~/Library/Application Support/jisuno/jisuno.sock`. The app must be running.
-
-- `status` prints one word: `warm`, `loading` or `unloaded`.
-- `warm` starts loading the model and prints `ok`. It returns before the load finishes. Check with
-  `status`.
-- `unload` unloads the model and prints `ok`.
-
-## Examples
-
-```
-$ jisuno control add --id mail --say "open mail" --do app.open --app Mail
-added "mail"
-
-$ jisuno control add --id clean --say "clean build" --do shell.run --cmd "cargo clean" --confirm
-added "clean"
-
-$ jisuno control list
-id          phrases         steps
-menu        open jisuno     jisuno.menu
-settings    open settings   jisuno.settings
-dark        dark mode       theme.set jisuno-dark
-light       light mode      theme.set jisuno-light
-warm        warm up         model.warm
-mail        open mail       app.open Mail
-clean       clean build     shell.run cargo clean
-
-$ jisuno control list --json          # the mail command only, trimmed
-[{"id": "mail", "say": ["open mail"], "steps": [{"do": "app.open", "app": "Mail"}], "agent": true}]
-
-$ jisuno control validate
-ok
-
-$ jisuno control add --id bad --say "bad thing" --do shell.run --cmd "rm -rf /"
-error: command "bad": shell.run requires "confirm": true
-(exit 2, nothing written)
-
-$ jisuno control remove mail
-removed "mail"
-
-$ jisuno model status
-warm
-```
-
-`list --json` prints the commands array pretty-printed. The example above is shortened.
-
-## Exit codes
-
-| Code | Meaning |
-|---|---|
-| `0` | Success. |
-| `1` | Other error: no file, unknown ID, or bad flags. |
-| `2` | Validation error. Nothing was written. |
-
-The `jisuno model` commands exit `1` with an error on stderr when they fail:
+`jisuno model status`, `jisuno model warm` and `jisuno model unload` do the same as the `ctl` commands. They exit `1`
+with an error when they fail:
 
 | Message | Cause |
 |---|---|
-| `error: Jisuno is not running` | The app is not running, so there is no socket. |
+| `error: Jisuno is not running` | The app is not running. |
 | `error: model not installed` | `warm` ran before the model was downloaded. |
-| `error: busy` | `unload` ran while Jisuno was recording or transcribing. Try again when it is idle. |
+| `error: busy` | `unload` ran during a dictation. Try again when it is over. |
 
-## Agent-added commands
+## Settings from a script
 
-Commands added by `jisuno control add` are tagged `"agent": true`. Settings lists them separately.
-The tag is set on add and is never cleared by the CLI. You can remove it by hand.
+The settings are plain JSON in `~/.config/jisuno/`. Write a file and the app uses it at once. A file with a mistake
+is not used. See [Config files](config-files.md).
