@@ -22,8 +22,9 @@ serde_json = { workspace = true }
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.14" }
 
-# Only the snapshot tool draws; the library itself opens no windows.
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"], optional = true }
+# Only the snapshot tool draws; the library itself opens no windows. Without a
+# windowing backend, Linux has no fonts.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

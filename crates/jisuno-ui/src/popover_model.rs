@@ -62,7 +62,7 @@ impl PopoverModel {
                     ..RecentItem::default()
                 },
                 RecentItem {
-                    text: "Send the Kolhapur notes to Priya".into(),
+                    text: "Send the Lisbon notes to Priya".into(),
                     word_confidence: vec![0.95, 0.97, 0.41, 0.9, 0.96, 0.62],
                     not_inserted: true,
                 },
